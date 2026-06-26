@@ -273,10 +273,10 @@ export default function SKUs() {
               <tr className="text-left mono text-[10px] uppercase tracking-widest text-slate-600">
                 {[
                   { key: "client_code", label: "Client" },
+                  { key: "production_category", label: "Prod. Category" },
+                  { key: "product_type", label: "Product Type" },
                   { key: "code", label: "Code" },
                   { key: "name", label: "Name" },
-                  { key: "product_type", label: "Product Type" },
-                  { key: "production_category", label: "Prod. Category" },
                   { key: "collection", label: "Collection" },
                   { key: "size", label: "Size" },
                   { key: "finish", label: "Finish" },
@@ -310,10 +310,10 @@ export default function SKUs() {
                       <span><span className="mono font-bold text-slate-900">{s.client_code}</span> <span className="text-slate-500">{s.client_name}</span></span>
                     ) : <span className="text-slate-300 mono">—</span>}
                   </td>
+                  <td className="px-4 py-3 mono text-xs">{s.production_category || "—"}</td>
+                  <td className="px-4 py-3 mono text-xs">{s.product_type || "—"}</td>
                   <td className="px-4 py-3 mono font-bold text-slate-900">{s.code}</td>
                   <td className="px-4 py-3 text-slate-800">{s.name}</td>
-                  <td className="px-4 py-3 mono text-xs">{s.product_type || "—"}</td>
-                  <td className="px-4 py-3 mono text-xs">{s.production_category || "—"}</td>
                   <td className="px-4 py-3 mono text-xs">{s.collection || "—"}</td>
                   <td className="px-4 py-3 mono text-xs">{s.size || "—"}</td>
                   <td className="px-4 py-3 mono text-xs">{s.finish || "—"}</td>
@@ -433,18 +433,6 @@ export default function SKUs() {
                 <Input data-testid="sku-form-name" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} className="mt-1 rounded-none" />
               </div>
               <div>
-                <Label className="mono text-[10px] uppercase tracking-widest">Collection</Label>
-                <Input value={form.collection} onChange={(e) => setForm({ ...form, collection: e.target.value })} className="mt-1 rounded-none" />
-              </div>
-              <div>
-                <Label className="mono text-[10px] uppercase tracking-widest">Size</Label>
-                <Input value={form.size} onChange={(e) => setForm({ ...form, size: e.target.value })} className="mt-1 rounded-none" />
-              </div>
-              <div className="col-span-2">
-                <Label className="mono text-[10px] uppercase tracking-widest">Finish</Label>
-                <Input value={form.finish} onChange={(e) => setForm({ ...form, finish: e.target.value })} className="mt-1 rounded-none" />
-              </div>
-              <div>
                 <Label className="mono text-[10px] uppercase tracking-widest">Production Category</Label>
                 <Input
                   data-testid="sku-form-prod-cat"
@@ -463,6 +451,18 @@ export default function SKUs() {
                   className="mt-1 rounded-none"
                   placeholder="e.g. Door Handle · Cabinet Pull · Knob"
                 />
+              </div>
+              <div>
+                <Label className="mono text-[10px] uppercase tracking-widest">Collection</Label>
+                <Input value={form.collection} onChange={(e) => setForm({ ...form, collection: e.target.value })} className="mt-1 rounded-none" />
+              </div>
+              <div>
+                <Label className="mono text-[10px] uppercase tracking-widest">Size</Label>
+                <Input value={form.size} onChange={(e) => setForm({ ...form, size: e.target.value })} className="mt-1 rounded-none" />
+              </div>
+              <div className="col-span-2">
+                <Label className="mono text-[10px] uppercase tracking-widest">Finish</Label>
+                <Input value={form.finish} onChange={(e) => setForm({ ...form, finish: e.target.value })} className="mt-1 rounded-none" />
               </div>
             </div>
 
