@@ -1,0 +1,129 @@
+import { Link, NavLink, Outlet, useNavigate } from "react-router-dom";
+import { useAuth } from "@/context/AuthContext";
+import {
+  LayoutDashboard,
+  FileSpreadsheet,
+  Package,
+  Wrench,
+  Users as UsersIcon,
+  Camera,
+  LogOut,
+  Factory,
+} from "lucide-react";
+import { Button } from "@/components/ui/button";
+
+const NAV = [
+  { to: "/", label: "Dashboard", icon: LayoutDashboard, end: true, roles: ["admin", "supervisor", "manager", "checker"] },
+  { to: "/pos", label: "Purchase Orders", icon: FileSpreadsheet, roles: ["admin", "supervisor", "manager", "checker"] },
+  { to: "/skus", label: "SKU Master", icon: Package, roles: ["admin", "supervisor", "manager"] },
+  { to: "/components", label: "Components", icon: Wrench, roles: ["admin", "supervisor", "manager"] },
+  { to: "/users", label: "Users", icon: UsersIcon, roles: ["admin"] },
+];
+
+export default function Layout() {
+  const { user, logout } = useAuth();
+  const navigate = useNavigate();
+
+  const visible = NAV.filter((n) => n.roles.includes(user?.role));
+
+  return (
+    <div className="flex h-screen bg-slate-50">
+      {/* Sidebar */}
+      <aside className="hidden md:flex w-64 flex-col border-r border-slate-200 bg-white">
+        <div className="px-6 py-6 border-b border-slate-200">
+          <Link to="/" className="flex items-center gap-3" data-testid="sidebar-logo">
+            <div className="h-10 w-10 bg-[#0052CC] flex items-center justify-center">
+              <Factory className="h-6 w-6 text-white" strokeWidth={2.5} />
+            </div>
+            <div>
+              <div className="display font-black text-lg leading-none tracking-tight text-slate-900">
+                PRODFLOW
+              </div>
+              <div className="mono text-[10px] uppercase tracking-[0.2em] text-slate-500 mt-1">
+                Factory Ops
+              </div>
+            </div>
+          </Link>
+        </div>
+
+        <nav className="flex-1 px-3 py-4 space-y-1">
+          {visible.map((n) => {
+            const Icon = n.icon;
+            return (
+              <NavLink
+                key={n.to}
+                to={n.to}
+                end={n.end}
+                data-testid={`nav-${n.label.toLowerCase().replace(/\s+/g, "-")}`}
+                className={({ isActive }) =>
+                  `flex items-center gap-3 px-3 py-2.5 text-sm font-medium transition-colors ${
+                    isActive
+                      ? "bg-[#0052CC] text-white"
+                      : "text-slate-700 hover:bg-slate-100"
+                  }`
+                }
+              >
+                <Icon className="h-4 w-4" strokeWidth={2} />
+                {n.label}
+              </NavLink>
+            );
+          })}
+        </nav>
+
+        <div className="p-3 border-t border-slate-200 space-y-2">
+          <Button
+            data-testid="open-scanner-btn"
+            onClick={() => navigate("/scanner")}
+            className="w-full justify-start gap-2 rounded-none bg-slate-900 hover:bg-slate-800 text-white"
+          >
+            <Camera className="h-4 w-4" strokeWidth={2.5} />
+            Open Scanner
+          </Button>
+          <div className="flex items-center justify-between px-2 pt-2">
+            <div className="flex flex-col">
+              <span className="text-sm font-semibold text-slate-900">{user?.name}</span>
+              <span className="mono text-[10px] uppercase tracking-widest text-slate-500">
+                {user?.role}
+              </span>
+            </div>
+            <button
+              data-testid="logout-btn"
+              onClick={async () => { await logout(); navigate("/login"); }}
+              className="p-2 text-slate-500 hover:text-red-600 hover:bg-red-50"
+              aria-label="Logout"
+            >
+              <LogOut className="h-4 w-4" />
+            </button>
+          </div>
+        </div>
+      </aside>
+
+      {/* Mobile top bar */}
+      <div className="md:hidden fixed top-0 left-0 right-0 z-40 bg-white border-b border-slate-200 px-4 h-14 flex items-center justify-between">
+        <Link to="/" className="display font-black text-slate-900 tracking-tight">
+          PRODFLOW
+        </Link>
+        <div className="flex items-center gap-2">
+          <button
+            data-testid="mobile-scanner-btn"
+            onClick={() => navigate("/scanner")}
+            className="px-3 py-2 bg-slate-900 text-white text-xs font-bold uppercase tracking-wider"
+          >
+            <Camera className="h-4 w-4 inline mr-1" /> Scan
+          </button>
+          <button
+            data-testid="mobile-logout-btn"
+            onClick={async () => { await logout(); navigate("/login"); }}
+            className="p-2 text-slate-500"
+          >
+            <LogOut className="h-4 w-4" />
+          </button>
+        </div>
+      </div>
+
+      <main className="flex-1 overflow-y-auto pt-14 md:pt-0">
+        <Outlet />
+      </main>
+    </div>
+  );
+}

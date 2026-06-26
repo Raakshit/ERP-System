@@ -1,0 +1,170 @@
+"""Pydantic models and MongoDB helpers."""
+from datetime import datetime, timezone
+from typing import Annotated, Any, List, Optional
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field
+from bson import ObjectId
+import uuid
+
+
+def _to_str(v: Any) -> str:
+    if isinstance(v, ObjectId):
+        return str(v)
+    return str(v) if v is not None else v
+
+
+PyObjectId = Annotated[str, BeforeValidator(_to_str)]
+
+
+def now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def new_id() -> str:
+    return str(uuid.uuid4())
+
+
+# ---------------- USER ----------------
+class UserBase(BaseModel):
+    email: str
+    name: str
+    role: str  # admin | supervisor | manager | checker
+
+
+class UserCreate(UserBase):
+    password: str
+
+
+class UserPublic(UserBase):
+    model_config = ConfigDict(extra="ignore")
+    id: str
+    created_at: str
+
+
+# ---------------- COMPONENT ----------------
+class ComponentBase(BaseModel):
+    code: str
+    name: str
+    description: Optional[str] = ""
+    category: Optional[str] = ""
+
+
+class ComponentCreate(ComponentBase):
+    pass
+
+
+class Component(ComponentBase):
+    model_config = ConfigDict(extra="ignore")
+    id: str = Field(default_factory=new_id)
+    primary_photo: Optional[str] = None
+    training_photos: List[str] = Field(default_factory=list)
+    created_at: str = Field(default_factory=now_iso)
+
+
+# ---------------- SKU ----------------
+class BOMItem(BaseModel):
+    component_id: str
+    component_code: str
+    component_name: str
+    qty_per_sku: float
+
+
+class SKUBase(BaseModel):
+    code: str
+    name: str
+    collection: Optional[str] = ""
+    size: Optional[str] = ""
+    finish: Optional[str] = ""
+
+
+class SKUCreate(SKUBase):
+    bom: List[BOMItem] = Field(default_factory=list)
+
+
+class SKU(SKUBase):
+    model_config = ConfigDict(extra="ignore")
+    id: str = Field(default_factory=new_id)
+    bom: List[BOMItem] = Field(default_factory=list)
+    created_at: str = Field(default_factory=now_iso)
+
+
+# ---------------- PO ----------------
+class POItem(BaseModel):
+    sku_id: Optional[str] = None
+    sku_code: str
+    sku_name: str
+    collection: Optional[str] = ""
+    size: Optional[str] = ""
+    finish: Optional[str] = ""
+    qty: float
+
+
+class PO(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    id: str = Field(default_factory=new_id)
+    po_number: str
+    client_name: Optional[str] = ""
+    items: List[POItem] = Field(default_factory=list)
+    status: str = "open"  # open | in_progress | completed
+    delivery_date: Optional[str] = None
+    created_at: str = Field(default_factory=now_iso)
+
+
+# ---------------- PRODUCTION ENTRY ----------------
+PRODUCTION_STAGES = [
+    "forging_check",
+    "machining_check",
+    "polishing_check",
+    "finishing_check",
+    "final_check",
+    "packing",
+]
+
+STAGE_LABELS = {
+    "forging_check": "Forging Check",
+    "machining_check": "Machining Check",
+    "polishing_check": "Polishing Check",
+    "finishing_check": "Finishing Check",
+    "final_check": "Final Check (Assembly)",
+    "packing": "Packing",
+}
+
+
+class ProductionEntryCreate(BaseModel):
+    po_id: str
+    sku_id: str
+    component_id: str
+    stage: str
+    qty_checked: float
+    qty_accepted: float
+    qty_rejected: float = 0
+    qty_rework: float = 0
+    qty_moved_forward: float
+    photo_path: Optional[str] = None
+    ai_suggestion: Optional[str] = None
+    ai_confidence: Optional[float] = None
+    remarks: Optional[str] = ""
+
+
+class ProductionEntry(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    id: str = Field(default_factory=new_id)
+    po_id: str
+    po_number: str
+    sku_id: str
+    sku_code: str
+    component_id: str
+    component_code: str
+    component_name: str
+    stage: str
+    qty_checked: float
+    qty_accepted: float
+    qty_rejected: float
+    qty_rework: float
+    qty_moved_forward: float
+    photo_path: Optional[str] = None
+    ai_suggestion: Optional[str] = None
+    ai_confidence: Optional[float] = None
+    remarks: Optional[str] = ""
+    checker_id: str
+    checker_name: str
+    created_at: str = Field(default_factory=now_iso)

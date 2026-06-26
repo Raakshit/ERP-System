@@ -1,89 +1,727 @@
-from fastapi import FastAPI, APIRouter
+"""Main FastAPI server for ProdFlow factory production tracking app."""
 from dotenv import load_dotenv
-from starlette.middleware.cors import CORSMiddleware
-from motor.motor_asyncio import AsyncIOMotorClient
-import os
-import logging
 from pathlib import Path
-from pydantic import BaseModel, Field, ConfigDict
-from typing import List
-import uuid
-from datetime import datetime, timezone
-
 
 ROOT_DIR = Path(__file__).parent
-load_dotenv(ROOT_DIR / '.env')
+load_dotenv(ROOT_DIR / ".env")
 
-# MongoDB connection
-mongo_url = os.environ['MONGO_URL']
+import logging
+import os
+import uuid
+from datetime import datetime, timezone
+from typing import List, Optional
+
+from fastapi import (
+    Depends,
+    FastAPI,
+    APIRouter,
+    File,
+    Form,
+    HTTPException,
+    Query,
+    Request,
+    Response,
+    UploadFile,
+)
+from fastapi.responses import StreamingResponse
+from motor.motor_asyncio import AsyncIOMotorClient
+from pydantic import BaseModel
+from starlette.middleware.cors import CORSMiddleware
+import io
+
+from ai_recognition import recognize_component
+from auth import (
+    auth_dependency,
+    create_access_token,
+    hash_password,
+    require_role,
+    verify_password,
+)
+from excel_parser import build_sample_template, parse_po_excel
+from models import (
+    BOMItem,
+    ComponentCreate,
+    PRODUCTION_STAGES,
+    STAGE_LABELS,
+    ProductionEntryCreate,
+    SKUCreate,
+    UserCreate,
+    new_id,
+    now_iso,
+)
+from seed_data import seed_admin_user, seed_demo_data
+from storage import APP_NAME, get_object, guess_mime, init_storage, put_object
+
+logger = logging.getLogger("prodflow")
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s | %(message)s")
+
+# ---------- App & DB ----------
+mongo_url = os.environ["MONGO_URL"]
 client = AsyncIOMotorClient(mongo_url)
-db = client[os.environ['DB_NAME']]
+db = client[os.environ["DB_NAME"]]
 
-# Create the main app without a prefix
-app = FastAPI()
+app = FastAPI(title="ProdFlow API")
+app.state.db = db
 
-# Create a router with the /api prefix
-api_router = APIRouter(prefix="/api")
+api = APIRouter(prefix="/api")
 
 
-# Define Models
-class StatusCheck(BaseModel):
-    model_config = ConfigDict(extra="ignore")  # Ignore MongoDB's _id field
-    
-    id: str = Field(default_factory=lambda: str(uuid.uuid4()))
-    client_name: str
-    timestamp: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+@app.on_event("startup")
+async def on_startup():
+    # indexes
+    await db.users.create_index("email", unique=True)
+    await db.components.create_index("code", unique=True)
+    await db.skus.create_index("code", unique=True)
+    await db.pos.create_index("po_number")
+    await db.production_entries.create_index("po_id")
+    await db.production_entries.create_index([("created_at", -1)])
 
-class StatusCheckCreate(BaseModel):
-    client_name: str
+    # storage
+    init_storage()
 
-# Add your routes to the router instead of directly to app
-@api_router.get("/")
+    # seed
+    await seed_admin_user(db)
+    await seed_demo_data(db)
+
+    # Write test credentials
+    try:
+        creds_dir = Path("/app/memory")
+        creds_dir.mkdir(parents=True, exist_ok=True)
+        (creds_dir / "test_credentials.md").write_text(
+            "# Test Credentials\n\n"
+            "## Admin\n- Email: admin@prodflow.com\n- Password: admin123\n- Role: admin\n\n"
+            "## Supervisor\n- Email: supervisor@prodflow.com\n- Password: super123\n- Role: supervisor\n\n"
+            "## Checker\n- Email: checker@prodflow.com\n- Password: check123\n- Role: checker\n\n"
+            "## Manager\n- Email: manager@prodflow.com\n- Password: mgr123\n- Role: manager\n\n"
+            "## Auth Endpoints\n- POST /api/auth/login\n- POST /api/auth/logout\n- GET /api/auth/me\n"
+        )
+    except Exception as e:
+        logger.warning(f"Could not write test_credentials.md: {e}")
+
+    logger.info("Startup complete")
+
+
+@app.on_event("shutdown")
+async def on_shutdown():
+    client.close()
+
+
+# ---------- helpers ----------
+def strip_id(doc: dict | None) -> dict | None:
+    if doc is None:
+        return None
+    doc.pop("_id", None)
+    doc.pop("password_hash", None)
+    return doc
+
+
+async def list_docs(coll, query: dict | None = None, sort=None, limit: int = 1000):
+    cursor = coll.find(query or {}, {"_id": 0, "password_hash": 0})
+    if sort:
+        cursor = cursor.sort(sort)
+    return await cursor.to_list(limit)
+
+
+# ============================================================
+# AUTH
+# ============================================================
+class LoginRequest(BaseModel):
+    email: str
+    password: str
+
+
+def _set_auth_cookie(response: Response, token: str):
+    response.set_cookie(
+        key="access_token", value=token, httponly=True,
+        secure=False, samesite="lax", max_age=43200, path="/",
+    )
+
+
+@api.post("/auth/login")
+async def login(payload: LoginRequest, response: Response):
+    email = payload.email.strip().lower()
+    user = await db.users.find_one({"email": email})
+    if not user or not verify_password(payload.password, user["password_hash"]):
+        raise HTTPException(status_code=401, detail="Invalid email or password")
+    token = create_access_token(user["id"], user["email"], user["role"])
+    _set_auth_cookie(response, token)
+    return {
+        "token": token,
+        "user": {
+            "id": user["id"],
+            "email": user["email"],
+            "name": user["name"],
+            "role": user["role"],
+        },
+    }
+
+
+@api.post("/auth/logout")
+async def logout(response: Response, _user: dict = Depends(auth_dependency)):
+    response.delete_cookie("access_token", path="/")
+    return {"ok": True}
+
+
+@api.get("/auth/me")
+async def me(user: dict = Depends(auth_dependency)):
+    return user
+
+
+# ============================================================
+# USERS (admin)
+# ============================================================
+@api.get("/users")
+async def list_users(_admin: dict = Depends(require_role("admin"))):
+    return await list_docs(db.users, sort=[("created_at", -1)])
+
+
+@api.post("/users")
+async def create_user(payload: UserCreate, _admin: dict = Depends(require_role("admin"))):
+    if payload.role not in {"admin", "supervisor", "manager", "checker"}:
+        raise HTTPException(status_code=400, detail="Invalid role")
+    if await db.users.find_one({"email": payload.email.lower()}):
+        raise HTTPException(status_code=409, detail="Email already registered")
+    doc = {
+        "id": new_id(),
+        "email": payload.email.lower(),
+        "name": payload.name,
+        "role": payload.role,
+        "password_hash": hash_password(payload.password),
+        "created_at": now_iso(),
+    }
+    await db.users.insert_one(doc)
+    return strip_id(doc)
+
+
+@api.delete("/users/{user_id}")
+async def delete_user(user_id: str, admin: dict = Depends(require_role("admin"))):
+    if admin["id"] == user_id:
+        raise HTTPException(status_code=400, detail="Cannot delete yourself")
+    res = await db.users.delete_one({"id": user_id})
+    if res.deleted_count == 0:
+        raise HTTPException(status_code=404, detail="User not found")
+    return {"ok": True}
+
+
+# ============================================================
+# COMPONENTS
+# ============================================================
+@api.get("/components")
+async def list_components(_user: dict = Depends(auth_dependency)):
+    return await list_docs(db.components, sort=[("code", 1)])
+
+
+@api.post("/components")
+async def create_component(payload: ComponentCreate, _user: dict = Depends(require_role("admin", "supervisor"))):
+    if await db.components.find_one({"code": payload.code}):
+        raise HTTPException(status_code=409, detail="Component code already exists")
+    doc = {
+        "id": new_id(),
+        "code": payload.code.strip(),
+        "name": payload.name.strip(),
+        "description": payload.description or "",
+        "category": payload.category or "",
+        "primary_photo": None,
+        "training_photos": [],
+        "created_at": now_iso(),
+    }
+    await db.components.insert_one(doc)
+    return strip_id(doc)
+
+
+@api.put("/components/{component_id}")
+async def update_component(component_id: str, payload: ComponentCreate, _user=Depends(require_role("admin", "supervisor"))):
+    res = await db.components.update_one(
+        {"id": component_id},
+        {"$set": {
+            "code": payload.code.strip(),
+            "name": payload.name.strip(),
+            "description": payload.description or "",
+            "category": payload.category or "",
+        }},
+    )
+    if res.matched_count == 0:
+        raise HTTPException(status_code=404, detail="Component not found")
+    return strip_id(await db.components.find_one({"id": component_id}))
+
+
+@api.delete("/components/{component_id}")
+async def delete_component(component_id: str, _user=Depends(require_role("admin"))):
+    await db.components.delete_one({"id": component_id})
+    return {"ok": True}
+
+
+@api.post("/components/{component_id}/photo")
+async def upload_component_photo(
+    component_id: str,
+    file: UploadFile = File(...),
+    is_primary: bool = Form(False),
+    _user=Depends(require_role("admin", "supervisor")),
+):
+    comp = await db.components.find_one({"id": component_id})
+    if not comp:
+        raise HTTPException(status_code=404, detail="Component not found")
+    ext = (file.filename or "img.jpg").rsplit(".", 1)[-1].lower() if "." in (file.filename or "") else "jpg"
+    if ext not in {"jpg", "jpeg", "png", "webp"}:
+        raise HTTPException(status_code=400, detail="Only JPG/PNG/WEBP allowed")
+    path = f"{APP_NAME}/components/{component_id}/{uuid.uuid4()}.{ext}"
+    data = await file.read()
+    result = put_object(path, data, file.content_type or guess_mime(file.filename or ""))
+    storage_path = result["path"]
+    update = {"$push": {"training_photos": storage_path}}
+    if is_primary or not comp.get("primary_photo"):
+        update["$set"] = {"primary_photo": storage_path}
+    await db.components.update_one({"id": component_id}, update)
+    return {"path": storage_path}
+
+
+# ============================================================
+# SKUS
+# ============================================================
+@api.get("/skus")
+async def list_skus(_user=Depends(auth_dependency)):
+    return await list_docs(db.skus, sort=[("code", 1)])
+
+
+@api.post("/skus")
+async def create_sku(payload: SKUCreate, _user=Depends(require_role("admin", "supervisor"))):
+    if await db.skus.find_one({"code": payload.code}):
+        raise HTTPException(status_code=409, detail="SKU code already exists")
+    doc = {
+        "id": new_id(),
+        "code": payload.code.strip(),
+        "name": payload.name.strip(),
+        "collection": payload.collection or "",
+        "size": payload.size or "",
+        "finish": payload.finish or "",
+        "bom": [b.model_dump() for b in payload.bom],
+        "created_at": now_iso(),
+    }
+    await db.skus.insert_one(doc)
+    return strip_id(doc)
+
+
+@api.put("/skus/{sku_id}")
+async def update_sku(sku_id: str, payload: SKUCreate, _user=Depends(require_role("admin", "supervisor"))):
+    res = await db.skus.update_one(
+        {"id": sku_id},
+        {"$set": {
+            "code": payload.code.strip(),
+            "name": payload.name.strip(),
+            "collection": payload.collection or "",
+            "size": payload.size or "",
+            "finish": payload.finish or "",
+            "bom": [b.model_dump() for b in payload.bom],
+        }},
+    )
+    if res.matched_count == 0:
+        raise HTTPException(status_code=404, detail="SKU not found")
+    return strip_id(await db.skus.find_one({"id": sku_id}))
+
+
+@api.delete("/skus/{sku_id}")
+async def delete_sku(sku_id: str, _user=Depends(require_role("admin"))):
+    await db.skus.delete_one({"id": sku_id})
+    return {"ok": True}
+
+
+# ============================================================
+# POs
+# ============================================================
+@api.get("/pos")
+async def list_pos(_user=Depends(auth_dependency)):
+    return await list_docs(db.pos, sort=[("created_at", -1)])
+
+
+@api.get("/pos/sample-template")
+async def download_sample_template(_user=Depends(auth_dependency)):
+    data = build_sample_template()
+    return StreamingResponse(
+        io.BytesIO(data),
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": 'attachment; filename="po_sample_template.xlsx"'},
+    )
+
+
+@api.post("/pos/upload")
+async def upload_po_excel(
+    file: UploadFile = File(...),
+    client_name: str = Form(""),
+    delivery_date: str = Form(""),
+    _user=Depends(require_role("admin", "supervisor")),
+):
+    if not (file.filename or "").lower().endswith((".xlsx", ".xls")):
+        raise HTTPException(status_code=400, detail="Only .xlsx files supported")
+    content = await file.read()
+    try:
+        rows = parse_po_excel(content)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+    if not rows:
+        raise HTTPException(status_code=400, detail="No valid rows found in Excel")
+
+    # Group by PO Number
+    by_po: dict[str, list[dict]] = {}
+    for r in rows:
+        by_po.setdefault(r["po_number"], []).append(r)
+
+    created_pos = []
+    for po_number, items in by_po.items():
+        # Skip if PO already exists
+        if await db.pos.find_one({"po_number": po_number}):
+            continue
+        po_items = []
+        for r in items:
+            sku = await db.skus.find_one({"code": r["product_code"]}, {"_id": 0})
+            po_items.append({
+                "sku_id": sku["id"] if sku else None,
+                "sku_code": r["product_code"],
+                "sku_name": r["product_name"],
+                "collection": r["collection"],
+                "size": r["size"],
+                "finish": r["finish"],
+                "qty": r["qty"],
+            })
+        doc = {
+            "id": new_id(),
+            "po_number": po_number,
+            "client_name": client_name or "",
+            "items": po_items,
+            "status": "open",
+            "delivery_date": delivery_date or None,
+            "created_at": now_iso(),
+        }
+        await db.pos.insert_one(doc)
+        created_pos.append(strip_id(doc))
+
+    return {"created": len(created_pos), "pos": created_pos, "skipped": len(by_po) - len(created_pos)}
+
+
+@api.get("/pos/{po_id}")
+async def get_po(po_id: str, _user=Depends(auth_dependency)):
+    po = await db.pos.find_one({"id": po_id}, {"_id": 0})
+    if not po:
+        raise HTTPException(status_code=404, detail="PO not found")
+    return po
+
+
+@api.delete("/pos/{po_id}")
+async def delete_po(po_id: str, _user=Depends(require_role("admin"))):
+    await db.pos.delete_one({"id": po_id})
+    await db.production_entries.delete_many({"po_id": po_id})
+    return {"ok": True}
+
+
+@api.get("/pos/{po_id}/status")
+async def po_status(po_id: str, _user=Depends(auth_dependency)):
+    """Detailed per-component, per-stage breakdown for the PO."""
+    po = await db.pos.find_one({"id": po_id}, {"_id": 0})
+    if not po:
+        raise HTTPException(status_code=404, detail="PO not found")
+
+    breakdown = []
+    total_required = 0.0
+    total_packed = 0.0
+
+    for item in po["items"]:
+        sku = await db.skus.find_one({"code": item["sku_code"]}, {"_id": 0})
+        if not sku:
+            continue
+        for bom in sku.get("bom", []):
+            required = bom["qty_per_sku"] * item["qty"]
+            total_required += required
+
+            # entries for this PO+SKU+component
+            entries = await db.production_entries.find({
+                "po_id": po_id, "sku_id": sku["id"], "component_id": bom["component_id"],
+            }, {"_id": 0}).to_list(10000)
+
+            stages_data = {}
+            for stage in PRODUCTION_STAGES:
+                stage_entries = [e for e in entries if e["stage"] == stage]
+                stages_data[stage] = {
+                    "checked": sum(e["qty_checked"] for e in stage_entries),
+                    "accepted": sum(e["qty_accepted"] for e in stage_entries),
+                    "rejected": sum(e["qty_rejected"] for e in stage_entries),
+                    "rework": sum(e["qty_rework"] for e in stage_entries),
+                    "moved": sum(e["qty_moved_forward"] for e in stage_entries),
+                }
+            packed = stages_data["packing"]["accepted"]
+            total_packed += packed
+            breakdown.append({
+                "sku_code": item["sku_code"],
+                "sku_name": item["sku_name"],
+                "sku_qty": item["qty"],
+                "component_id": bom["component_id"],
+                "component_code": bom["component_code"],
+                "component_name": bom["component_name"],
+                "qty_per_sku": bom["qty_per_sku"],
+                "required": required,
+                "stages": stages_data,
+                "packed": packed,
+            })
+
+    completion = (total_packed / total_required * 100) if total_required > 0 else 0
+    return {
+        "po": po,
+        "breakdown": breakdown,
+        "total_required": total_required,
+        "total_packed": total_packed,
+        "completion_pct": round(completion, 2),
+    }
+
+
+# ============================================================
+# AI RECOGNITION
+# ============================================================
+@api.post("/recognize")
+async def recognize(
+    file: UploadFile = File(...),
+    po_id: Optional[str] = Form(None),
+    _user=Depends(auth_dependency),
+):
+    data = await file.read()
+    if len(data) == 0:
+        raise HTTPException(status_code=400, detail="Empty file")
+
+    mime = file.content_type or guess_mime(file.filename or "", "image/jpeg")
+    if mime not in {"image/jpeg", "image/png", "image/webp"}:
+        raise HTTPException(status_code=400, detail="Only JPEG/PNG/WEBP allowed")
+
+    # Restrict catalog to components relevant to this PO if given
+    components = await list_docs(db.components, sort=[("code", 1)])
+    relevant = components
+    if po_id:
+        po = await db.pos.find_one({"id": po_id}, {"_id": 0})
+        if po:
+            allowed = set()
+            for item in po["items"]:
+                sku = await db.skus.find_one({"code": item["sku_code"]}, {"_id": 0})
+                if sku:
+                    for b in sku.get("bom", []):
+                        allowed.add(b["component_id"])
+            if allowed:
+                relevant = [c for c in components if c["id"] in allowed]
+
+    catalog = [{
+        "code": c["code"],
+        "name": c["name"],
+        "description": c.get("description", ""),
+        "category": c.get("category", ""),
+    } for c in relevant]
+
+    result = await recognize_component(data, catalog, mime_type=mime)
+
+    # Enrich matches with full component data
+    code_to_c = {c["code"]: c for c in relevant}
+    enriched = []
+    for m in result.get("matches", []):
+        comp = code_to_c.get(m["component_code"])
+        if not comp:
+            continue
+        enriched.append({
+            "component_id": comp["id"],
+            "component_code": comp["code"],
+            "component_name": comp["name"],
+            "category": comp.get("category", ""),
+            "description": comp.get("description", ""),
+            "confidence": m["confidence"],
+            "reason": m.get("reason", ""),
+        })
+
+    # Upload the photo for audit
+    photo_path = None
+    try:
+        ext = mime.split("/")[-1].replace("jpeg", "jpg")
+        photo_path = f"{APP_NAME}/captures/{uuid.uuid4()}.{ext}"
+        put_object(photo_path, data, mime)
+    except Exception as e:
+        logger.warning(f"Capture upload failed: {e}")
+        photo_path = None
+
+    return {
+        "matches": enriched,
+        "photo_path": photo_path,
+        "top_confidence": enriched[0]["confidence"] if enriched else 0,
+    }
+
+
+# ============================================================
+# PRODUCTION ENTRIES
+# ============================================================
+@api.get("/production-entries")
+async def list_entries(
+    po_id: Optional[str] = None,
+    stage: Optional[str] = None,
+    limit: int = 200,
+    _user=Depends(auth_dependency),
+):
+    q = {}
+    if po_id:
+        q["po_id"] = po_id
+    if stage:
+        q["stage"] = stage
+    return await list_docs(db.production_entries, q, sort=[("created_at", -1)], limit=limit)
+
+
+@api.post("/production-entries")
+async def create_entry(payload: ProductionEntryCreate, user: dict = Depends(auth_dependency)):
+    if payload.stage not in PRODUCTION_STAGES:
+        raise HTTPException(status_code=400, detail=f"Invalid stage. Allowed: {PRODUCTION_STAGES}")
+
+    po = await db.pos.find_one({"id": payload.po_id}, {"_id": 0})
+    if not po:
+        raise HTTPException(status_code=404, detail="PO not found")
+    sku = await db.skus.find_one({"id": payload.sku_id}, {"_id": 0})
+    if not sku:
+        raise HTTPException(status_code=404, detail="SKU not found")
+    comp = await db.components.find_one({"id": payload.component_id}, {"_id": 0})
+    if not comp:
+        raise HTTPException(status_code=404, detail="Component not found")
+
+    doc = {
+        "id": new_id(),
+        "po_id": payload.po_id,
+        "po_number": po["po_number"],
+        "sku_id": payload.sku_id,
+        "sku_code": sku["code"],
+        "component_id": payload.component_id,
+        "component_code": comp["code"],
+        "component_name": comp["name"],
+        "stage": payload.stage,
+        "qty_checked": payload.qty_checked,
+        "qty_accepted": payload.qty_accepted,
+        "qty_rejected": payload.qty_rejected,
+        "qty_rework": payload.qty_rework,
+        "qty_moved_forward": payload.qty_moved_forward,
+        "photo_path": payload.photo_path,
+        "ai_suggestion": payload.ai_suggestion,
+        "ai_confidence": payload.ai_confidence,
+        "remarks": payload.remarks or "",
+        "checker_id": user["id"],
+        "checker_name": user["name"],
+        "created_at": now_iso(),
+    }
+    await db.production_entries.insert_one(doc)
+
+    # update PO status to in_progress
+    if po.get("status") == "open":
+        await db.pos.update_one({"id": payload.po_id}, {"$set": {"status": "in_progress"}})
+
+    return strip_id(doc)
+
+
+# ============================================================
+# DASHBOARD
+# ============================================================
+@api.get("/dashboard/overview")
+async def dashboard_overview(_user=Depends(auth_dependency)):
+    """KPIs across all POs + stages."""
+    pos = await list_docs(db.pos)
+    entries = await list_docs(db.production_entries, limit=100000)
+
+    total_pos = len(pos)
+    open_pos = sum(1 for p in pos if p.get("status") == "open")
+    in_progress = sum(1 for p in pos if p.get("status") == "in_progress")
+    completed = sum(1 for p in pos if p.get("status") == "completed")
+
+    total_checked = sum(e["qty_checked"] for e in entries)
+    total_accepted = sum(e["qty_accepted"] for e in entries)
+    total_rejected = sum(e["qty_rejected"] for e in entries)
+    total_rework = sum(e["qty_rework"] for e in entries)
+
+    # stage breakdown
+    stage_breakdown = []
+    for stage in PRODUCTION_STAGES:
+        stage_entries = [e for e in entries if e["stage"] == stage]
+        stage_breakdown.append({
+            "stage": stage,
+            "label": STAGE_LABELS[stage],
+            "checked": sum(e["qty_checked"] for e in stage_entries),
+            "accepted": sum(e["qty_accepted"] for e in stage_entries),
+            "rejected": sum(e["qty_rejected"] for e in stage_entries),
+            "rework": sum(e["qty_rework"] for e in stage_entries),
+            "moved": sum(e["qty_moved_forward"] for e in stage_entries),
+        })
+
+    # bottleneck: stage with lowest accepted (excluding zero stages where nothing moved in)
+    nonzero = [s for s in stage_breakdown if s["checked"] > 0]
+    bottleneck = min(nonzero, key=lambda s: s["accepted"]) if nonzero else None
+
+    # daily output (last 7 days, count of accepted)
+    from collections import defaultdict
+    by_day = defaultdict(float)
+    for e in entries:
+        day = e["created_at"][:10] if isinstance(e["created_at"], str) else ""
+        by_day[day] += e["qty_accepted"]
+    daily = sorted([{"date": k, "accepted": v} for k, v in by_day.items() if k], key=lambda x: x["date"])[-7:]
+
+    # checker-wise
+    by_checker = defaultdict(lambda: {"checked": 0, "accepted": 0, "rejected": 0, "entries": 0})
+    for e in entries:
+        cname = e.get("checker_name", "Unknown")
+        by_checker[cname]["checked"] += e["qty_checked"]
+        by_checker[cname]["accepted"] += e["qty_accepted"]
+        by_checker[cname]["rejected"] += e["qty_rejected"]
+        by_checker[cname]["entries"] += 1
+    checker_stats = [{"checker": k, **v} for k, v in by_checker.items()]
+
+    return {
+        "kpis": {
+            "total_pos": total_pos,
+            "open_pos": open_pos,
+            "in_progress": in_progress,
+            "completed": completed,
+            "total_checked": total_checked,
+            "total_accepted": total_accepted,
+            "total_rejected": total_rejected,
+            "total_rework": total_rework,
+            "acceptance_rate": round(total_accepted / total_checked * 100, 1) if total_checked > 0 else 0,
+        },
+        "stage_breakdown": stage_breakdown,
+        "bottleneck": bottleneck,
+        "daily_output": daily,
+        "checker_stats": checker_stats[:10],
+        "stages": [{"key": s, "label": STAGE_LABELS[s]} for s in PRODUCTION_STAGES],
+    }
+
+
+# ============================================================
+# FILES (storage proxy)
+# ============================================================
+@api.get("/files/{path:path}")
+async def serve_file(path: str, request: Request, auth: str = Query(None)):
+    # Allow auth via query param OR header (for <img> tags)
+    if not (request.cookies.get("access_token") or auth or request.headers.get("Authorization")):
+        raise HTTPException(status_code=401, detail="Not authenticated")
+    try:
+        data, ctype = get_object(path)
+    except Exception as e:
+        raise HTTPException(status_code=404, detail=f"File not found: {e}")
+    return Response(content=data, media_type=ctype)
+
+
+# ============================================================
+# META
+# ============================================================
+@api.get("/")
 async def root():
-    return {"message": "Hello World"}
+    return {"message": "ProdFlow API", "stages": [{"key": s, "label": STAGE_LABELS[s]} for s in PRODUCTION_STAGES]}
 
-@api_router.post("/status", response_model=StatusCheck)
-async def create_status_check(input: StatusCheckCreate):
-    status_dict = input.model_dump()
-    status_obj = StatusCheck(**status_dict)
-    
-    # Convert to dict and serialize datetime to ISO string for MongoDB
-    doc = status_obj.model_dump()
-    doc['timestamp'] = doc['timestamp'].isoformat()
-    
-    _ = await db.status_checks.insert_one(doc)
-    return status_obj
 
-@api_router.get("/status", response_model=List[StatusCheck])
-async def get_status_checks():
-    # Exclude MongoDB's _id field from the query results
-    status_checks = await db.status_checks.find({}, {"_id": 0}).to_list(1000)
-    
-    # Convert ISO string timestamps back to datetime objects
-    for check in status_checks:
-        if isinstance(check['timestamp'], str):
-            check['timestamp'] = datetime.fromisoformat(check['timestamp'])
-    
-    return status_checks
+@api.get("/stages")
+async def get_stages(_user=Depends(auth_dependency)):
+    return [{"key": s, "label": STAGE_LABELS[s]} for s in PRODUCTION_STAGES]
 
-# Include the router in the main app
-app.include_router(api_router)
+
+# Mount router and middleware
+app.include_router(api)
 
 app.add_middleware(
     CORSMiddleware,
     allow_credentials=True,
-    allow_origins=os.environ.get('CORS_ORIGINS', '*').split(','),
+    allow_origins=os.environ.get("CORS_ORIGINS", "*").split(","),
     allow_methods=["*"],
     allow_headers=["*"],
 )
-
-# Configure logging
-logging.basicConfig(
-    level=logging.INFO,
-    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
-)
-logger = logging.getLogger(__name__)
-
-@app.on_event("shutdown")
-async def shutdown_db_client():
-    client.close()
