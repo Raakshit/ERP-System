@@ -438,9 +438,6 @@ def build_component_sample_template() -> bytes:
     buf.seek(0)
     return buf.read()
 
-    buf.seek(0)
-    return buf.read()
-
 
 # ============================================================
 # PACKAGING MASTER EXCEL UPLOAD

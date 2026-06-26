@@ -29,7 +29,23 @@ Build a full-stack production tracking app for a factory. After receiving a Purc
 - Role-aware routing: checker lands on /scanner, others on Dashboard
 - Sample Excel template downloadable from POs page
 
+## v2 Updates (2026-06-26)
+- Master Data layout with collapsible sidebar groups
+- Clients master, Finish master full CRUD
+- SKU Master: search, sort, bulk delete, Excel template + bulk MERGE upload (preserves existing BOM lines)
+- Removed 1000-doc limit on master list endpoints
+- Added `production_category` and `product_type` fields to SKU
+- Reordered SKU table columns (Prod. Category 2nd, Product Type 3rd)
+- **NEW Packaging Master** page with extra fields (type, size, material, weight, dimensions) + CRUD + Excel template/upload
+- **SKU split into 3 sections**: Hardware BOM, Assembly Items (links Components), Packaging Items (links Packaging Master)
+- **Units per Carton** field on SKU
+- SKU Excel template is now multi-sheet (SKU Master + Assembly Items + Packaging Items + Instructions). Bulk upload merges each section independently.
+- SKU list shows new columns: Pcs/Carton, Items (H·A·P) breakdown
+- Sidebar: new "Packaging" nav under Master Data
+- Legacy SKU normalization: list_skus always returns units_per_carton/assembly_items/packaging_items defaults
+
 ## Backlog (P1/P2)
+- P1: AI Image Recognition Checker flow (Gemini 3 Flash vision + Emergent Object Storage) — checkers upload mobile photos, AI suggests component with confidence (CORE REQUIREMENT still unbuilt)
 - P1: Per-row Excel upload validation errors surfaced to UI; JWT verification on /api/files query-param auth
 - P1: Component-wise WIP rollup endpoint (currently derived in PO status)
 - P1: PDF/CSV export of PO status & daily report
@@ -39,8 +55,12 @@ Build a full-stack production tracking app for a factory. After receiving a Purc
 - P2: Email/Slack alerts on bottleneck or rejection spike
 - P2: Multi-photo training UI for components with thumbnail gallery
 - P2: Audit-trail filter by date/checker/stage on Dashboard
+- P2: Restore Packing Items WIP view + Audit Trail on PO Detail (currently hidden)
+- P2: Add merge-mode logic to Component Master Excel upload
+- P2: Replace confirm() with shadcn AlertDialog across master pages
+- P2: Add aria-describedby/DialogDescription to all dialogs for a11y
 
 ## Next Tasks
+- Build AI Checker mobile flow (Gemini 3 Flash + Object Storage)
 - Surface row-level Excel validation errors
 - Add PDF export for PO completion report
-- Add aggregation pipeline for dashboard performance

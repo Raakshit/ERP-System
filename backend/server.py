@@ -640,7 +640,15 @@ async def upload_component_photo(
 # ============================================================
 @api.get("/skus")
 async def list_skus(_user=Depends(auth_dependency)):
-    return await list_docs(db.skus, sort=[("code", 1)], limit=100000)
+    skus = await list_docs(db.skus, sort=[("code", 1)], limit=100000)
+    # Normalize legacy docs to always include new fields
+    for s in skus:
+        s.setdefault("units_per_carton", 0)
+        s.setdefault("assembly_items", [])
+        s.setdefault("packaging_items", [])
+        s.setdefault("production_category", "")
+        s.setdefault("product_type", "")
+    return skus
 
 
 @api.post("/skus")
