@@ -1,0 +1,119 @@
+{
+  "theme": {
+    "archetype": "4 (Swiss & High-Contrast)",
+    "mode": "hybrid",
+    "description": "Industrial/Operations tracking app. Requires extreme clarity, precision, and high contrast. The desktop management dashboard uses a stark, data-dense Light mode. The mobile checker interface uses a high-contrast Dark mode to ensure readability under poor factory lighting and reduce glare."
+  },
+  "typography": {
+    "primary_font": "Chivo",
+    "secondary_font": "IBM Plex Sans",
+    "mono_font": "IBM Plex Mono",
+    "hierarchy": {
+      "h1": "text-4xl sm:text-5xl font-black tracking-tighter text-slate-900 dark:text-white leading-none",
+      "h2": "text-2xl sm:text-3xl font-bold tracking-tight text-slate-800 dark:text-slate-100",
+      "h3": "text-xl sm:text-2xl font-bold tracking-tight text-slate-800 dark:text-slate-100",
+      "h4": "text-lg font-semibold text-slate-800 dark:text-slate-200",
+      "body": "text-base font-medium font-sans text-slate-700 dark:text-slate-300 leading-relaxed",
+      "data_large": "text-5xl font-mono font-bold tracking-tight text-slate-900 dark:text-white",
+      "data_label": "text-xs font-mono font-bold uppercase tracking-[0.2em] text-slate-500"
+    }
+  },
+  "colors": {
+    "base": {
+      "desktop_bg": "#F8F9FA",
+      "desktop_surface": "#FFFFFF",
+      "mobile_bg": "#0A0B0D",
+      "mobile_surface": "#1A1C23",
+      "border": "#E2E8F0",
+      "border_dark": "#2D3748"
+    },
+    "brand": {
+      "primary": "#0052CC",
+      "primary_hover": "#0043A6",
+      "primary_foreground": "#FFFFFF",
+      "accent": "#FF4500"
+    },
+    "status": {
+      "accepted": "#059669",
+      "accepted_bg": "#D1FAE5",
+      "accepted_dark": "#10B981",
+      "rejected": "#DC2626",
+      "rejected_bg": "#FEE2E2",
+      "rejected_dark": "#EF4444",
+      "rework": "#D97706",
+      "rework_bg": "#FEF3C7",
+      "rework_dark": "#F59E0B",
+      "moved_forward": "#2563EB",
+      "moved_forward_bg": "#DBEAFE",
+      "moved_forward_dark": "#3B82F6"
+    }
+  },
+  "layouts": {
+    "desktop_dashboard": {
+      "grid_system": "The 'Control Room' Grid. Base: grid-cols-1 md:grid-cols-3 lg:grid-cols-4. Gap: gap-4 or gap-6.",
+      "surface_strategy": "Grid Borders (Technical Look). Use border-collapse style layouts with visible 1px borders (border-border). No soft shadows.",
+      "padding": "Dense. Cards use p-4 or p-6. Tables use minimal padding to maximize data density.",
+      "alignment": "F-Pattern. Primary KPIs top-left. Left-align all data except numeric metrics which should tabular-nums and right-aligned."
+    },
+    "mobile_checker": {
+      "grid_system": "Mobile-First single column. Bottom-heavy design (Bottom Sheet) for easy thumb reach.",
+      "surface_strategy": "Neumorphic/Solid High Contrast. Pure black backgrounds with stark, slightly elevated dark grey cards (1px border-white/10).",
+      "touch_targets": "MASSIVE. Minimum button height h-16 (64px). Full-width buttons for primary actions.",
+      "camera_view": "Full screen absolute positioning behind the main UI overlay. Dark gradient overlays at bottom (bg-gradient-to-t from-black via-black/80 to-transparent) for text readability."
+    }
+  },
+  "components": {
+    "buttons": {
+      "primary_mobile": "h-16 w-full rounded-none bg-primary text-white text-xl font-bold uppercase tracking-wider flex items-center justify-center gap-3 active:scale-[0.98] transition-transform",
+      "action_pad": "grid grid-cols-2 gap-4",
+      "status_btn_accepted": "h-16 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-lg",
+      "status_btn_rejected": "h-16 rounded-lg bg-red-600 hover:bg-red-500 text-white font-bold text-lg",
+      "status_btn_rework": "h-16 rounded-lg bg-amber-600 hover:bg-amber-500 text-white font-bold text-lg"
+    },
+    "cards": {
+      "kpi_desktop": "flex flex-col p-6 bg-white border border-slate-200 rounded-none shadow-sm",
+      "ai_suggestion_mobile": "bg-slate-900 border border-slate-700 p-6 rounded-t-3xl shadow-[0_-8px_32px_rgba(0,0,0,0.5)]"
+    },
+    "inputs": {
+      "numpad": "grid grid-cols-3 gap-2 mt-4",
+      "numpad_key": "h-16 bg-slate-800 text-white text-2xl font-mono rounded-lg active:bg-slate-700 flex items-center justify-center"
+    },
+    "data_display": {
+      "table": "w-full text-sm text-left border-collapse",
+      "th": "px-4 py-3 bg-slate-50 border border-slate-200 font-bold text-slate-700 uppercase tracking-wider text-xs",
+      "td": "px-4 py-3 border border-slate-200 font-mono text-slate-800"
+    }
+  },
+  "interactions": {
+    "animations": "Minimal. Focus on immediate feedback. Flash green on success, shake/red on error.",
+    "hover_states": "Desktop: clear background shifts (hover:bg-slate-50). Mobile: active states (active:bg-slate-700) are more important than hover."
+  },
+  "icons": {
+    "library": "lucide-react",
+    "usage": "Use thick stroke-width (2.5 or 3) for mobile icons to ensure visibility. Use standard (2) for desktop."
+  },
+  "accessibility_and_testing": {
+    "contrast": "Ensure APCA contrast ratios > 60 for text. Use pure white text on status colors.",
+    "testing_attributes": "All interactive elements MUST use data-testid. Examples: data-testid='camera-capture-btn', data-testid='confirm-ai-btn', data-testid='qty-input', data-testid='kpi-oee-card'."
+  },
+  "media": {
+    "images": {
+      "factory_floor_1": "https://images.pexels.com/photos/34718922/pexels-photo-34718922.jpeg?auto=compress&cs=tinysrgb&dpr=2&h=650&w=940",
+      "factory_floor_2": "https://images.pexels.com/photos/34718930/pexels-photo-34718930.jpeg?auto=compress&cs=tinysrgb&dpr=2&h=650&w=940",
+      "machining_component": "https://images.pexels.com/photos/8865189/pexels-photo-8865189.jpeg?auto=compress&cs=tinysrgb&dpr=2&h=650&w=940",
+      "steel_part": "https://images.pexels.com/photos/257759/pexels-photo-257759.jpeg?auto=compress&cs=tinysrgb&dpr=2&h=650&w=940",
+      "worker_inspection_1": "https://images.pexels.com/photos/32845692/pexels-photo-32845692.jpeg?auto=compress&cs=tinysrgb&dpr=2&h=650&w=940",
+      "worker_inspection_2": "https://images.pexels.com/photos/32845694/pexels-photo-32845694.jpeg?auto=compress&cs=tinysrgb&dpr=2&h=650&w=940"
+    },
+    "usage_instructions": "Use factory_floor images for login/admin backgrounds (with heavy dark overlays). Use machining_component and steel_part as mock training data for the Component Master. Use worker_inspection photos for user profile avatars or onboarding empty states."
+  },
+  "instructions_to_main_agent": [
+    "Prioritize routing: separate '/dashboard' (desktop, light mode) and '/scanner' (mobile, dark mode) views.",
+    "For the mobile checker: The camera view should feel like a native app. Build a mock camera frame with a large shutter button, then a bottom sheet slides up showing AI suggestion (e.g., 'Steel Bolt M12 - 94% match').",
+    "Include a custom numeric keypad for the mobile app (do NOT rely on native HTML number inputs) because factory workers need massive buttons.",
+    "Use standard HTML tables with Tailwind border-collapse for desktop data. Make it dense.",
+    "DO NOT use generic SaaS rounded borders. Use 0px or max 4px radius for desktop, max 8px for mobile elements.",
+    "All buttons must have a data-testid for automated testing.",
+    "Charts should use 'recharts' library with strict industrial colors (Blue, Dark Grey) - no pastels."
+  ]
+}
