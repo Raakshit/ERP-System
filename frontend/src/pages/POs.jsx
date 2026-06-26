@@ -18,6 +18,7 @@ export default function POs() {
   const [pos, setPos] = useState([]);
   const [clients, setClients] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [filterClientId, setFilterClientId] = useState("all");
   const [open, setOpen] = useState(false);
   const [file, setFile] = useState(null);
   const [clientId, setClientId] = useState("");
@@ -189,15 +190,78 @@ export default function POs() {
       </div>
 
       <div className="p-6 lg:p-10">
-        {loading ? (
-          <div className="text-slate-500 mono text-xs uppercase tracking-widest">Loading…</div>
-        ) : pos.length === 0 ? (
-          <Card className="rounded-none border-slate-200 p-10 text-center">
-            <FileSpreadsheet className="h-10 w-10 text-slate-400 mx-auto" />
-            <div className="display text-lg font-bold mt-3 text-slate-900">No POs yet</div>
-            <div className="text-sm text-slate-500 mt-1">Upload your first production sheet to get started.</div>
-          </Card>
-        ) : (
+        {/* Client filter */}
+        {clients.length > 0 && (
+          <div className="flex items-center gap-2 mb-5 flex-wrap">
+            <span className="mono text-[10px] uppercase tracking-[0.2em] text-slate-500 mr-1">Client:</span>
+            <button
+              data-testid="filter-client-all"
+              onClick={() => setFilterClientId("all")}
+              className={`mono text-[11px] uppercase tracking-widest px-3 py-2 border transition-colors ${
+                filterClientId === "all"
+                  ? "bg-[#0052CC] border-[#0052CC] text-white"
+                  : "bg-white border-slate-300 text-slate-700 hover:bg-slate-50"
+              }`}
+            >
+              All <span className="ml-1 tabular-nums opacity-75">{pos.length}</span>
+            </button>
+            {clients.map((c) => {
+              const count = pos.filter((p) => p.client_id === c.id).length;
+              if (count === 0) return null;
+              const active = filterClientId === c.id;
+              return (
+                <button
+                  key={c.id}
+                  data-testid={`filter-client-${c.code}`}
+                  onClick={() => setFilterClientId(c.id)}
+                  className={`mono text-[11px] uppercase tracking-widest px-3 py-2 border transition-colors ${
+                    active
+                      ? "bg-[#0052CC] border-[#0052CC] text-white"
+                      : "bg-white border-slate-300 text-slate-700 hover:bg-slate-50"
+                  }`}
+                >
+                  {c.code} · {c.name} <span className="ml-1 tabular-nums opacity-75">{count}</span>
+                </button>
+              );
+            })}
+            {pos.some((p) => !p.client_id) && (
+              <button
+                data-testid="filter-client-none"
+                onClick={() => setFilterClientId("none")}
+                className={`mono text-[11px] uppercase tracking-widest px-3 py-2 border transition-colors ${
+                  filterClientId === "none"
+                    ? "bg-slate-700 border-slate-700 text-white"
+                    : "bg-white border-slate-300 text-slate-700 hover:bg-slate-50"
+                }`}
+              >
+                No Client <span className="ml-1 tabular-nums opacity-75">{pos.filter((p) => !p.client_id).length}</span>
+              </button>
+            )}
+          </div>
+        )}
+        {(() => {
+          const filteredPos = filterClientId === "all"
+            ? pos
+            : filterClientId === "none"
+              ? pos.filter((p) => !p.client_id)
+              : pos.filter((p) => p.client_id === filterClientId);
+          if (loading) {
+            return <div className="text-slate-500 mono text-xs uppercase tracking-widest">Loading…</div>;
+          }
+          if (filteredPos.length === 0) {
+            return (
+              <Card className="rounded-none border-slate-200 p-10 text-center">
+                <FileSpreadsheet className="h-10 w-10 text-slate-400 mx-auto" />
+                <div className="display text-lg font-bold mt-3 text-slate-900">
+                  {pos.length === 0 ? "No POs yet" : "No POs for this client"}
+                </div>
+                <div className="text-sm text-slate-500 mt-1">
+                  {pos.length === 0 ? "Upload your first production sheet to get started." : "Try a different client filter or upload a new PO."}
+                </div>
+              </Card>
+            );
+          }
+          return (
           <Card className="rounded-none border-slate-200 overflow-hidden">
             <table className="w-full text-sm">
               <thead className="bg-slate-50 border-b border-slate-200">
@@ -212,7 +276,7 @@ export default function POs() {
                 </tr>
               </thead>
               <tbody>
-                {pos.map((p, i) => {
+                {filteredPos.map((p, i) => {
                   const total = p.items.reduce((a, b) => a + b.qty, 0);
                   return (
                     <tr key={p.id} data-testid={`po-row-${p.po_number}`} className={`border-b border-slate-100 hover:bg-slate-50 ${i % 2 ? "bg-slate-50/30" : ""}`}>
@@ -250,7 +314,8 @@ export default function POs() {
               </tbody>
             </table>
           </Card>
-        )}
+          );
+        })()}
       </div>
     </div>
   );

@@ -1,4 +1,5 @@
 import { Link, NavLink, Outlet, useNavigate } from "react-router-dom";
+import { useState } from "react";
 import { useAuth } from "@/context/AuthContext";
 import {
   LayoutDashboard,
@@ -11,6 +12,8 @@ import {
   Camera,
   LogOut,
   Factory,
+  ChevronDown,
+  ChevronRight,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 
@@ -47,6 +50,19 @@ export default function Layout() {
     .map((s) => ({ ...s, items: s.items.filter((n) => n.roles.includes(user?.role)) }))
     .filter((s) => s.items.length > 0);
 
+  const [collapsed, setCollapsed] = useState(() => {
+    try {
+      return JSON.parse(localStorage.getItem("pf_nav_collapsed") || "{}");
+    } catch { return {}; }
+  });
+  const toggleSection = (label) => {
+    setCollapsed((prev) => {
+      const next = { ...prev, [label]: !prev[label] };
+      localStorage.setItem("pf_nav_collapsed", JSON.stringify(next));
+      return next;
+    });
+  };
+
   return (
     <div className="flex h-screen bg-slate-50">
       {/* Sidebar */}
@@ -68,36 +84,49 @@ export default function Layout() {
         </div>
 
         <nav className="flex-1 px-3 py-4 space-y-4 overflow-y-auto">
-          {sections.map((sec, si) => (
-            <div key={si} className="space-y-1">
-              {sec.label && (
-                <div className="px-3 pt-1 pb-1 mono text-[9px] uppercase tracking-[0.25em] text-slate-400">
-                  {sec.label}
-                </div>
-              )}
-              {sec.items.map((n) => {
-                const Icon = n.icon;
-                return (
-                  <NavLink
-                    key={n.to}
-                    to={n.to}
-                    end={n.end}
-                    data-testid={`nav-${n.label.toLowerCase().replace(/\s+/g, "-")}`}
-                    className={({ isActive }) =>
-                      `flex items-center gap-3 px-3 py-2.5 text-sm font-medium transition-colors ${
-                        isActive
-                          ? "bg-[#0052CC] text-white"
-                          : "text-slate-700 hover:bg-slate-100"
-                      }`
-                    }
+          {sections.map((sec, si) => {
+            const isCollapsed = sec.label ? !!collapsed[sec.label] : false;
+            return (
+              <div key={si} className="space-y-1">
+                {sec.label && (
+                  <button
+                    type="button"
+                    onClick={() => toggleSection(sec.label)}
+                    data-testid={`nav-section-toggle-${sec.label.toLowerCase().replace(/\s+/g, "-")}`}
+                    className="w-full flex items-center justify-between px-3 pt-1 pb-1 mono text-[9px] uppercase tracking-[0.25em] text-slate-400 hover:text-slate-700 transition-colors"
                   >
-                    <Icon className="h-4 w-4" strokeWidth={2} />
-                    {n.label}
-                  </NavLink>
-                );
-              })}
-            </div>
-          ))}
+                    <span>{sec.label}</span>
+                    {isCollapsed ? (
+                      <ChevronRight className="h-3 w-3" strokeWidth={2.5} />
+                    ) : (
+                      <ChevronDown className="h-3 w-3" strokeWidth={2.5} />
+                    )}
+                  </button>
+                )}
+                {!isCollapsed && sec.items.map((n) => {
+                  const Icon = n.icon;
+                  return (
+                    <NavLink
+                      key={n.to}
+                      to={n.to}
+                      end={n.end}
+                      data-testid={`nav-${n.label.toLowerCase().replace(/\s+/g, "-")}`}
+                      className={({ isActive }) =>
+                        `flex items-center gap-3 px-3 py-2.5 text-sm font-medium transition-colors ${
+                          isActive
+                            ? "bg-[#0052CC] text-white"
+                            : "text-slate-700 hover:bg-slate-100"
+                        }`
+                      }
+                    >
+                      <Icon className="h-4 w-4" strokeWidth={2} />
+                      {n.label}
+                    </NavLink>
+                  );
+                })}
+              </div>
+            );
+          })}
         </nav>
 
         <div className="p-3 border-t border-slate-200 space-y-2">
