@@ -270,9 +270,9 @@ export default function SKUs() {
             <thead className="bg-slate-50 border-b border-slate-200">
               <tr className="text-left mono text-[10px] uppercase tracking-widest text-slate-600">
                 {[
+                  { key: "client_code", label: "Client" },
                   { key: "code", label: "Code" },
                   { key: "name", label: "Name" },
-                  { key: "client_code", label: "Client" },
                   { key: "collection", label: "Collection" },
                   { key: "size", label: "Size" },
                   { key: "finish", label: "Finish" },
@@ -301,13 +301,13 @@ export default function SKUs() {
                 </tr>
               ) : filteredSkus.map((s, i) => (
                 <tr key={s.id} className={`border-b border-slate-100 hover:bg-slate-50 ${i % 2 ? "bg-slate-50/30" : ""}`}>
-                  <td className="px-4 py-3 mono font-bold text-slate-900">{s.code}</td>
-                  <td className="px-4 py-3 text-slate-800">{s.name}</td>
                   <td className="px-4 py-3 text-xs">
                     {s.client_code ? (
                       <span><span className="mono font-bold text-slate-900">{s.client_code}</span> <span className="text-slate-500">{s.client_name}</span></span>
                     ) : <span className="text-slate-300 mono">—</span>}
                   </td>
+                  <td className="px-4 py-3 mono font-bold text-slate-900">{s.code}</td>
+                  <td className="px-4 py-3 text-slate-800">{s.name}</td>
                   <td className="px-4 py-3 mono text-xs">{s.collection || "—"}</td>
                   <td className="px-4 py-3 mono text-xs">{s.size || "—"}</td>
                   <td className="px-4 py-3 mono text-xs">{s.finish || "—"}</td>
