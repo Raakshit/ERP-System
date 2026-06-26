@@ -293,7 +293,7 @@ export default function SKUs() {
       <div className="px-6 lg:px-10 py-8 border-b border-slate-200 bg-white flex items-center justify-between">
         <div>
           <div className="mono text-[10px] uppercase tracking-[0.3em] text-slate-500">── Master Data</div>
-          <h1 className="display text-3xl lg:text-4xl font-black tracking-tighter text-slate-900 mt-2">SKU Attributes</h1>
+          <h1 className="display text-3xl lg:text-4xl font-black tracking-tighter text-slate-900 mt-2">SKU Master</h1>
         </div>
         <div className="flex items-center gap-2">
           <Button data-testid="sku-template-btn" onClick={downloadTemplate} variant="outline" className="rounded-none">
