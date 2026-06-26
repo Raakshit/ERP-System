@@ -10,6 +10,7 @@ import {
 import { Plus, Trash2, Pencil, X, Upload, Download, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { useAuth } from "@/context/AuthContext";
+import { COMPONENT_CATEGORIES } from "@/lib/constants";
 
 const empty = { code: "", name: "", collection: "", size: "", finish: "", bom: [] };
 
@@ -42,19 +43,28 @@ export default function SKUs() {
     setEditing(s);
     setForm({
       code: s.code, name: s.name, collection: s.collection, size: s.size, finish: s.finish,
-      bom: s.bom.map((b) => ({ ...b })),
+      bom: s.bom.map((b) => {
+        const comp = components.find((c) => c.id === b.component_id);
+        return { ...b, _category: comp?.category || "Hardware Items" };
+      }),
     });
     setOpen(true);
   };
 
-  const addBom = () => setForm((f) => ({ ...f, bom: [...f.bom, { component_id: "", component_code: "", component_name: "", qty_per_sku: 1 }] }));
+  const addBom = () => setForm((f) => ({ ...f, bom: [...f.bom, { component_id: "", component_code: "", component_name: "", qty_per_sku: 1, _category: "Hardware Items" }] }));
   const removeBom = (i) => setForm((f) => ({ ...f, bom: f.bom.filter((_, idx) => idx !== i) }));
+  const setBomCategory = (i, cat) => {
+    setForm((f) => ({
+      ...f,
+      bom: f.bom.map((b, idx) => idx === i ? { ...b, _category: cat, component_id: "", component_code: "", component_name: "" } : b),
+    }));
+  };
   const setBomComponent = (i, componentId) => {
     const comp = components.find((c) => c.id === componentId);
     if (!comp) return;
     setForm((f) => ({
       ...f,
-      bom: f.bom.map((b, idx) => idx === i ? { ...b, component_id: comp.id, component_code: comp.code, component_name: comp.name } : b),
+      bom: f.bom.map((b, idx) => idx === i ? { ...b, component_id: comp.id, component_code: comp.code, component_name: comp.name, _category: comp.category || b._category } : b),
     }));
   };
   const setBomQty = (i, qty) => setForm((f) => ({
@@ -67,7 +77,10 @@ export default function SKUs() {
         toast.error("Code and name required");
         return;
       }
-      const validBom = form.bom.filter((b) => b.component_id && b.qty_per_sku > 0);
+      // Strip _category before sending
+      const validBom = form.bom
+        .filter((b) => b.component_id && b.qty_per_sku > 0)
+        .map(({ _category, ...rest }) => rest);
       if (editing) {
         await api.put(`/skus/${editing.id}`, { ...form, bom: validBom });
         toast.success("SKU updated");
@@ -302,32 +315,61 @@ export default function SKUs() {
                 {form.bom.length === 0 && (
                   <div className="text-xs text-slate-500 mono py-3">No components yet. Add at least one to enable AI recognition.</div>
                 )}
-                {form.bom.map((b, i) => (
-                  <div key={i} className="flex items-center gap-2">
-                    <select
-                      data-testid={`bom-component-${i}`}
-                      value={b.component_id}
-                      onChange={(e) => setBomComponent(i, e.target.value)}
-                      className="flex-1 h-10 border border-slate-300 rounded-none bg-white px-2 text-sm font-mono"
-                    >
-                      <option value="">Select component…</option>
-                      {components.map((c) => (
-                        <option key={c.id} value={c.id}>{c.code} · {c.name}</option>
-                      ))}
-                    </select>
-                    <Input
-                      data-testid={`bom-qty-${i}`}
-                      type="number"
-                      step="0.01"
-                      value={b.qty_per_sku}
-                      onChange={(e) => setBomQty(i, e.target.value)}
-                      className="w-24 rounded-none"
-                    />
-                    <button type="button" onClick={() => removeBom(i)} className="p-2 text-slate-400 hover:text-red-600">
-                      <X className="h-4 w-4" />
-                    </button>
-                  </div>
-                ))}
+                {form.bom.map((b, i) => {
+                  const cat = b._category || "Hardware Items";
+                  const filteredComps = components.filter((c) => (c.category || "Hardware Items") === cat);
+                  return (
+                    <div key={i} className="border border-slate-200 p-3 space-y-2">
+                      <div className="flex items-center gap-1">
+                        <span className="mono text-[9px] uppercase tracking-widest text-slate-500 mr-1">Category:</span>
+                        {COMPONENT_CATEGORIES.map((c) => (
+                          <button
+                            key={c}
+                            type="button"
+                            data-testid={`bom-cat-${i}-${c.replace(/\s+/g, "-").toLowerCase()}`}
+                            onClick={() => setBomCategory(i, c)}
+                            className={`mono text-[10px] uppercase tracking-widest px-2 py-1 border ${
+                              cat === c
+                                ? "bg-[#0052CC] border-[#0052CC] text-white"
+                                : "bg-white border-slate-300 text-slate-700 hover:bg-slate-50"
+                            }`}
+                          >
+                            {c.replace(" Items", "")}
+                          </button>
+                        ))}
+                        <button type="button" onClick={() => removeBom(i)} className="ml-auto p-1 text-slate-400 hover:text-red-600">
+                          <X className="h-4 w-4" />
+                        </button>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <select
+                          data-testid={`bom-component-${i}`}
+                          value={b.component_id}
+                          onChange={(e) => setBomComponent(i, e.target.value)}
+                          className="flex-1 h-10 border border-slate-300 rounded-none bg-white px-2 text-sm font-mono"
+                        >
+                          <option value="">
+                            {filteredComps.length === 0
+                              ? `No components in "${cat}" — add one in Component Master`
+                              : `Select ${cat.replace(" Items", "").toLowerCase()} component…`}
+                          </option>
+                          {filteredComps.map((c) => (
+                            <option key={c.id} value={c.id}>{c.code} · {c.name}</option>
+                          ))}
+                        </select>
+                        <Input
+                          data-testid={`bom-qty-${i}`}
+                          type="number"
+                          step="0.01"
+                          value={b.qty_per_sku}
+                          onChange={(e) => setBomQty(i, e.target.value)}
+                          className="w-24 rounded-none"
+                          placeholder="Qty"
+                        />
+                      </div>
+                    </div>
+                  );
+                })}
               </div>
             </div>
           </div>

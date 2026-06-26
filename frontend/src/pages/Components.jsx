@@ -12,8 +12,9 @@ import { Plus, Trash2, Pencil, Upload, Image as ImageIcon, Download, Loader2 } f
 import { toast } from "sonner";
 import { useAuth } from "@/context/AuthContext";
 import AuthImage from "@/components/AuthImage";
+import { COMPONENT_CATEGORIES } from "@/lib/constants";
 
-const empty = { code: "", name: "", description: "", category: "" };
+const empty = { code: "", name: "", description: "", category: "Hardware Items" };
 
 export default function Components() {
   const { user } = useAuth();
@@ -27,6 +28,7 @@ export default function Components() {
   const [uploadFile, setUploadFile] = useState(null);
   const [uploading, setUploading] = useState(false);
   const [uploadResult, setUploadResult] = useState(null);
+  const [filter, setFilter] = useState("All");
 
   const load = async () => {
     const { data } = await api.get("/components");
@@ -34,10 +36,10 @@ export default function Components() {
   };
   useEffect(() => { load(); }, []);
 
-  const startCreate = () => { setEditing(null); setForm(empty); setOpen(true); };
+  const startCreate = () => { setEditing(null); setForm({ ...empty, category: filter !== "All" ? filter : "Hardware Items" }); setOpen(true); };
   const startEdit = (c) => {
     setEditing(c);
-    setForm({ code: c.code, name: c.name, description: c.description || "", category: c.category || "" });
+    setForm({ code: c.code, name: c.name, description: c.description || "", category: c.category || "Hardware Items" });
     setOpen(true);
   };
 
@@ -148,8 +150,33 @@ export default function Components() {
       </div>
 
       <div className="p-6 lg:p-10">
+        {/* Category filter chips */}
+        <div className="flex flex-wrap items-center gap-2 mb-6">
+          <div className="mono text-[10px] uppercase tracking-[0.2em] text-slate-500 mr-2">Filter:</div>
+          {["All", ...COMPONENT_CATEGORIES].map((cat) => {
+            const count = cat === "All"
+              ? items.length
+              : items.filter((c) => (c.category || "") === cat).length;
+            const active = filter === cat;
+            return (
+              <button
+                key={cat}
+                data-testid={`filter-${cat.replace(/\s+/g, "-").toLowerCase()}`}
+                onClick={() => setFilter(cat)}
+                className={`mono text-[11px] uppercase tracking-widest px-3 py-2 border transition-colors ${
+                  active
+                    ? "bg-[#0052CC] border-[#0052CC] text-white"
+                    : "bg-white border-slate-300 text-slate-700 hover:bg-slate-50"
+                }`}
+              >
+                {cat} <span className="ml-1 tabular-nums opacity-75">{count}</span>
+              </button>
+            );
+          })}
+        </div>
+
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-          {items.map((c) => (
+          {items.filter((c) => filter === "All" || (c.category || "") === filter).map((c) => (
             <Card key={c.id} data-testid={`component-card-${c.code}`} className="rounded-none border-slate-200 overflow-hidden flex flex-col">
               <div className="aspect-video bg-slate-100 relative">
                 {c.primary_photo ? (
@@ -218,8 +245,15 @@ export default function Components() {
               <Input data-testid="comp-form-name" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} className="mt-1 rounded-none" />
             </div>
             <div>
-              <Label className="mono text-[10px] uppercase tracking-widest">Category</Label>
-              <Input value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value })} className="mt-1 rounded-none" />
+              <Label className="mono text-[10px] uppercase tracking-widest">Category *</Label>
+              <select
+                data-testid="comp-form-category"
+                value={form.category}
+                onChange={(e) => setForm({ ...form, category: e.target.value })}
+                className="mt-1 w-full h-10 border border-slate-300 rounded-none bg-white px-2 text-sm font-mono"
+              >
+                {COMPONENT_CATEGORIES.map((c) => <option key={c} value={c}>{c}</option>)}
+              </select>
             </div>
             <div>
               <Label className="mono text-[10px] uppercase tracking-widest">Description</Label>

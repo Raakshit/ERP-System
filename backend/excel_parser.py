@@ -285,11 +285,11 @@ def build_component_sample_template() -> bytes:
     ws.title = "Component Master"
     ws.append(["Code", "Name", "Category", "Description"])
     samples = [
-        ["CMP-BLT-M12", "Steel Bolt M12", "Fasteners", "Stainless steel hex bolt, M12 thread, 50mm length"],
-        ["CMP-NUT-M12", "Hex Nut M12", "Fasteners", "Stainless steel hex nut matching M12 bolt"],
-        ["CMP-WSR-12", "Washer 12mm", "Fasteners", "Flat washer, 12mm inner diameter"],
-        ["CMP-KNB-AB", "Antique Brass Knob", "Hardware", "Round brass knob, antique finish, 35mm diameter"],
-        ["CMP-PLT-DH", "Door Handle Plate", "Hardware", "Rectangular door handle backplate, 150x40mm"],
+        ["CMP-BLT-M12", "Steel Bolt M12", "Hardware Items", "Stainless steel hex bolt, M12 thread, 50mm length"],
+        ["CMP-NUT-M12", "Hex Nut M12", "Hardware Items", "Stainless steel hex nut matching M12 bolt"],
+        ["CMP-WSR-12", "Washer 12mm", "Hardware Items", "Flat washer, 12mm inner diameter"],
+        ["CMP-SCR-PH-4x20", "Phillips Screw 4x20", "Assembly Items", "Phillips head wood screw, 4x20mm, brass plated"],
+        ["CMP-BOX-S1", "Small Polybag", "Packing Items", "Clear LDPE polybag, 10x15cm"],
     ]
     for r in samples:
         ws.append(r)
@@ -297,7 +297,7 @@ def build_component_sample_template() -> bytes:
         ws.column_dimensions[chr(64 + i)].width = w
     note_ws = wb.create_sheet("Instructions")
     note_ws.append(["One row per component. Existing components (matched by Code) will be UPDATED with the new Name/Category/Description; new codes are created."])
-    note_ws.append(["Code and Name are required. Category and Description are optional but help AI recognition accuracy."])
+    note_ws.append(["Code and Name are required. Category should be one of: Hardware Items, Assembly Items, Packing Items"])
     note_ws.append(["Photos cannot be uploaded via Excel — add training photos individually from the Components page after import."])
     note_ws.column_dimensions["A"].width = 110
     buf = io.BytesIO()
