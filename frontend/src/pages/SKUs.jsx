@@ -18,7 +18,7 @@ const empty = {
   assigned_unique_code: "", factory_code: "",
   net_weight_kg: 0, actual_ctc: "", threading: "", product_unit: "Piece",
   // Primary packaging
-  hm_bag_code: "", ld_polybag_code: "", inner_box_code: "", inner_box_quantity: 0,
+  hm_bag_code: "", ld_polybag_code: "", bubble_bag_code: "", inner_box_code: "", inner_box_quantity: 0,
   carton_code: "", carton_net_weight_kg: 0, carton_gross_weight_kg: 0,
   // Lists
   bom: [], assembly_items: [], packaging_items: [],
@@ -78,6 +78,7 @@ export default function SKUs() {
       product_unit: s.product_unit || "Piece",
       hm_bag_code: s.hm_bag_code || "",
       ld_polybag_code: s.ld_polybag_code || "",
+      bubble_bag_code: s.bubble_bag_code || "",
       inner_box_code: s.inner_box_code || "",
       inner_box_quantity: s.inner_box_quantity || 0,
       carton_code: s.carton_code || "",
@@ -596,6 +597,9 @@ export default function SKUs() {
                 </Field>
                 <Field label="LD Polybag Code">
                   <PackagingSelect testid="sku-form-ldpb" value={form.ld_polybag_code} onChange={(v) => setForm({ ...form, ld_polybag_code: v })} packagings={packagings} typeFilter="LD Polybag" />
+                </Field>
+                <Field label="Bubble Bag Code">
+                  <PackagingSelect testid="sku-form-bbag" value={form.bubble_bag_code} onChange={(v) => setForm({ ...form, bubble_bag_code: v })} packagings={packagings} typeFilter="Bubble Bag" />
                 </Field>
                 <Field label="Inner Box Code">
                   <PackagingSelect testid="sku-form-inbox" value={form.inner_box_code} onChange={(v) => setForm({ ...form, inner_box_code: v })} packagings={packagings} typeFilter="Inner Box" />

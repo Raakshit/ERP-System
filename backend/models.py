@@ -116,6 +116,7 @@ class SKUBase(BaseModel):
     # ─── Primary packaging assignment (references Packaging Master by code) ───
     hm_bag_code: Optional[str] = ""
     ld_polybag_code: Optional[str] = ""
+    bubble_bag_code: Optional[str] = ""
     inner_box_code: Optional[str] = ""
     inner_box_quantity: Optional[int] = 0      # pieces per inner box
     carton_code: Optional[str] = ""

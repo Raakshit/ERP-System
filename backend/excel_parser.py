@@ -129,6 +129,7 @@ SKU_COLUMN_ALIASES = {
     # Primary packaging
     "hm_bag_code": ["hm bag code", "hm bag", "hm_bag_code", "hm bag pkg"],
     "ld_polybag_code": ["ld polybag code", "ld polybag", "lp polybag", "lp polybag code", "polybag code", "ld_polybag_code"],
+    "bubble_bag_code": ["bubble bag code", "bubble bag", "bb code", "bb", "bubble_bag_code"],
     "inner_box_code": ["inner box code", "inner box", "inner_box_code"],
     "inner_box_quantity": ["inner box quantity", "inner box qty", "pcs per inner box", "inner_box_quantity"],
     "carton_code": ["carton code", "master carton code", "carton_code"],
@@ -267,6 +268,7 @@ def _parse_main_sku_sheet(ws) -> dict:
                 "product_unit": str(get("product_unit")).strip(),
                 "hm_bag_code": str(get("hm_bag_code")).strip(),
                 "ld_polybag_code": str(get("ld_polybag_code")).strip(),
+                "bubble_bag_code": str(get("bubble_bag_code")).strip(),
                 "inner_box_code": str(get("inner_box_code")).strip(),
                 "inner_box_quantity": _safe_int(get("inner_box_quantity")),
                 "carton_code": str(get("carton_code")).strip(),
@@ -340,6 +342,7 @@ def _parse_attributes_sheet(ws, grouped: dict):
                 "product_unit": str(get("product_unit")).strip(),
                 "hm_bag_code": str(get("hm_bag_code")).strip(),
                 "ld_polybag_code": str(get("ld_polybag_code")).strip(),
+                "bubble_bag_code": str(get("bubble_bag_code")).strip(),
                 "inner_box_code": str(get("inner_box_code")).strip(),
                 "inner_box_quantity": _safe_int(get("inner_box_quantity")),
                 "carton_code": str(get("carton_code")).strip(),
@@ -444,7 +447,7 @@ def build_sku_sample_template() -> bytes:
         "Production Category", "Product Type", "Product Unit",
         "Collection", "Size", "Finish",
         "Net Weight (kg)", "Actual CTC", "Threading",
-        "HM Bag Code", "LD Polybag Code",
+        "HM Bag Code", "LD Polybag Code", "Bubble Bag Code",
         "Inner Box Code", "Inner Box Quantity",
         "Carton Code", "Units per Carton", "Carton Net Weight (kg)",
     ]
@@ -454,7 +457,7 @@ def build_sku_sample_template() -> bytes:
         "Cast Brass", "Door Handle", "Pair",
         "Heritage", '6"', "Antique Brass",
         0.42, "96mm", "M6",
-        "PKG-HMBAG-S", "PKG-LDPB-M",
+        "PKG-HMBAG-S", "PKG-LDPB-M", "PKG-BBAG-S",
         "PKG-INBOX-DH", 1,
         "PKG-CTN-20", 20, 9.5,
     ])
@@ -463,11 +466,11 @@ def build_sku_sample_template() -> bytes:
         "Cast Brass", "Cabinet Pull", "Piece",
         "Heritage", '4"', "Antique Brass",
         0.18, "128mm", "M4",
-        "PKG-HMBAG-S", "",
+        "PKG-HMBAG-S", "", "",
         "PKG-INBOX-DH", 4,
         "PKG-CTN-20", 50, 11.0,
     ])
-    attr_widths = [16, 26, 18, 16, 18, 18, 12, 16, 10, 18, 14, 12, 12, 16, 16, 16, 14, 16, 14, 20]
+    attr_widths = [16, 26, 18, 16, 18, 18, 12, 16, 10, 18, 14, 12, 12, 16, 16, 16, 16, 14, 16, 14, 20]
     for i, w in enumerate(attr_widths, start=1):
         col_letter = openpyxl.utils.get_column_letter(i)
         attr.column_dimensions[col_letter].width = w

@@ -393,7 +393,7 @@ async def delete_finish(finish_id: str, _user=Depends(require_role("admin"))):
 # ============================================================
 # PACKAGINGS (master)
 # ============================================================
-PACKAGING_TYPES = ["HM Bag", "LD Polybag", "Inner Box", "Carton", "Bubble Wrap", "Tape", "Label", "Other"]
+PACKAGING_TYPES = ["HM Bag", "LD Polybag", "Bubble Bag", "Inner Box", "Carton", "Bubble Wrap", "Tape", "Label", "Other"]
 
 
 @api.get("/packagings")
@@ -725,6 +725,7 @@ async def list_skus(_user=Depends(auth_dependency)):
         "product_unit": "Piece",
         "hm_bag_code": "",
         "ld_polybag_code": "",
+        "bubble_bag_code": "",
         "inner_box_code": "",
         "inner_box_quantity": 0,
         "carton_code": "",
@@ -788,6 +789,7 @@ def _sku_doc_from_payload(payload: SKUCreate) -> dict:
         # Primary packaging assignment
         "hm_bag_code": (payload.hm_bag_code or "").strip().upper(),
         "ld_polybag_code": (payload.ld_polybag_code or "").strip().upper(),
+        "bubble_bag_code": (payload.bubble_bag_code or "").strip().upper(),
         "inner_box_code": (payload.inner_box_code or "").strip().upper(),
         "inner_box_quantity": int(payload.inner_box_quantity or 0),
         "carton_code": (payload.carton_code or "").strip().upper(),
@@ -834,6 +836,7 @@ def _compute_carton_gross_weight(sku: dict, pkg_by_code: dict) -> float:
 
     pkg_kg += w(sku.get("hm_bag_code")) * upc
     pkg_kg += w(sku.get("ld_polybag_code")) * upc
+    pkg_kg += w(sku.get("bubble_bag_code")) * upc
     if inner_qty > 0:
         pkg_kg += w(sku.get("inner_box_code")) * math.ceil(upc / inner_qty)
     pkg_kg += w(sku.get("carton_code"))  # 1 master carton
@@ -958,7 +961,7 @@ async def upload_sku_excel(
         extra_fields = {}
         for k in [
             "assigned_unique_code", "factory_code", "actual_ctc", "threading",
-            "product_unit", "hm_bag_code", "ld_polybag_code", "inner_box_code", "carton_code",
+            "product_unit", "hm_bag_code", "ld_polybag_code", "bubble_bag_code", "inner_box_code", "carton_code",
         ]:
             v = (payload.get(k) or "").strip() if isinstance(payload.get(k), str) else payload.get(k)
             if v:
