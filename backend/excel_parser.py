@@ -213,5 +213,97 @@ def build_sku_sample_template() -> bytes:
     note_ws.column_dimensions["A"].width = 100
     buf = io.BytesIO()
     wb.save(buf)
+
+
+# ============================================================
+# COMPONENT MASTER EXCEL UPLOAD
+# Columns: Code | Name | Category | Description
+# ============================================================
+COMPONENT_COLUMN_ALIASES = {
+    "code": ["code", "component code", "comp code"],
+    "name": ["name", "component name", "comp name"],
+    "category": ["category", "type", "group"],
+    "description": ["description", "desc", "details"],
+}
+
+
+def _map_component_headers(headers: List[str]) -> dict:
+    mapping = {}
+    norm = [_normalize_header(h) for h in headers]
+    for key, aliases in COMPONENT_COLUMN_ALIASES.items():
+        for i, h in enumerate(norm):
+            if h in aliases:
+                mapping[key] = i
+                break
+    return mapping
+
+
+def parse_component_excel(file_bytes: bytes) -> List[dict]:
+    wb = openpyxl.load_workbook(io.BytesIO(file_bytes), data_only=True)
+    ws = wb.active
+    rows_iter = ws.iter_rows(values_only=True)
+    headers = next(rows_iter, None)
+    if not headers:
+        return []
+
+    mapping = _map_component_headers([str(h) if h is not None else "" for h in headers])
+    required = ["code", "name"]
+    missing = [r for r in required if r not in mapping]
+    if missing:
+        raise ValueError(
+            f"Missing required columns: {missing}. Expected: Code, Name, Category, Description"
+        )
+
+    out = []
+    for row in rows_iter:
+        if row is None or all(c is None for c in row):
+            continue
+
+        def get(k):
+            idx = mapping.get(k)
+            if idx is None or idx >= len(row):
+                return ""
+            v = row[idx]
+            return "" if v is None else v
+
+        code = str(get("code")).strip()
+        name = str(get("name")).strip()
+        if not code or not name:
+            continue
+        out.append({
+            "code": code,
+            "name": name,
+            "category": str(get("category")).strip(),
+            "description": str(get("description")).strip(),
+        })
+    return out
+
+
+def build_component_sample_template() -> bytes:
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "Component Master"
+    ws.append(["Code", "Name", "Category", "Description"])
+    samples = [
+        ["CMP-BLT-M12", "Steel Bolt M12", "Fasteners", "Stainless steel hex bolt, M12 thread, 50mm length"],
+        ["CMP-NUT-M12", "Hex Nut M12", "Fasteners", "Stainless steel hex nut matching M12 bolt"],
+        ["CMP-WSR-12", "Washer 12mm", "Fasteners", "Flat washer, 12mm inner diameter"],
+        ["CMP-KNB-AB", "Antique Brass Knob", "Hardware", "Round brass knob, antique finish, 35mm diameter"],
+        ["CMP-PLT-DH", "Door Handle Plate", "Hardware", "Rectangular door handle backplate, 150x40mm"],
+    ]
+    for r in samples:
+        ws.append(r)
+    for i, w in enumerate([18, 28, 16, 50], start=1):
+        ws.column_dimensions[chr(64 + i)].width = w
+    note_ws = wb.create_sheet("Instructions")
+    note_ws.append(["One row per component. Existing components (matched by Code) will be UPDATED with the new Name/Category/Description; new codes are created."])
+    note_ws.append(["Code and Name are required. Category and Description are optional but help AI recognition accuracy."])
+    note_ws.append(["Photos cannot be uploaded via Excel — add training photos individually from the Components page after import."])
+    note_ws.column_dimensions["A"].width = 110
+    buf = io.BytesIO()
+    wb.save(buf)
+    buf.seek(0)
+    return buf.read()
+
     buf.seek(0)
     return buf.read()

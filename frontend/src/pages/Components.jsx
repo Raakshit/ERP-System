@@ -8,7 +8,7 @@ import { Card } from "@/components/ui/card";
 import {
   Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger, DialogFooter,
 } from "@/components/ui/dialog";
-import { Plus, Trash2, Pencil, Upload, Image as ImageIcon } from "lucide-react";
+import { Plus, Trash2, Pencil, Upload, Image as ImageIcon, Download, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { useAuth } from "@/context/AuthContext";
 import AuthImage from "@/components/AuthImage";
@@ -23,6 +23,10 @@ export default function Components() {
   const [editing, setEditing] = useState(null);
   const [form, setForm] = useState(empty);
   const fileInputs = useRef({});
+  const [uploadOpen, setUploadOpen] = useState(false);
+  const [uploadFile, setUploadFile] = useState(null);
+  const [uploading, setUploading] = useState(false);
+  const [uploadResult, setUploadResult] = useState(null);
 
   const load = async () => {
     const { data } = await api.get("/components");
@@ -74,6 +78,45 @@ export default function Components() {
     }
   };
 
+  const downloadTemplate = async () => {
+    try {
+      const res = await api.get("/components/sample-template", { responseType: "blob" });
+      const url = URL.createObjectURL(res.data);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "component_master_template.xlsx";
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch (e) {
+      toast.error("Template download failed");
+    }
+  };
+
+  const upload = async () => {
+    if (!uploadFile) return;
+    setUploading(true);
+    setUploadResult(null);
+    try {
+      const fd = new FormData();
+      fd.append("file", uploadFile);
+      const { data } = await api.post("/components/upload", fd, {
+        headers: { "Content-Type": "multipart/form-data" },
+      });
+      setUploadResult(data);
+      const msg = `${data.created} created · ${data.updated} updated`;
+      if (data.duplicates_in_file?.length) {
+        toast.warning(msg + " · duplicates skipped");
+      } else {
+        toast.success(msg);
+      }
+      load();
+    } catch (e) {
+      toast.error(e.response?.data?.detail || "Upload failed");
+    } finally {
+      setUploading(false);
+    }
+  };
+
   return (
     <div data-testid="components-page">
       <div className="px-6 lg:px-10 py-8 border-b border-slate-200 bg-white flex items-center justify-between">
@@ -82,11 +125,26 @@ export default function Components() {
           <h1 className="display text-3xl lg:text-4xl font-black tracking-tighter text-slate-900 mt-2">Component Master</h1>
           <p className="text-sm text-slate-600 mt-1">Upload training photos to improve AI recognition accuracy.</p>
         </div>
-        {canEdit && (
-          <Button onClick={startCreate} data-testid="add-component-btn" className="rounded-none bg-[#0052CC] hover:bg-[#0043A6]">
-            <Plus className="h-4 w-4 mr-2" /> New Component
+        <div className="flex items-center gap-2">
+          <Button data-testid="comp-template-btn" onClick={downloadTemplate} variant="outline" className="rounded-none">
+            <Download className="h-4 w-4 mr-2" /> Template
           </Button>
-        )}
+          {canEdit && (
+            <Button
+              data-testid="comp-upload-open-btn"
+              onClick={() => { setUploadFile(null); setUploadResult(null); setUploadOpen(true); }}
+              variant="outline"
+              className="rounded-none"
+            >
+              <Upload className="h-4 w-4 mr-2" /> Upload Excel
+            </Button>
+          )}
+          {canEdit && (
+            <Button onClick={startCreate} data-testid="add-component-btn" className="rounded-none bg-[#0052CC] hover:bg-[#0043A6]">
+              <Plus className="h-4 w-4 mr-2" /> New Component
+            </Button>
+          )}
+        </div>
       </div>
 
       <div className="p-6 lg:p-10">
@@ -171,6 +229,57 @@ export default function Components() {
           <DialogFooter>
             <Button onClick={save} data-testid="comp-form-save" className="rounded-none bg-[#0052CC] hover:bg-[#0043A6] w-full h-11">
               {editing ? "Save Changes" : "Create"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={uploadOpen} onOpenChange={setUploadOpen}>
+        <DialogContent className="rounded-none max-w-lg">
+          <DialogHeader>
+            <DialogTitle className="display font-bold tracking-tight">Bulk Upload Component Master</DialogTitle>
+          </DialogHeader>
+          <div className="space-y-3">
+            <div className="bg-slate-50 border border-slate-200 p-3 text-xs text-slate-700 mono leading-relaxed">
+              Columns: <span className="font-bold">Code · Name · Category · Description</span><br />
+              Existing component codes are UPDATED; new codes are created. Training photos must be uploaded individually after import.
+            </div>
+            <div>
+              <Label className="mono text-[10px] uppercase tracking-widest">Excel File (.xlsx)</Label>
+              <Input
+                data-testid="comp-upload-input"
+                type="file"
+                accept=".xlsx"
+                onChange={(e) => { setUploadFile(e.target.files?.[0] || null); setUploadResult(null); }}
+                className="mt-1 rounded-none"
+              />
+            </div>
+            {uploadResult && (
+              <div className="border border-slate-200 p-3 space-y-2 text-xs" data-testid="comp-upload-result">
+                <div className="flex items-center gap-4">
+                  <div><span className="mono text-slate-500">Created:</span> <span className="font-bold text-emerald-700 mono tabular-nums">{uploadResult.created}</span></div>
+                  <div><span className="mono text-slate-500">Updated:</span> <span className="font-bold text-blue-700 mono tabular-nums">{uploadResult.updated}</span></div>
+                </div>
+                {uploadResult.duplicates_in_file?.length > 0 && (
+                  <div>
+                    <div className="mono text-[10px] uppercase tracking-widest text-amber-700 mt-2">Duplicate Codes in File (skipped)</div>
+                    <ul className="text-[11px] text-slate-700 mono mt-1 max-h-28 overflow-y-auto">
+                      {uploadResult.duplicates_in_file.map((m, i) => <li key={i}>· {m}</li>)}
+                    </ul>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+          <DialogFooter>
+            <Button
+              data-testid="comp-upload-submit"
+              onClick={upload}
+              disabled={!uploadFile || uploading}
+              className="rounded-none bg-[#0052CC] hover:bg-[#0043A6] w-full h-11"
+            >
+              {uploading ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : <Upload className="h-4 w-4 mr-2" />}
+              Upload & Import
             </Button>
           </DialogFooter>
         </DialogContent>

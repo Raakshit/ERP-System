@@ -37,7 +37,14 @@ from auth import (
     require_role,
     verify_password,
 )
-from excel_parser import build_sample_template, build_sku_sample_template, parse_po_excel, parse_sku_excel
+from excel_parser import (
+    build_component_sample_template,
+    build_sample_template,
+    build_sku_sample_template,
+    parse_component_excel,
+    parse_po_excel,
+    parse_sku_excel,
+)
 from models import (
     BOMItem,
     ComponentCreate,
@@ -332,6 +339,73 @@ async def update_component(component_id: str, payload: ComponentCreate, _user=De
 async def delete_component(component_id: str, _user=Depends(require_role("admin"))):
     await db.components.delete_one({"id": component_id})
     return {"ok": True}
+
+
+@api.get("/components/sample-template")
+async def download_component_template(_user=Depends(auth_dependency)):
+    data = build_component_sample_template()
+    return StreamingResponse(
+        io.BytesIO(data),
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": 'attachment; filename="component_master_template.xlsx"'},
+    )
+
+
+@api.post("/components/upload")
+async def upload_component_excel(
+    file: UploadFile = File(...),
+    _user=Depends(require_role("admin", "supervisor")),
+):
+    if not (file.filename or "").lower().endswith((".xlsx", ".xls")):
+        raise HTTPException(status_code=400, detail="Only .xlsx files supported")
+    content = await file.read()
+    try:
+        rows = parse_component_excel(content)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+    if not rows:
+        raise HTTPException(status_code=400, detail="No valid rows found in Excel")
+
+    created, updated = 0, 0
+    duplicates_in_file: list[str] = []
+    seen: set[str] = set()
+    for r in rows:
+        code = r["code"]
+        if code in seen:
+            duplicates_in_file.append(code)
+            continue
+        seen.add(code)
+
+        existing = await db.components.find_one({"code": code})
+        if existing:
+            await db.components.update_one(
+                {"id": existing["id"]},
+                {"$set": {
+                    "name": r["name"],
+                    "category": r["category"],
+                    "description": r["description"],
+                }},
+            )
+            updated += 1
+        else:
+            await db.components.insert_one({
+                "id": new_id(),
+                "code": code,
+                "name": r["name"],
+                "category": r["category"],
+                "description": r["description"],
+                "primary_photo": None,
+                "training_photos": [],
+                "created_at": now_iso(),
+            })
+            created += 1
+
+    return {
+        "created": created,
+        "updated": updated,
+        "duplicates_in_file": duplicates_in_file,
+    }
 
 
 @api.post("/components/{component_id}/photo")
