@@ -535,6 +535,12 @@ async def update_sku(sku_id: str, payload: SKUCreate, _user=Depends(require_role
     return strip_id(await db.skus.find_one({"id": sku_id}))
 
 
+@api.delete("/skus")
+async def delete_all_skus(_user=Depends(require_role("admin"))):
+    res = await db.skus.delete_many({})
+    return {"deleted": res.deleted_count}
+
+
 @api.delete("/skus/{sku_id}")
 async def delete_sku(sku_id: str, _user=Depends(require_role("admin"))):
     await db.skus.delete_one({"id": sku_id})

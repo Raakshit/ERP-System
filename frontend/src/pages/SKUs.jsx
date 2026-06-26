@@ -7,7 +7,7 @@ import { Card } from "@/components/ui/card";
 import {
   Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger, DialogFooter,
 } from "@/components/ui/dialog";
-import { Plus, Trash2, Pencil, X, Upload, Download, Loader2 } from "lucide-react";
+import { Plus, Trash2, Pencil, X, Upload, Download, Loader2, Search, ArrowUpDown, ArrowUp, ArrowDown } from "lucide-react";
 import { toast } from "sonner";
 import { useAuth } from "@/context/AuthContext";
 import { COMPONENT_CATEGORIES } from "@/lib/constants";
@@ -28,6 +28,8 @@ export default function SKUs() {
   const [uploading, setUploading] = useState(false);
   const [uploadResult, setUploadResult] = useState(null);
   const [clients, setClients] = useState([]);
+  const [search, setSearch] = useState("");
+  const [sort, setSort] = useState({ key: "code", dir: "asc" });
 
   const load = async () => {
     const [s, c, cl] = await Promise.all([
@@ -108,6 +110,55 @@ export default function SKUs() {
     load();
   };
 
+  const removeAll = async () => {
+    if (!confirm(`Delete ALL ${skus.length} SKUs? This cannot be undone.\n\nProduction entries that reference these SKUs will keep their history.`)) return;
+    if (!confirm("Are you absolutely sure? Type-confirm again to proceed.")) return;
+    try {
+      const { data } = await api.delete("/skus");
+      toast.success(`Deleted ${data.deleted} SKUs`);
+      load();
+    } catch (e) {
+      toast.error(e.response?.data?.detail || "Delete failed");
+    }
+  };
+
+  // Filtering + sorting
+  const filteredSkus = (() => {
+    const q = search.trim().toLowerCase();
+    const filtered = !q ? skus : skus.filter((s) =>
+      [s.code, s.name, s.collection, s.size, s.finish, s.client_code, s.client_name]
+        .filter(Boolean)
+        .some((v) => String(v).toLowerCase().includes(q))
+    );
+    const sorted = [...filtered].sort((a, b) => {
+      const av = (a[sort.key] ?? "").toString().toLowerCase();
+      const bv = (b[sort.key] ?? "").toString().toLowerCase();
+      // numeric sort for components count
+      if (sort.key === "components") {
+        return (a.bom?.length || 0) - (b.bom?.length || 0);
+      }
+      if (av < bv) return -1;
+      if (av > bv) return 1;
+      return 0;
+    });
+    return sort.dir === "asc" ? sorted : sorted.reverse();
+  })();
+
+  const toggleSort = (key) => {
+    setSort((prev) =>
+      prev.key === key
+        ? { key, dir: prev.dir === "asc" ? "desc" : "asc" }
+        : { key, dir: "asc" }
+    );
+  };
+
+  const renderSortIcon = (col) => {
+    if (sort.key !== col) return <ArrowUpDown className="h-3 w-3 inline opacity-30" />;
+    return sort.dir === "asc"
+      ? <ArrowUp className="h-3 w-3 inline text-[#0052CC]" />
+      : <ArrowDown className="h-3 w-3 inline text-[#0052CC]" />;
+  };
+
   const downloadTemplate = async () => {
     try {
       const res = await api.get("/skus/sample-template", { responseType: "blob" });
@@ -174,26 +225,81 @@ export default function SKUs() {
               <Plus className="h-4 w-4 mr-2" /> New SKU
             </Button>
           )}
+          {user?.role === "admin" && skus.length > 0 && (
+            <Button
+              data-testid="sku-delete-all-btn"
+              onClick={removeAll}
+              variant="outline"
+              className="rounded-none border-red-300 text-red-700 hover:bg-red-50"
+            >
+              <Trash2 className="h-4 w-4 mr-2" /> Delete All
+            </Button>
+          )}
         </div>
       </div>
 
       <div className="p-6 lg:p-10">
+        {/* Search bar */}
+        <div className="mb-5 flex items-center gap-3 flex-wrap">
+          <div className="relative flex-1 min-w-[280px] max-w-md">
+            <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
+            <Input
+              data-testid="sku-search"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Search code, name, client, collection, size, finish…"
+              className="rounded-none pl-10 h-10"
+            />
+          </div>
+          <span className="mono text-[10px] uppercase tracking-widest text-slate-500">
+            {filteredSkus.length} / {skus.length} SKU{skus.length !== 1 ? "s" : ""}
+          </span>
+          {search && (
+            <button
+              data-testid="sku-search-clear"
+              onClick={() => setSearch("")}
+              className="mono text-[10px] uppercase tracking-widest text-slate-500 hover:text-[#0052CC]"
+            >
+              ✕ Clear
+            </button>
+          )}
+        </div>
+
         <Card className="rounded-none border-slate-200 overflow-hidden">
           <table className="w-full text-sm">
             <thead className="bg-slate-50 border-b border-slate-200">
               <tr className="text-left mono text-[10px] uppercase tracking-widest text-slate-600">
-                <th className="px-4 py-3">Code</th>
-                <th className="px-4 py-3">Name</th>
-                <th className="px-4 py-3">Client</th>
-                <th className="px-4 py-3">Collection</th>
-                <th className="px-4 py-3">Size</th>
-                <th className="px-4 py-3">Finish</th>
-                <th className="px-4 py-3 text-right">Components</th>
+                {[
+                  { key: "code", label: "Code" },
+                  { key: "name", label: "Name" },
+                  { key: "client_code", label: "Client" },
+                  { key: "collection", label: "Collection" },
+                  { key: "size", label: "Size" },
+                  { key: "finish", label: "Finish" },
+                  { key: "components", label: "Components", align: "right" },
+                ].map((col) => (
+                  <th
+                    key={col.key}
+                    onClick={() => toggleSort(col.key)}
+                    data-testid={`sku-sort-${col.key}`}
+                    className={`px-4 py-3 cursor-pointer select-none hover:bg-slate-100 ${col.align === "right" ? "text-right" : ""}`}
+                  >
+                    <span className="inline-flex items-center gap-1">
+                      {col.label} {renderSortIcon(col.key)}
+                    </span>
+                  </th>
+                ))}
                 <th className="px-4 py-3 text-right">Actions</th>
               </tr>
             </thead>
             <tbody>
-              {skus.map((s, i) => (
+              {filteredSkus.length === 0 ? (
+                <tr>
+                  <td colSpan={8} className="px-4 py-10 text-center text-sm text-slate-500 mono">
+                    {skus.length === 0 ? "No SKUs yet — upload an Excel or click New SKU" : "No SKUs match your search"}
+                  </td>
+                </tr>
+              ) : filteredSkus.map((s, i) => (
                 <tr key={s.id} className={`border-b border-slate-100 hover:bg-slate-50 ${i % 2 ? "bg-slate-50/30" : ""}`}>
                   <td className="px-4 py-3 mono font-bold text-slate-900">{s.code}</td>
                   <td className="px-4 py-3 text-slate-800">{s.name}</td>
