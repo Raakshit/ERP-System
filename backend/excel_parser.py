@@ -150,35 +150,47 @@ def _map_sku_headers(headers: List[str]) -> dict:
 def parse_sku_excel(file_bytes: bytes) -> dict:
     """Parse SKU master Excel. Returns dict[sku_code] = {sku fields + bom_rows + assembly_rows + packaging_rows}.
 
-    Supports multi-sheet workbook:
-      • Sheet "SKU Master" (or active sheet / first sheet): SKU details + Hardware BOM lines
-      • Sheet "Assembly Items" (optional): one row per assembly item per SKU
-      • Sheet "Packaging Items" (optional): one row per packaging item per SKU
+    4-tab workbook layout:
+      • Tab 1 "Hardware BOM"      — SKU Code · Component Code · Qty per SKU
+      • Tab 2 "Assembly Items"    — SKU Code · Component Code · Qty per SKU
+      • Tab 3 "Packaging Items"   — SKU Code · Packaging Code · Qty per SKU
+      • Tab 4 "SKU Attributes"    — SKU Code + all SKU-level metadata columns
+
+    Backwards-compat fallback: if no "SKU Attributes" tab is found, the first sheet is parsed as
+    the legacy mixed format (metadata + Hardware BOM lines together).
     """
     wb = openpyxl.load_workbook(io.BytesIO(file_bytes), data_only=True)
+    grouped: dict = {}
 
-    # Find the SKU Master sheet (first sheet or by name)
-    main_ws = None
-    for sheetname in wb.sheetnames:
-        if sheetname.strip().lower() in {"sku master", "sku", "bom", "hardware", "main"}:
-            main_ws = wb[sheetname]
-            break
-    if main_ws is None:
-        main_ws = wb.active
+    def find_sheet(*names):
+        names_lc = {n.strip().lower() for n in names}
+        for sn in wb.sheetnames:
+            if sn.strip().lower() in names_lc:
+                return wb[sn]
+        return None
 
-    grouped: dict = _parse_main_sku_sheet(main_ws)
+    attrs_ws = find_sheet("sku attributes", "attributes", "sku attrs", "sku info", "metadata")
+    hardware_ws = find_sheet("hardware bom", "hardware", "bom")
+    assembly_ws = find_sheet("assembly items", "assembly", "assembly_items")
+    packaging_ws = find_sheet("packaging items", "packaging", "packing items", "packing", "packaging_items")
 
-    # Assembly Items sheet
-    for sheetname in wb.sheetnames:
-        if sheetname.strip().lower() in {"assembly items", "assembly", "assembly_items"}:
-            _parse_extra_sku_sheet(wb[sheetname], grouped, target_key="assembly_rows", item_alias_set=_COMPONENT_CODE_ALIASES, item_key="component_code")
-            break
+    if attrs_ws is not None:
+        # NEW FORMAT
+        _parse_attributes_sheet(attrs_ws, grouped)
+        if hardware_ws is not None:
+            _parse_extra_sku_sheet(hardware_ws, grouped, target_key="bom_rows",
+                                   item_alias_set=_COMPONENT_CODE_ALIASES, item_key="component_code")
+    else:
+        # LEGACY mixed-format fallback (single "SKU Master" sheet with metadata + Hardware BOM)
+        main_ws = find_sheet("sku master", "sku", "main") or wb.active
+        grouped.update(_parse_main_sku_sheet(main_ws))
 
-    # Packaging Items sheet
-    for sheetname in wb.sheetnames:
-        if sheetname.strip().lower() in {"packaging items", "packaging", "packing items", "packing", "packaging_items"}:
-            _parse_extra_sku_sheet(wb[sheetname], grouped, target_key="packaging_rows", item_alias_set=_PACKAGING_CODE_ALIASES, item_key="packaging_code")
-            break
+    if assembly_ws is not None:
+        _parse_extra_sku_sheet(assembly_ws, grouped, target_key="assembly_rows",
+                               item_alias_set=_COMPONENT_CODE_ALIASES, item_key="component_code")
+    if packaging_ws is not None:
+        _parse_extra_sku_sheet(packaging_ws, grouped, target_key="packaging_rows",
+                               item_alias_set=_PACKAGING_CODE_ALIASES, item_key="packaging_code")
 
     return grouped
 
@@ -280,6 +292,64 @@ def _parse_main_sku_sheet(ws) -> dict:
     return grouped
 
 
+def _parse_attributes_sheet(ws, grouped: dict):
+    """Parse the SKU Attributes tab — one row per SKU containing all metadata (no BOM)."""
+    rows_iter = ws.iter_rows(values_only=True)
+    headers = next(rows_iter, None)
+    if not headers:
+        return
+
+    mapping = _map_sku_headers([str(h) if h is not None else "" for h in headers])
+    if "sku_code" not in mapping:
+        raise ValueError(
+            "Missing required column 'SKU Code' in SKU Attributes sheet."
+        )
+    if "sku_name" not in mapping:
+        # Allow merge-style attribute updates where only some fields are present
+        pass
+
+    for row in rows_iter:
+        if row is None or all(c is None for c in row):
+            continue
+
+        def get(k):
+            idx = mapping.get(k)
+            if idx is None or idx >= len(row):
+                return ""
+            v = row[idx]
+            return "" if v is None else v
+
+        sku_code = str(get("sku_code")).strip()
+        if not sku_code:
+            continue
+        if sku_code not in grouped:
+            grouped[sku_code] = {
+                "code": sku_code,
+                "name": str(get("sku_name")).strip(),
+                "collection": str(get("collection")).strip(),
+                "size": str(get("size")).strip(),
+                "finish": str(get("finish")).strip(),
+                "production_category": str(get("production_category")).strip(),
+                "product_type": str(get("product_type")).strip(),
+                "units_per_carton": _safe_int(get("units_per_carton")),
+                "assigned_unique_code": str(get("assigned_unique_code")).strip(),
+                "factory_code": str(get("factory_code")).strip(),
+                "net_weight_kg": _safe_float(get("net_weight_kg")),
+                "actual_ctc": str(get("actual_ctc")).strip(),
+                "threading": str(get("threading")).strip(),
+                "product_unit": str(get("product_unit")).strip(),
+                "hm_bag_code": str(get("hm_bag_code")).strip(),
+                "ld_polybag_code": str(get("ld_polybag_code")).strip(),
+                "inner_box_code": str(get("inner_box_code")).strip(),
+                "inner_box_quantity": _safe_int(get("inner_box_quantity")),
+                "carton_code": str(get("carton_code")).strip(),
+                "carton_net_weight_kg": _safe_float(get("carton_net_weight_kg")),
+                "bom_rows": [],
+                "assembly_rows": [],
+                "packaging_rows": [],
+            }
+
+
 def _parse_extra_sku_sheet(ws, grouped: dict, target_key: str, item_alias_set: list, item_key: str):
     """Parse an Assembly or Packaging sheet. Columns: SKU Code | Item Code | Qty per SKU."""
     rows_iter = ws.iter_rows(values_only=True)
@@ -338,45 +408,19 @@ def _parse_extra_sku_sheet(ws, grouped: dict, target_key: str, item_alias_set: l
 
 def build_sku_sample_template() -> bytes:
     wb = openpyxl.Workbook()
-    # Sheet 1: SKU Master (hardware BOM + SKU fields)
-    ws = wb.active
-    ws.title = "SKU Master"
-    headers = [
-        "SKU Code", "SKU Name", "Assigned Unique Code", "Factory Code",
-        "Production Category", "Product Type", "Product Unit",
-        "Collection", "Size", "Finish",
-        "Net Weight (kg)", "Actual CTC", "Threading",
-        "HM Bag Code", "LD Polybag Code",
-        "Inner Box Code", "Inner Box Quantity",
-        "Carton Code", "Units per Carton", "Carton Net Weight (kg)",
-        "Component Code", "Qty per SKU",
-    ]
-    ws.append(headers)
-    sample_rows = [
-        ["HER-DH-101", "Heritage Door Handle", "UID-DH-001", "FAC-DH-101",
-         "Cast Brass", "Door Handle", "Pair", "Heritage", '6"', "Antique Brass",
-         0.42, "96mm", "M6",
-         "PKG-HMBAG-S", "PKG-LDPB-M", "PKG-INBOX-DH", 1,
-         "PKG-CTN-20", 20, 9.5,
-         "CMP-PLT-DH", 1],
-        ["HER-DH-101", "Heritage Door Handle", "", "", "", "", "",
-         "", "", "", "", "", "", "", "", "", "", "", "", "",
-         "CMP-LVR-CP", 2],
-        ["HER-CP-204", "Heritage Cabinet Pull", "UID-CP-204", "FAC-CP-204",
-         "Cast Brass", "Cabinet Pull", "Piece", "Heritage", '4"', "Antique Brass",
-         0.18, "128mm", "M4",
-         "PKG-HMBAG-S", "", "PKG-INBOX-DH", 4,
-         "PKG-CTN-20", 50, 11.0,
-         "CMP-LVR-CP", 1],
-    ]
-    for r in sample_rows:
-        ws.append(r)
-    widths = [16, 26, 18, 16, 18, 18, 12, 16, 10, 18, 13, 12, 12, 16, 16, 16, 14, 16, 14, 18, 16, 12]
-    for i, w in enumerate(widths, start=1):
-        col_letter = openpyxl.utils.get_column_letter(i)
-        ws.column_dimensions[col_letter].width = w
 
-    # Sheet 2: Assembly Items
+    # ─── Tab 1: Hardware BOM ───
+    ws1 = wb.active
+    ws1.title = "Hardware BOM"
+    ws1.append(["SKU Code", "Component Code", "Qty per SKU"])
+    ws1.append(["HER-DH-101", "CMP-PLT-DH", 1])
+    ws1.append(["HER-DH-101", "CMP-LVR-CP", 2])
+    ws1.append(["HER-DH-101", "CMP-BLT-M12", 4])
+    ws1.append(["HER-CP-204", "CMP-LVR-CP", 1])
+    for i, w in enumerate([16, 22, 14], start=1):
+        ws1.column_dimensions[chr(64 + i)].width = w
+
+    # ─── Tab 2: Assembly Items ───
     asy = wb.create_sheet("Assembly Items")
     asy.append(["SKU Code", "Component Code", "Qty per SKU"])
     asy.append(["HER-DH-101", "CMP-SCR-PH-4x20", 4])
@@ -385,7 +429,7 @@ def build_sku_sample_template() -> bytes:
     for i, w in enumerate([16, 22, 14], start=1):
         asy.column_dimensions[chr(64 + i)].width = w
 
-    # Sheet 3: Packaging Items (extras not covered by the primary packaging fields above)
+    # ─── Tab 3: Packaging Items ───
     pkg = wb.create_sheet("Packaging Items")
     pkg.append(["SKU Code", "Packaging Code", "Qty per SKU"])
     pkg.append(["HER-DH-101", "PKG-BWRAP", 0.2])
@@ -393,21 +437,60 @@ def build_sku_sample_template() -> bytes:
     for i, w in enumerate([16, 22, 14], start=1):
         pkg.column_dimensions[chr(64 + i)].width = w
 
-    # Instructions
+    # ─── Tab 4: SKU Attributes ───
+    attr = wb.create_sheet("SKU Attributes")
+    attr_headers = [
+        "SKU Code", "SKU Name", "Assigned Unique Code", "Factory Code",
+        "Production Category", "Product Type", "Product Unit",
+        "Collection", "Size", "Finish",
+        "Net Weight (kg)", "Actual CTC", "Threading",
+        "HM Bag Code", "LD Polybag Code",
+        "Inner Box Code", "Inner Box Quantity",
+        "Carton Code", "Units per Carton", "Carton Net Weight (kg)",
+    ]
+    attr.append(attr_headers)
+    attr.append([
+        "HER-DH-101", "Heritage Door Handle", "UID-DH-001", "FAC-DH-101",
+        "Cast Brass", "Door Handle", "Pair",
+        "Heritage", '6"', "Antique Brass",
+        0.42, "96mm", "M6",
+        "PKG-HMBAG-S", "PKG-LDPB-M",
+        "PKG-INBOX-DH", 1,
+        "PKG-CTN-20", 20, 9.5,
+    ])
+    attr.append([
+        "HER-CP-204", "Heritage Cabinet Pull", "UID-CP-204", "FAC-CP-204",
+        "Cast Brass", "Cabinet Pull", "Piece",
+        "Heritage", '4"', "Antique Brass",
+        0.18, "128mm", "M4",
+        "PKG-HMBAG-S", "",
+        "PKG-INBOX-DH", 4,
+        "PKG-CTN-20", 50, 11.0,
+    ])
+    attr_widths = [16, 26, 18, 16, 18, 18, 12, 16, 10, 18, 14, 12, 12, 16, 16, 16, 14, 16, 14, 20]
+    for i, w in enumerate(attr_widths, start=1):
+        col_letter = openpyxl.utils.get_column_letter(i)
+        attr.column_dimensions[col_letter].width = w
+
+    # ─── Instructions ───
     note_ws = wb.create_sheet("Instructions")
     instructions = [
-        ["SHEET 1 — SKU Master: One row = one Hardware BOM line. Repeat the SKU Code for each hardware component. Fill SKU-level fields (Assigned Unique Code, Factory Code, Net Weight, CTC, Threading, packaging codes etc.) on the FIRST row of each SKU — subsequent rows for the same SKU can leave them blank."],
-        ["SHEET 2 — Assembly Items: assembly screws, washers, springs — one row per (SKU, Component)."],
-        ["SHEET 3 — Packaging Items: ADDITIONAL packaging (e.g. bubble wrap, tape, labels). The PRIMARY packaging — HM Bag / LD Polybag / Inner Box / Carton — is set via the SKU Master sheet columns directly."],
-        ["Component Codes MUST already exist in Component Master. Packaging Codes (including HM Bag / LD Polybag / Inner Box / Carton) MUST already exist in Packaging Master."],
+        ["This workbook has 4 tabs. Each tab has ONE responsibility — no more cramming everything into a single sheet."],
+        [""],
+        ["TAB 1 — Hardware BOM:   one row per (SKU, Hardware Component, Qty/SKU). Components MUST already exist in Component Master."],
+        ["TAB 2 — Assembly Items: one row per (SKU, Assembly Component, Qty/SKU). Components MUST already exist in Component Master."],
+        ["TAB 3 — Packaging Items:one row per (SKU, Packaging item, Qty/SKU). Packaging codes MUST already exist in Packaging Master. (HM Bag / LD Polybag / Inner Box / Master Carton are set on TAB 4, this tab is for any EXTRAS — bubble wrap, tape, labels, inserts, etc.)"],
+        ["TAB 4 — SKU Attributes: one row per SKU — all SKU-level metadata (name, weight, CTC, threading, primary packaging codes, units per carton, carton net weight, etc.)."],
+        [""],
         ["Product Unit must be one of: Piece · Pair · Set"],
-        ["Inner Box Quantity = pieces per inner box. Units per Carton = pieces per master carton."],
-        ["Net Weight is per single piece in kilograms. Carton Net/Gross Weight are per full master carton in kilograms."],
-        ["MERGE BEHAVIOUR: For existing SKU Codes, each section is MERGED — duplicate item rows are replaced; existing items not in the file are PRESERVED. Empty SKU-level cells will not overwrite existing values."],
+        ["Net Weight is per single piece in kilograms. Carton Net Weight is per full master carton in kilograms."],
+        ["Carton Gross Weight is AUTO-CALCULATED on the server (net weight × units_per_carton + all packaging weights) — do not enter it manually."],
+        [""],
+        ["MERGE BEHAVIOUR: For existing SKU Codes, each section is MERGED independently — duplicate item rows are replaced; existing items not in the file are PRESERVED. Empty attribute cells on TAB 4 do NOT overwrite existing values."],
     ]
     for row in instructions:
         note_ws.append(row)
-    note_ws.column_dimensions["A"].width = 120
+    note_ws.column_dimensions["A"].width = 130
 
     buf = io.BytesIO()
     wb.save(buf)

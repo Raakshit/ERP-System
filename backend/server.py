@@ -953,10 +953,6 @@ async def upload_sku_excel(
                 "qty_per_sku": row["qty_per_sku"],
             })
 
-        if not file_bom and not file_assembly and not file_packaging:
-            errors.append(f"{sku_code}: no valid items found in any sheet")
-            continue
-
         existing = await db.skus.find_one({"code": sku_code})
         # Extra spec fields (only overwrite if value present in file)
         extra_fields = {}
@@ -979,6 +975,12 @@ async def upload_sku_excel(
                 extra_fields["inner_box_quantity"] = int(float(payload["inner_box_quantity"]))
             except (TypeError, ValueError):
                 pass
+
+        # Only error out if this is a BRAND-NEW SKU with no metadata AND no items
+        # (existing SKUs may legitimately receive attribute-only updates)
+        if not existing and not file_bom and not file_assembly and not file_packaging and not payload.get("name"):
+            errors.append(f"{sku_code}: new SKU has no name and no items — skipped")
+            continue
 
         if existing:
             # MERGE — only the sheets present in this file are merged; others kept untouched

@@ -422,11 +422,12 @@ export default function SKUs() {
           </DialogHeader>
           <div className="space-y-3">
             <div className="bg-slate-50 border border-slate-200 p-3 text-xs text-slate-700 mono leading-relaxed">
-              <div className="font-bold mb-1">Multi-sheet workbook:</div>
-              <div>• <span className="font-bold">SKU Master</span> — SKU fields + Hardware BOM (Component Code · Qty)</div>
-              <div>• <span className="font-bold">Assembly Items</span> — screws, washers, springs etc. (SKU Code · Component Code · Qty)</div>
-              <div>• <span className="font-bold">Packaging Items</span> — HM Bag, LD Polybag, Inner Box, Carton (SKU Code · Packaging Code · Qty)</div>
-              <div className="mt-2"><span className="text-emerald-700 font-bold">MERGE MODE:</span> Each section is merged independently — duplicate rows are replaced; existing items not in the file are preserved.</div>
+              <div className="font-bold mb-1">4-tab workbook:</div>
+              <div>• <span className="font-bold">Tab 1 — Hardware BOM</span> · SKU Code · Component Code · Qty/SKU</div>
+              <div>• <span className="font-bold">Tab 2 — Assembly Items</span> · SKU Code · Component Code · Qty/SKU</div>
+              <div>• <span className="font-bold">Tab 3 — Packaging Items</span> · SKU Code · Packaging Code · Qty/SKU (extras only; HM Bag / LD Polybag / Inner Box / Carton are on Tab 4)</div>
+              <div>• <span className="font-bold">Tab 4 — SKU Attributes</span> · all SKU-level metadata (one row per SKU)</div>
+              <div className="mt-2"><span className="text-emerald-700 font-bold">MERGE MODE:</span> Each tab is merged independently — duplicate rows are replaced; existing items/attributes not in the file are preserved. Carton Gross Weight is auto-computed.</div>
             </div>
             <div>
               <Label className="mono text-[10px] uppercase tracking-widest">Tag SKUs to Client (optional)</Label>
