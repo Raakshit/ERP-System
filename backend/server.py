@@ -229,7 +229,7 @@ class ClientCreate(BaseModel):
 
 @api.get("/clients")
 async def list_clients(_user=Depends(auth_dependency)):
-    return await list_docs(db.clients, sort=[("name", 1)])
+    return await list_docs(db.clients, sort=[("name", 1)], limit=100000)
 
 
 @api.post("/clients")
@@ -304,7 +304,7 @@ class FinishCreate(BaseModel):
 
 @api.get("/finishes")
 async def list_finishes(_user=Depends(auth_dependency)):
-    return await list_docs(db.finishes, sort=[("name", 1)])
+    return await list_docs(db.finishes, sort=[("name", 1)], limit=100000)
 
 
 @api.post("/finishes")
@@ -357,7 +357,7 @@ async def delete_finish(finish_id: str, _user=Depends(require_role("admin"))):
 # ============================================================
 @api.get("/components")
 async def list_components(_user: dict = Depends(auth_dependency)):
-    return await list_docs(db.components, sort=[("code", 1)])
+    return await list_docs(db.components, sort=[("code", 1)], limit=100000)
 
 
 @api.post("/components")
@@ -496,7 +496,7 @@ async def upload_component_photo(
 # ============================================================
 @api.get("/skus")
 async def list_skus(_user=Depends(auth_dependency)):
-    return await list_docs(db.skus, sort=[("code", 1)])
+    return await list_docs(db.skus, sort=[("code", 1)], limit=100000)
 
 
 @api.post("/skus")
@@ -659,7 +659,7 @@ async def upload_sku_excel(
 # ============================================================
 @api.get("/pos")
 async def list_pos(_user=Depends(auth_dependency)):
-    return await list_docs(db.pos, sort=[("created_at", -1)])
+    return await list_docs(db.pos, sort=[("created_at", -1)], limit=100000)
 
 
 @api.get("/pos/sample-template")
