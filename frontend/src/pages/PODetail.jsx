@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, Fragment } from "react";
 import { useParams, Link } from "react-router-dom";
 import api from "@/lib/api";
 import { Card } from "@/components/ui/card";
@@ -16,11 +16,50 @@ const STAGES = [
   { key: "packing", label: "Packing" },
 ];
 
+const PRE_STAGES = ["forging_check", "machining_check", "polishing_check", "finishing_check"];
+const POST_STAGES = ["final_check", "packing"];
+
 const CATEGORY_ACCENTS = {
   "Hardware Items": { bar: "bg-[#0052CC]", chip: "bg-[#0052CC]/10 text-[#0052CC] border-[#0052CC]/30" },
   "Assembly Items": { bar: "bg-emerald-600", chip: "bg-emerald-50 text-emerald-700 border-emerald-200" },
   "Packing Items": { bar: "bg-amber-600", chip: "bg-amber-50 text-amber-800 border-amber-200" },
 };
+
+function emptyStage() { return { accepted: 0, rejected: 0 }; }
+
+function groupByComponent(rows) {
+  const map = new Map();
+  for (const r of rows) {
+    const key = r.component_id;
+    if (!map.has(key)) {
+      const agg = {};
+      for (const s of [...PRE_STAGES, ...POST_STAGES]) agg[s] = emptyStage();
+      map.set(key, {
+        component_id: r.component_id,
+        component_code: r.component_code,
+        component_name: r.component_name,
+        component_category: r.component_category,
+        total_required: 0,
+        aggregate: agg,
+        skus: [],
+      });
+    }
+    const g = map.get(key);
+    g.total_required += r.required;
+    for (const s of [...PRE_STAGES, ...POST_STAGES]) {
+      g.aggregate[s].accepted += r.stages[s].accepted;
+      g.aggregate[s].rejected += r.stages[s].rejected;
+    }
+    g.skus.push({
+      sku_code: r.sku_code,
+      sku_qty: r.sku_qty,
+      qty_per_sku: r.qty_per_sku,
+      required: r.required,
+      stages: r.stages,
+    });
+  }
+  return Array.from(map.values());
+}
 
 export default function PODetail() {
   const { poId } = useParams();
@@ -134,6 +173,7 @@ export default function PODetail() {
               {[...COMPONENT_CATEGORIES, "Uncategorized"].map((category) => {
                 const rows = breakdown.filter((b) => (b.component_category || "Uncategorized") === category);
                 if (rows.length === 0) return null;
+                const groups = groupByComponent(rows);
                 const catReq = rows.reduce((a, b) => a + b.required, 0);
                 const catPacked = rows.reduce((a, b) => a + b.packed, 0);
                 const catPct = catReq > 0 ? (catPacked / catReq) * 100 : 0;
@@ -149,7 +189,7 @@ export default function PODetail() {
                           {category} Requirement
                         </span>
                         <span className="mono text-[11px] text-slate-500">
-                          {rows.length} component{rows.length !== 1 ? "s" : ""}
+                          {groups.length} component{groups.length !== 1 ? "s" : ""}
                         </span>
                       </div>
                       <div className="flex items-center gap-4">
@@ -172,48 +212,103 @@ export default function PODetail() {
                       </div>
                     </div>
 
+                    <div className="px-4 py-2 bg-slate-50 border-b border-slate-200">
+                      <div className="mono text-[10px] uppercase tracking-[0.2em] text-slate-500">
+                        Forging → Finishing rolled up by Component · Assembly + Packing split per SKU
+                      </div>
+                    </div>
+
                     <div className="overflow-x-auto">
                       <table className="w-full text-xs">
                         <thead className="bg-white border-b border-slate-200">
                           <tr className="text-left mono text-[10px] uppercase tracking-widest text-slate-600">
-                            <th className="px-3 py-3">SKU</th>
-                            <th className="px-3 py-3">Component</th>
+                            <th className="px-3 py-3">Component / SKU</th>
                             <th className="px-3 py-3 text-right">Req.</th>
-                            {STAGES.map((s) => (
-                              <th key={s.key} className="px-3 py-3 text-center border-l border-slate-200" colSpan={2}>{s.label}</th>
+                            {PRE_STAGES.map((s) => (
+                              <th key={s} className="px-3 py-3 text-center border-l border-slate-200" colSpan={2}>
+                                {STAGES.find((x) => x.key === s).label}
+                              </th>
                             ))}
+                            <th className="px-3 py-3 text-center border-l-2 border-slate-300" colSpan={2}>Assembly</th>
+                            <th className="px-3 py-3 text-center border-l border-slate-200" colSpan={2}>Packing</th>
                           </tr>
                           <tr className="text-left mono text-[9px] uppercase tracking-widest text-slate-400 border-b border-slate-200">
                             <th className="px-3 pb-2"></th>
                             <th className="px-3 pb-2"></th>
-                            <th className="px-3 pb-2"></th>
-                            {STAGES.flatMap((s) => [
-                              <th key={`${s.key}-ok`} className="px-2 pb-2 text-right border-l border-slate-200 text-emerald-600">OK</th>,
-                              <th key={`${s.key}-nok`} className="px-2 pb-2 text-right text-red-600">NG</th>,
+                            {PRE_STAGES.flatMap((s) => [
+                              <th key={`${s}-ok`} className="px-2 pb-2 text-right border-l border-slate-200 text-emerald-600">OK</th>,
+                              <th key={`${s}-nok`} className="px-2 pb-2 text-right text-red-600">NG</th>,
                             ])}
+                            <th className="px-2 pb-2 text-right border-l-2 border-slate-300 text-emerald-600">OK</th>
+                            <th className="px-2 pb-2 text-right text-red-600">NG</th>
+                            <th className="px-2 pb-2 text-right border-l border-slate-200 text-emerald-600">OK</th>
+                            <th className="px-2 pb-2 text-right text-red-600">NG</th>
                           </tr>
                         </thead>
                         <tbody>
-                          {rows.map((b, i) => (
-                            <tr key={`${category}-${i}`} className={`border-b border-slate-100 ${i % 2 ? "bg-slate-50/40" : ""}`}>
-                              <td className="px-3 py-2 mono font-bold text-slate-800">{b.sku_code}</td>
-                              <td className="px-3 py-2">
-                                <div className="mono font-bold text-slate-700">{b.component_code}</div>
-                                <div className="text-[11px] text-slate-500">{b.component_name}</div>
-                              </td>
-                              <td className="px-3 py-2 text-right mono tabular-nums font-bold">{b.required.toLocaleString()}</td>
-                              {STAGES.flatMap((s) => {
-                                const sd = b.stages[s.key];
-                                return [
-                                  <td key={`${category}-${i}-${s.key}-ok`} className="px-2 py-2 text-right mono tabular-nums text-emerald-700 border-l border-slate-200">
-                                    {sd.accepted || "·"}
+                          {groups.map((g, gi) => (
+                            <Fragment key={`${category}-grp-${gi}`}>
+                              {/* Component aggregate row (rolled up across SKUs) */}
+                              <tr className="bg-slate-100/60 border-t-2 border-slate-300">
+                                <td className="px-3 py-2.5">
+                                  <div className="mono font-bold text-slate-900">{g.component_code}</div>
+                                  <div className="text-[11px] text-slate-600">{g.component_name}</div>
+                                  <div className="mono text-[9px] uppercase tracking-widest text-slate-400 mt-0.5">
+                                    Bulk total · {g.skus.length} SKU{g.skus.length !== 1 ? "s" : ""}
+                                  </div>
+                                </td>
+                                <td className="px-3 py-2.5 text-right mono tabular-nums font-bold text-slate-900">{g.total_required.toLocaleString()}</td>
+                                {PRE_STAGES.flatMap((s) => [
+                                  <td key={`${gi}-${s}-ok`} className="px-2 py-2.5 text-right mono tabular-nums text-emerald-700 font-bold border-l border-slate-200">
+                                    {g.aggregate[s].accepted || "·"}
                                   </td>,
-                                  <td key={`${category}-${i}-${s.key}-nok`} className="px-2 py-2 text-right mono tabular-nums text-red-700">
-                                    {sd.rejected || "·"}
+                                  <td key={`${gi}-${s}-nok`} className="px-2 py-2.5 text-right mono tabular-nums text-red-700 font-bold">
+                                    {g.aggregate[s].rejected || "·"}
                                   </td>,
-                                ];
-                              })}
-                            </tr>
+                                ])}
+                                {/* Assembly + Packing show ↓ pointing to per-SKU rows */}
+                                <td className="px-2 py-2.5 text-right mono text-slate-400 border-l-2 border-slate-300" colSpan={2}>
+                                  <span className="text-[10px] mono uppercase tracking-widest">split ↓</span>
+                                </td>
+                                <td className="px-2 py-2.5 text-right mono text-slate-400 border-l border-slate-200" colSpan={2}>
+                                  <span className="text-[10px] mono uppercase tracking-widest">split ↓</span>
+                                </td>
+                              </tr>
+
+                              {/* Per-SKU sub-rows (Assembly + Packing only) */}
+                              {g.skus.map((s, si) => (
+                                <tr key={`${category}-comp-${gi}-sku-${si}`} className="border-b border-slate-100">
+                                  <td className="px-3 py-2 pl-8">
+                                    <div className="flex items-center gap-2">
+                                      <span className="text-slate-300">↳</span>
+                                      <div>
+                                        <div className="mono font-bold text-slate-700">{s.sku_code}</div>
+                                        <div className="text-[10px] text-slate-500 mono">
+                                          {s.qty_per_sku} × {s.sku_qty} SKU
+                                        </div>
+                                      </div>
+                                    </div>
+                                  </td>
+                                  <td className="px-3 py-2 text-right mono tabular-nums text-slate-600">{s.required.toLocaleString()}</td>
+                                  {PRE_STAGES.flatMap((st) => [
+                                    <td key={`${gi}-${si}-${st}-ok`} className="px-2 py-2 text-right mono text-slate-300 border-l border-slate-200">·</td>,
+                                    <td key={`${gi}-${si}-${st}-nok`} className="px-2 py-2 text-right mono text-slate-300">·</td>,
+                                  ])}
+                                  <td className="px-2 py-2 text-right mono tabular-nums text-emerald-700 border-l-2 border-slate-300">
+                                    {s.stages.final_check.accepted || "·"}
+                                  </td>
+                                  <td className="px-2 py-2 text-right mono tabular-nums text-red-700">
+                                    {s.stages.final_check.rejected || "·"}
+                                  </td>
+                                  <td className="px-2 py-2 text-right mono tabular-nums text-emerald-700 border-l border-slate-200">
+                                    {s.stages.packing.accepted || "·"}
+                                  </td>
+                                  <td className="px-2 py-2 text-right mono tabular-nums text-red-700">
+                                    {s.stages.packing.rejected || "·"}
+                                  </td>
+                                </tr>
+                              ))}
+                            </Fragment>
                           ))}
                         </tbody>
                       </table>
