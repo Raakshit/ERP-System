@@ -44,6 +44,10 @@ Build a full-stack production tracking app for a factory. After receiving a Purc
 - Sidebar: new "Packaging" nav under Master Data
 - Legacy SKU normalization: list_skus always returns units_per_carton/assembly_items/packaging_items defaults
 
+## v3 Updates (2026-06-26)
+- **Component Master Excel restructured into 4 tabs**: Hardware / Assembly / Fasteners / Packaging. Each row's category is derived from sheet name; subtype is required for the last 3 categories. Extra (non-core) columns are stored as free-form `attributes` on the component. Merge upload preserves blanks. `/api/components/sample-template` and `/api/components/upload` updated to handle: subtype, material, weight_kg, length/width/height_mm, attributes.
+- **SKU edit form cleaned up**: hid 9 orphaned fields (Threading, HM Bag Code, LD Polybag Code, Bubble Bag Code, Inner Box Code, Inner Box Quantity, Carton Code, Units per Carton, Carton Net Weight). They are now driven exclusively via the SKU Excel BOM tabs. Carton Gross Weight is still auto-computed server-side.
+
 ## Backlog (P1/P2)
 - P1: AI Image Recognition Checker flow (Gemini 3 Flash vision + Emergent Object Storage) — checkers upload mobile photos, AI suggests component with confidence (CORE REQUIREMENT still unbuilt)
 - P1: Per-row Excel upload validation errors surfaced to UI; JWT verification on /api/files query-param auth

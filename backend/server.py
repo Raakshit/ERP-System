@@ -669,28 +669,53 @@ async def upload_component_excel(
 
         existing = await db.components.find_one({"code": code})
         if existing:
-            # MERGE — only $set fields whose new value is non-empty; preserves existing values when cell is blank
-            update_fields = {}
-            if r["name"]:
+            # MERGE — only $set fields whose new value is non-empty (preserves existing values on blank cells)
+            update_fields: dict = {}
+            if r.get("name"):
                 update_fields["name"] = r["name"]
-            if r["category"]:
+            if r.get("category"):
                 update_fields["category"] = r["category"]
-            if r["description"]:
+            if r.get("subtype"):
+                update_fields["subtype"] = r["subtype"]
+            if r.get("description"):
                 update_fields["description"] = r["description"]
+            if r.get("material"):
+                update_fields["material"] = r["material"]
+            if r.get("weight_kg"):
+                update_fields["weight_kg"] = r["weight_kg"]
+            if r.get("length_mm"):
+                update_fields["length_mm"] = r["length_mm"]
+            if r.get("width_mm"):
+                update_fields["width_mm"] = r["width_mm"]
+            if r.get("height_mm"):
+                update_fields["height_mm"] = r["height_mm"]
+            # Merge attributes dict — only overwrite individual keys present in the file
+            new_attrs = r.get("attributes") or {}
+            if new_attrs:
+                existing_attrs = existing.get("attributes") or {}
+                merged = {**existing_attrs, **new_attrs}
+                update_fields["attributes"] = merged
             if update_fields:
                 await db.components.update_one({"id": existing["id"]}, {"$set": update_fields})
             updated += 1
         else:
             # New component requires a name
-            if not r["name"]:
+            if not r.get("name"):
                 skipped_missing_name.append(code)
                 continue
             await db.components.insert_one({
                 "id": new_id(),
                 "code": code,
                 "name": r["name"],
-                "category": r["category"],
-                "description": r["description"],
+                "category": r.get("category") or "Hardware",
+                "subtype": r.get("subtype") or "",
+                "description": r.get("description") or "",
+                "material": r.get("material") or "",
+                "weight_kg": r.get("weight_kg") or 0,
+                "length_mm": r.get("length_mm") or 0,
+                "width_mm": r.get("width_mm") or 0,
+                "height_mm": r.get("height_mm") or 0,
+                "attributes": r.get("attributes") or {},
                 "primary_photo": None,
                 "training_photos": [],
                 "created_at": now_iso(),

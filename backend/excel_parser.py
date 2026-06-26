@@ -513,90 +513,186 @@ def build_sku_sample_template() -> bytes:
 
 
 # ============================================================
-# COMPONENT MASTER EXCEL UPLOAD
-# Columns: Code | Name | Category | Description
+# COMPONENT MASTER EXCEL UPLOAD — 4 tabs (Hardware, Assembly, Fasteners, Packaging)
+# Each tab has its own category; unknown columns become free-form `attributes`.
 # ============================================================
-COMPONENT_COLUMN_ALIASES = {
-    "code": ["code", "component code", "comp code"],
-    "name": ["name", "component name", "comp name"],
-    "category": ["category", "type", "group"],
-    "description": ["description", "desc", "details"],
+# Sheet-name → category mapping (case/spacing insensitive)
+COMPONENT_SHEET_CATEGORY = {
+    "hardware": "Hardware",
+    "assembly": "Assembly",
+    "fasteners": "Fasteners",
+    "fastener": "Fasteners",
+    "packaging": "Packaging",
+    "packing": "Packaging",
 }
 
+# Known per-row column aliases (everything else becomes an `attributes` entry)
+COMPONENT_CORE_ALIASES = {
+    "code": ["code", "component code", "comp code", "item code"],
+    "name": ["name", "component name", "comp name", "item name"],
+    "subtype": ["subtype", "sub type", "type", "category subtype"],
+    "description": ["description", "desc", "details", "remarks"],
+    "material": ["material", "matl"],
+    "weight_kg": ["weight (kg)", "weight kg", "weight", "wt (kg)", "wt"],
+    "length_mm": ["length (mm)", "length mm", "length", "l (mm)"],
+    "width_mm": ["width (mm)", "width mm", "width", "w (mm)"],
+    "height_mm": ["height (mm)", "height mm", "height", "h (mm)"],
+}
+_CORE_HEADER_KEYWORDS = {h for aliases in COMPONENT_CORE_ALIASES.values() for h in aliases}
 
-def _map_component_headers(headers: List[str]) -> dict:
-    mapping = {}
+
+def _category_for_sheet(sheet_name: str) -> str:
+    norm = (sheet_name or "").strip().lower()
+    # exact / startswith match
+    if norm in COMPONENT_SHEET_CATEGORY:
+        return COMPONENT_SHEET_CATEGORY[norm]
+    for k, v in COMPONENT_SHEET_CATEGORY.items():
+        if norm.startswith(k):
+            return v
+    return ""
+
+
+def _map_component_headers(headers: List[str]) -> tuple[dict, list]:
+    """Returns (core_mapping, extra_columns) where extras = list of (col_index, header_label)."""
     norm = [_normalize_header(h) for h in headers]
-    for key, aliases in COMPONENT_COLUMN_ALIASES.items():
+    core: dict = {}
+    for key, aliases in COMPONENT_CORE_ALIASES.items():
         for i, h in enumerate(norm):
-            if h in aliases:
-                mapping[key] = i
+            if h in aliases and key not in core:
+                core[key] = i
                 break
-    return mapping
+    extras: list = []
+    used_idx = set(core.values())
+    for i, h in enumerate(norm):
+        if i in used_idx or not h:
+            continue
+        extras.append((i, str(headers[i]).strip()))
+    return core, extras
 
 
 def parse_component_excel(file_bytes: bytes) -> List[dict]:
+    """Parse a 4-tab Component Master workbook.
+
+    Each known sheet (Hardware / Assembly / Fasteners / Packaging) yields rows whose category
+    is set from the sheet name. Any column not recognised as a core field is stored in
+    `attributes` (dict). Unknown sheets are skipped silently.
+    """
     wb = openpyxl.load_workbook(io.BytesIO(file_bytes), data_only=True)
-    ws = wb.active
-    rows_iter = ws.iter_rows(values_only=True)
-    headers = next(rows_iter, None)
-    if not headers:
-        return []
+    out: list = []
 
-    mapping = _map_component_headers([str(h) if h is not None else "" for h in headers])
-    required = ["code", "name"]
-    missing = [r for r in required if r not in mapping]
-    if missing:
-        raise ValueError(
-            f"Missing required columns: {missing}. Expected: Code, Name, Category, Description"
-        )
-
-    out = []
-    for row in rows_iter:
-        if row is None or all(c is None for c in row):
+    for sheet_name in wb.sheetnames:
+        category = _category_for_sheet(sheet_name)
+        if not category:
+            continue  # Instructions / unknown tabs are ignored
+        ws = wb[sheet_name]
+        rows_iter = ws.iter_rows(values_only=True)
+        headers = next(rows_iter, None)
+        if not headers:
+            continue
+        core, extras = _map_component_headers([str(h) if h is not None else "" for h in headers])
+        if "code" not in core:
+            # Skip sheet silently — likely instructions or empty
             continue
 
-        def get(k):
-            idx = mapping.get(k)
-            if idx is None or idx >= len(row):
-                return ""
-            v = row[idx]
-            return "" if v is None else v
+        for row in rows_iter:
+            if row is None or all(c is None for c in row):
+                continue
 
-        code = str(get("code")).strip()
-        name = str(get("name")).strip()
-        if not code:
-            continue
-        out.append({
-            "code": code,
-            "name": name,
-            "category": str(get("category")).strip(),
-            "description": str(get("description")).strip(),
-        })
+            def cell(idx):
+                if idx is None or idx >= len(row):
+                    return ""
+                v = row[idx]
+                return "" if v is None else v
+
+            code = str(cell(core.get("code"))).strip()
+            if not code:
+                continue
+
+            attrs = {}
+            for idx, label in extras:
+                v = cell(idx)
+                if v != "" and v is not None:
+                    attrs[label] = v if isinstance(v, (int, float)) else str(v).strip()
+
+            out.append({
+                "code": code,
+                "name": str(cell(core.get("name"))).strip(),
+                "category": category,
+                "subtype": str(cell(core.get("subtype"))).strip(),
+                "description": str(cell(core.get("description"))).strip(),
+                "material": str(cell(core.get("material"))).strip(),
+                "weight_kg": _safe_float(cell(core.get("weight_kg"))),
+                "length_mm": _safe_float(cell(core.get("length_mm"))),
+                "width_mm": _safe_float(cell(core.get("width_mm"))),
+                "height_mm": _safe_float(cell(core.get("height_mm"))),
+                "attributes": attrs,
+            })
     return out
 
 
 def build_component_sample_template() -> bytes:
+    """4-tab Component Master workbook: Hardware · Assembly · Fasteners · Packaging."""
     wb = openpyxl.Workbook()
-    ws = wb.active
-    ws.title = "Component Master"
-    ws.append(["Code", "Name", "Category", "Description"])
-    samples = [
-        ["CMP-BLT-M12", "Steel Bolt M12", "Hardware Items", "Stainless steel hex bolt, M12 thread, 50mm length"],
-        ["CMP-NUT-M12", "Hex Nut M12", "Hardware Items", "Stainless steel hex nut matching M12 bolt"],
-        ["CMP-WSR-12", "Washer 12mm", "Hardware Items", "Flat washer, 12mm inner diameter"],
-        ["CMP-SCR-PH-4x20", "Phillips Screw 4x20", "Assembly Items", "Phillips head wood screw, 4x20mm, brass plated"],
-        ["CMP-BOX-S1", "Small Polybag", "Packing Items", "Clear LDPE polybag, 10x15cm"],
-    ]
-    for r in samples:
-        ws.append(r)
-    for i, w in enumerate([18, 28, 16, 50], start=1):
-        ws.column_dimensions[chr(64 + i)].width = w
+
+    # ─── Tab 1: Hardware (no subtype column) ───
+    ws1 = wb.active
+    ws1.title = "Hardware"
+    ws1.append(["Code", "Name", "Description", "Material", "Weight (kg)", "Length (mm)", "Width (mm)", "Height (mm)"])
+    ws1.append(["CMP-PLT-DH", "Door Handle Plate", "Cast brass plate", "Brass", 0.250, 150, 40, 6])
+    ws1.append(["CMP-LVR-CP", "Cabinet Pull Lever", "Forged brass lever", "Brass", 0.080, 100, 18, 18])
+    ws1.append(["CMP-KNB-RD", "Round Knob 30mm", "Solid brass round knob", "Brass", 0.060, 30, 30, 28])
+    for i, w in enumerate([18, 26, 32, 14, 12, 12, 12, 12], start=1):
+        ws1.column_dimensions[openpyxl.utils.get_column_letter(i)].width = w
+
+    # ─── Tab 2: Assembly (with Subtype column + free-form attribute columns) ───
+    ws2 = wb.create_sheet("Assembly")
+    ws2.append(["Code", "Name", "Subtype", "Description", "Material", "Weight (kg)", "Length (mm)", "Width (mm)", "Height (mm)"])
+    ws2.append(["CMP-WSR-12", "Washer 12mm", "Washer", "Flat washer 12mm ID", "Stainless Steel", 0.004, 0, 0, 1.5])
+    ws2.append(["CMP-SPRG-S", "Spring Small", "Spring", "Compression spring 10mm OD", "Spring Steel", 0.003, 25, 0, 0])
+    ws2.append(["CMP-CLIP-M", "Circlip Medium", "Circlip", "External circlip 8mm shaft", "Steel", 0.001, 0, 0, 0])
+    for i, w in enumerate([18, 26, 16, 32, 14, 12, 12, 12, 12], start=1):
+        ws2.column_dimensions[openpyxl.utils.get_column_letter(i)].width = w
+
+    # ─── Tab 3: Fasteners (with Subtype column) ───
+    ws3 = wb.create_sheet("Fasteners")
+    ws3.append(["Code", "Name", "Subtype", "Description", "Material", "Weight (kg)", "Length (mm)", "Width (mm)", "Height (mm)"])
+    ws3.append(["CMP-SCR-PH-4x20", "Phillips Screw 4x20", "Wood Screw", "Phillips head wood screw", "Brass-plated Steel", 0.002, 20, 4, 0])
+    ws3.append(["CMP-BOLT-M6-25", "Bolt M6×25", "Machine Bolt", "Hex bolt M6 × 25mm", "Stainless Steel", 0.008, 25, 6, 0])
+    ws3.append(["CMP-NUT-M6", "Nut M6", "Hex Nut", "Hex nut M6", "Stainless Steel", 0.002, 0, 10, 5])
+    for i, w in enumerate([18, 26, 16, 32, 16, 12, 12, 12, 12], start=1):
+        ws3.column_dimensions[openpyxl.utils.get_column_letter(i)].width = w
+
+    # ─── Tab 4: Packaging (with Subtype column + extra Dimensions attribute) ───
+    ws4 = wb.create_sheet("Packaging")
+    ws4.append(["Code", "Name", "Subtype", "Description", "Material", "Weight (kg)", "Length (mm)", "Width (mm)", "Height (mm)", "Dimensions"])
+    ws4.append(["PKG-HMBAG-S", "HM Bag Small", "HM Bag", "Heat-sealed bag for small fittings", "HDPE", 0.005, 150, 200, 0, "15×20 cm"])
+    ws4.append(["PKG-LDPB-M", "LD Polybag Medium", "LD Polybag", "Clear LDPE polybag", "LDPE", 0.008, 200, 300, 0, "20×30 cm"])
+    ws4.append(["PKG-INBOX-DH", "Inner Box — Door Handle", "Inner Box", "Single-piece inner carton", "Corrugated Board", 0.080, 300, 100, 50, "30×10×5 cm"])
+    ws4.append(["PKG-CTN-20", "Master Carton — 20pc", "Carton", "Holds 20 inner boxes", "5-ply Corrugated", 0.850, 600, 400, 300, "60×40×30 cm"])
+    ws4.append(["PKG-BWRAP", "Bubble Wrap Roll", "Bubble Wrap", "Cut to wrap individual pieces", "PE", 0, 0, 0, 0, "—"])
+    for i, w in enumerate([18, 26, 16, 32, 18, 12, 12, 12, 12, 16], start=1):
+        ws4.column_dimensions[openpyxl.utils.get_column_letter(i)].width = w
+
+    # ─── Tab 5: Instructions ───
     note_ws = wb.create_sheet("Instructions")
-    note_ws.append(["One row per component. New codes are CREATED; existing codes are MERGED — only non-empty cells overwrite the existing values, blanks are PRESERVED."])
-    note_ws.append(["Code and Name are required. Category should be one of: Hardware Items, Assembly Items, Packing Items"])
-    note_ws.append(["Photos cannot be uploaded via Excel — add training photos individually from the Components page after import."])
-    note_ws.column_dimensions["A"].width = 110
+    instructions = [
+        ["This workbook has 4 data tabs — one per Component Category."],
+        [""],
+        ["TAB 1 — Hardware:   primary forged/cast/machined items. No subtype required."],
+        ["TAB 2 — Assembly:   sub-assembly parts (Washers, Springs, Circlips, etc.). Subtype is REQUIRED."],
+        ["TAB 3 — Fasteners:  screws / bolts / nuts. Subtype is REQUIRED (Wood Screw, Machine Bolt, …)."],
+        ["TAB 4 — Packaging:  HM Bag, LD Polybag, Inner Box, Carton, etc. Subtype is REQUIRED."],
+        [""],
+        ["For Assembly / Fasteners / Packaging the Subtype MUST already exist in Component Master → Manage Subtypes for that category."],
+        ["Any extra column you add (beyond the standard ones) will be stored as a free-form attribute on the component — useful for subtype-specific fields like Thread, Size, GSM, Pitch, etc."],
+        [""],
+        ["MERGE BEHAVIOUR: Each row is matched by Code. New codes are CREATED, existing codes are MERGED — empty cells are PRESERVED (do not overwrite existing values). Same applies to attribute columns."],
+        ["Photos cannot be uploaded via Excel — add training photos individually from the Components page after import."],
+    ]
+    for row in instructions:
+        note_ws.append(row)
+    note_ws.column_dimensions["A"].width = 130
+
     buf = io.BytesIO()
     wb.save(buf)
     buf.seek(0)
