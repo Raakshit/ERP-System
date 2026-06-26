@@ -676,6 +676,11 @@ async def po_status(po_id: str, _user=Depends(auth_dependency)):
     if not po:
         raise HTTPException(status_code=404, detail="PO not found")
 
+    # Component category lookup
+    id_to_category: dict[str, str] = {}
+    async for c in db.components.find({}, {"_id": 0, "id": 1, "category": 1}):
+        id_to_category[c["id"]] = c.get("category", "") or "Uncategorized"
+
     breakdown = []
     total_required = 0.0
     total_packed = 0.0
@@ -712,6 +717,7 @@ async def po_status(po_id: str, _user=Depends(auth_dependency)):
                 "component_id": bom["component_id"],
                 "component_code": bom["component_code"],
                 "component_name": bom["component_name"],
+                "component_category": id_to_category.get(bom["component_id"], "Uncategorized"),
                 "qty_per_sku": bom["qty_per_sku"],
                 "required": required,
                 "stages": stages_data,

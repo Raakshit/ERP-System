@@ -5,6 +5,7 @@ import { Card } from "@/components/ui/card";
 import { Progress } from "@/components/ui/progress";
 import { ArrowLeft, Camera } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { COMPONENT_CATEGORIES } from "@/lib/constants";
 
 const STAGES = [
   { key: "forging_check", label: "Forging" },
@@ -14,6 +15,12 @@ const STAGES = [
   { key: "final_check", label: "Assembly" },
   { key: "packing", label: "Packing" },
 ];
+
+const CATEGORY_ACCENTS = {
+  "Hardware Items": { bar: "bg-[#0052CC]", chip: "bg-[#0052CC]/10 text-[#0052CC] border-[#0052CC]/30" },
+  "Assembly Items": { bar: "bg-emerald-600", chip: "bg-emerald-50 text-emerald-700 border-emerald-200" },
+  "Packing Items": { bar: "bg-amber-600", chip: "bg-amber-50 text-amber-800 border-amber-200" },
+};
 
 export default function PODetail() {
   const { poId } = useParams();
@@ -113,7 +120,7 @@ export default function PODetail() {
           </table>
         </Card>
 
-        {/* Component-wise stage breakdown */}
+        {/* Component-wise stage breakdown — split by category */}
         <div>
           <div className="mono text-[10px] uppercase tracking-[0.3em] text-slate-500">Component WIP</div>
           <h2 className="display text-xl font-bold mt-1 mb-4 text-slate-900">Stage-by-Stage Breakdown</h2>
@@ -123,52 +130,98 @@ export default function PODetail() {
               No BOM mapped for these SKUs. Add components and BOM in SKU master.
             </Card>
           ) : (
-            <Card className="rounded-none border-slate-200 overflow-x-auto">
-              <table className="w-full text-xs">
-                <thead className="bg-slate-50 border-b border-slate-200">
-                  <tr className="text-left mono text-[10px] uppercase tracking-widest text-slate-600">
-                    <th className="px-3 py-3">SKU</th>
-                    <th className="px-3 py-3">Component</th>
-                    <th className="px-3 py-3 text-right">Req.</th>
-                    {STAGES.map((s) => (
-                      <th key={s.key} className="px-3 py-3 text-center border-l border-slate-200" colSpan={2}>{s.label}</th>
-                    ))}
-                  </tr>
-                  <tr className="text-left mono text-[9px] uppercase tracking-widest text-slate-400 border-b border-slate-200">
-                    <th className="px-3 pb-2"></th>
-                    <th className="px-3 pb-2"></th>
-                    <th className="px-3 pb-2"></th>
-                    {STAGES.flatMap((s) => [
-                      <th key={`${s.key}-ok`} className="px-2 pb-2 text-right border-l border-slate-200 text-emerald-600">OK</th>,
-                      <th key={`${s.key}-nok`} className="px-2 pb-2 text-right text-red-600">NG</th>,
-                    ])}
-                  </tr>
-                </thead>
-                <tbody>
-                  {breakdown.map((b, i) => (
-                    <tr key={i} className={`border-b border-slate-100 ${i % 2 ? "bg-slate-50/40" : ""}`}>
-                      <td className="px-3 py-2 mono font-bold text-slate-800">{b.sku_code}</td>
-                      <td className="px-3 py-2">
-                        <div className="mono font-bold text-slate-700">{b.component_code}</div>
-                        <div className="text-[11px] text-slate-500">{b.component_name}</div>
-                      </td>
-                      <td className="px-3 py-2 text-right mono tabular-nums font-bold">{b.required.toLocaleString()}</td>
-                      {STAGES.flatMap((s) => {
-                        const sd = b.stages[s.key];
-                        return [
-                          <td key={`${i}-${s.key}-ok`} className="px-2 py-2 text-right mono tabular-nums text-emerald-700 border-l border-slate-200">
-                            {sd.accepted || "·"}
-                          </td>,
-                          <td key={`${i}-${s.key}-nok`} className="px-2 py-2 text-right mono tabular-nums text-red-700">
-                            {sd.rejected || "·"}
-                          </td>,
-                        ];
-                      })}
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </Card>
+            <div className="space-y-6">
+              {[...COMPONENT_CATEGORIES, "Uncategorized"].map((category) => {
+                const rows = breakdown.filter((b) => (b.component_category || "Uncategorized") === category);
+                if (rows.length === 0) return null;
+                const catReq = rows.reduce((a, b) => a + b.required, 0);
+                const catPacked = rows.reduce((a, b) => a + b.packed, 0);
+                const catPct = catReq > 0 ? (catPacked / catReq) * 100 : 0;
+                const accent = CATEGORY_ACCENTS[category] || { bar: "bg-slate-500", chip: "bg-slate-100 text-slate-700 border-slate-300" };
+                return (
+                  <Card key={category} className="rounded-none border-slate-200 overflow-hidden" data-testid={`breakdown-${category.replace(/\s+/g, "-").toLowerCase()}`}>
+                    <div className="px-4 py-3 border-b border-slate-200 bg-slate-50 flex items-center justify-between flex-wrap gap-3">
+                      <div className="flex items-center gap-3">
+                        <span className={`mono text-[10px] uppercase tracking-[0.2em] px-2 py-1 border ${accent.chip}`}>
+                          {category}
+                        </span>
+                        <span className="display text-base font-bold text-slate-900">
+                          {category} Requirement
+                        </span>
+                        <span className="mono text-[11px] text-slate-500">
+                          {rows.length} component{rows.length !== 1 ? "s" : ""}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-4">
+                        <div className="mono text-[11px] text-slate-600">
+                          <span className="text-slate-400">Required:</span>{" "}
+                          <span className="tabular-nums font-bold text-slate-900">{catReq.toLocaleString()}</span>
+                        </div>
+                        <div className="mono text-[11px] text-slate-600">
+                          <span className="text-slate-400">Packed:</span>{" "}
+                          <span className="tabular-nums font-bold text-emerald-700">{catPacked.toLocaleString()}</span>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <div className="w-32 h-1.5 bg-slate-200 overflow-hidden">
+                            <div className={`h-full ${accent.bar}`} style={{ width: `${Math.min(100, catPct)}%` }} />
+                          </div>
+                          <span className="mono text-[11px] font-bold tabular-nums text-slate-700 w-12 text-right">
+                            {catPct.toFixed(1)}%
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-xs">
+                        <thead className="bg-white border-b border-slate-200">
+                          <tr className="text-left mono text-[10px] uppercase tracking-widest text-slate-600">
+                            <th className="px-3 py-3">SKU</th>
+                            <th className="px-3 py-3">Component</th>
+                            <th className="px-3 py-3 text-right">Req.</th>
+                            {STAGES.map((s) => (
+                              <th key={s.key} className="px-3 py-3 text-center border-l border-slate-200" colSpan={2}>{s.label}</th>
+                            ))}
+                          </tr>
+                          <tr className="text-left mono text-[9px] uppercase tracking-widest text-slate-400 border-b border-slate-200">
+                            <th className="px-3 pb-2"></th>
+                            <th className="px-3 pb-2"></th>
+                            <th className="px-3 pb-2"></th>
+                            {STAGES.flatMap((s) => [
+                              <th key={`${s.key}-ok`} className="px-2 pb-2 text-right border-l border-slate-200 text-emerald-600">OK</th>,
+                              <th key={`${s.key}-nok`} className="px-2 pb-2 text-right text-red-600">NG</th>,
+                            ])}
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {rows.map((b, i) => (
+                            <tr key={`${category}-${i}`} className={`border-b border-slate-100 ${i % 2 ? "bg-slate-50/40" : ""}`}>
+                              <td className="px-3 py-2 mono font-bold text-slate-800">{b.sku_code}</td>
+                              <td className="px-3 py-2">
+                                <div className="mono font-bold text-slate-700">{b.component_code}</div>
+                                <div className="text-[11px] text-slate-500">{b.component_name}</div>
+                              </td>
+                              <td className="px-3 py-2 text-right mono tabular-nums font-bold">{b.required.toLocaleString()}</td>
+                              {STAGES.flatMap((s) => {
+                                const sd = b.stages[s.key];
+                                return [
+                                  <td key={`${category}-${i}-${s.key}-ok`} className="px-2 py-2 text-right mono tabular-nums text-emerald-700 border-l border-slate-200">
+                                    {sd.accepted || "·"}
+                                  </td>,
+                                  <td key={`${category}-${i}-${s.key}-nok`} className="px-2 py-2 text-right mono tabular-nums text-red-700">
+                                    {sd.rejected || "·"}
+                                  </td>,
+                                ];
+                              })}
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </Card>
+                );
+              })}
+            </div>
           )}
         </div>
 
