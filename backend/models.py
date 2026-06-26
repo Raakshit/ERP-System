@@ -67,7 +67,7 @@ class PackagingBase(BaseModel):
     type: Optional[str] = ""  # HM Bag | LD Polybag | Inner Box | Carton | Other
     size: Optional[str] = ""
     material: Optional[str] = ""
-    weight_grams: Optional[float] = 0
+    weight_kg: Optional[float] = 0
     dimensions: Optional[str] = ""  # e.g. "10x15x5 cm"
     description: Optional[str] = ""
 
@@ -109,7 +109,7 @@ class SKUBase(BaseModel):
     # ─── Extended fields ───
     assigned_unique_code: Optional[str] = ""   # internal / customer-assigned unique reference
     factory_code: Optional[str] = ""           # factory part number (different from SKU code)
-    net_weight_grams: Optional[float] = 0      # weight per single piece (g)
+    net_weight_kg: Optional[float] = 0         # weight per single piece (kg)
     actual_ctc: Optional[str] = ""             # center-to-center, e.g. "96mm"
     threading: Optional[str] = ""              # thread spec, e.g. "M6 / M8 / BSP"
     product_unit: Optional[str] = "Piece"      # Piece | Pair | Set

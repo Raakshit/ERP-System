@@ -16,7 +16,7 @@ const empty = {
   production_category: "", product_type: "", units_per_carton: 0,
   // Extended specs
   assigned_unique_code: "", factory_code: "",
-  net_weight_grams: 0, actual_ctc: "", threading: "", product_unit: "Piece",
+  net_weight_kg: 0, actual_ctc: "", threading: "", product_unit: "Piece",
   // Primary packaging
   hm_bag_code: "", ld_polybag_code: "", inner_box_code: "", inner_box_quantity: 0,
   carton_code: "", carton_net_weight_kg: 0, carton_gross_weight_kg: 0,
@@ -72,7 +72,7 @@ export default function SKUs() {
       units_per_carton: s.units_per_carton || 0,
       assigned_unique_code: s.assigned_unique_code || "",
       factory_code: s.factory_code || "",
-      net_weight_grams: s.net_weight_grams || 0,
+      net_weight_kg: s.net_weight_kg || 0,
       actual_ctc: s.actual_ctc || "",
       threading: s.threading || "",
       product_unit: s.product_unit || "Piece",
@@ -147,7 +147,7 @@ export default function SKUs() {
       const payload = {
         ...form,
         units_per_carton: parseInt(form.units_per_carton, 10) || 0,
-        net_weight_grams: parseFloat(form.net_weight_grams) || 0,
+        net_weight_kg: parseFloat(form.net_weight_kg) || 0,
         inner_box_quantity: parseInt(form.inner_box_quantity, 10) || 0,
         carton_net_weight_kg: parseFloat(form.carton_net_weight_kg) || 0,
         carton_gross_weight_kg: parseFloat(form.carton_gross_weight_kg) || 0,
@@ -555,12 +555,12 @@ export default function SKUs() {
                 <Field label="Finish">
                   <Input value={form.finish} onChange={(e) => setForm({ ...form, finish: e.target.value })} className="rounded-none" />
                 </Field>
-                <Field label="Net Weight (g)">
+                <Field label="Net Weight (kg)">
                   <Input
                     data-testid="sku-form-net-wt"
                     type="number" step="0.01" min="0"
-                    value={form.net_weight_grams}
-                    onChange={(e) => setForm({ ...form, net_weight_grams: e.target.value })}
+                    value={form.net_weight_kg}
+                    onChange={(e) => setForm({ ...form, net_weight_kg: e.target.value })}
                     className="rounded-none"
                     placeholder="per single piece"
                   />

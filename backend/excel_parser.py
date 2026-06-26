@@ -122,7 +122,7 @@ SKU_COLUMN_ALIASES = {
     # Extended specs
     "assigned_unique_code": ["assigned unique code", "unique code", "uid", "assigned_unique_code"],
     "factory_code": ["factory code", "factory_code", "factory ref", "factory part code"],
-    "net_weight_grams": ["net weight", "net wt", "net weight (g)", "net_weight_grams", "weight (g)", "weight"],
+    "net_weight_kg": ["net weight", "net wt", "net weight (kg)", "net weight (g)", "net_weight_kg", "net_weight_grams", "weight (kg)", "weight (g)", "weight"],
     "actual_ctc": ["actual ctc", "ctc", "center to center", "actual_ctc"],
     "threading": ["threading", "thread", "thread spec"],
     "product_unit": ["product unit", "unit", "uom", "product_unit"],
@@ -250,7 +250,7 @@ def _parse_main_sku_sheet(ws) -> dict:
                 # Extended specs
                 "assigned_unique_code": str(get("assigned_unique_code")).strip(),
                 "factory_code": str(get("factory_code")).strip(),
-                "net_weight_grams": _safe_float(get("net_weight_grams")),
+                "net_weight_kg": _safe_float(get("net_weight_kg")),
                 "actual_ctc": str(get("actual_ctc")).strip(),
                 "threading": str(get("threading")).strip(),
                 "product_unit": str(get("product_unit")).strip(),
@@ -347,7 +347,7 @@ def build_sku_sample_template() -> bytes:
         "SKU Code", "SKU Name", "Assigned Unique Code", "Factory Code",
         "Production Category", "Product Type", "Product Unit",
         "Collection", "Size", "Finish",
-        "Net Weight (g)", "Actual CTC", "Threading",
+        "Net Weight (kg)", "Actual CTC", "Threading",
         "HM Bag Code", "LD Polybag Code",
         "Inner Box Code", "Inner Box Quantity",
         "Carton Code", "Units per Carton", "Carton Net Weight (kg)", "Carton Gross Weight (kg)",
@@ -357,7 +357,7 @@ def build_sku_sample_template() -> bytes:
     sample_rows = [
         ["HER-DH-101", "Heritage Door Handle", "UID-DH-001", "FAC-DH-101",
          "Cast Brass", "Door Handle", "Pair", "Heritage", '6"', "Antique Brass",
-         420, "96mm", "M6",
+         0.42, "96mm", "M6",
          "PKG-HMBAG-S", "PKG-LDPB-M", "PKG-INBOX-DH", 1,
          "PKG-CTN-20", 20, 9.5, 10.2,
          "CMP-PLT-DH", 1],
@@ -366,7 +366,7 @@ def build_sku_sample_template() -> bytes:
          "CMP-LVR-CP", 2],
         ["HER-CP-204", "Heritage Cabinet Pull", "UID-CP-204", "FAC-CP-204",
          "Cast Brass", "Cabinet Pull", "Piece", "Heritage", '4"', "Antique Brass",
-         180, "128mm", "M4",
+         0.18, "128mm", "M4",
          "PKG-HMBAG-S", "", "PKG-INBOX-DH", 4,
          "PKG-CTN-20", 50, 11.0, 12.4,
          "CMP-LVR-CP", 1],
@@ -404,7 +404,7 @@ def build_sku_sample_template() -> bytes:
         ["Component Codes MUST already exist in Component Master. Packaging Codes (including HM Bag / LD Polybag / Inner Box / Carton) MUST already exist in Packaging Master."],
         ["Product Unit must be one of: Piece · Pair · Set"],
         ["Inner Box Quantity = pieces per inner box. Units per Carton = pieces per master carton."],
-        ["Net Weight is per single piece in grams. Carton Net/Gross Weight are per full master carton in kilograms."],
+        ["Net Weight is per single piece in kilograms. Carton Net/Gross Weight are per full master carton in kilograms."],
         ["MERGE BEHAVIOUR: For existing SKU Codes, each section is MERGED — duplicate item rows are replaced; existing items not in the file are PRESERVED. Empty SKU-level cells will not overwrite existing values."],
     ]
     for row in instructions:
@@ -510,7 +510,7 @@ def build_component_sample_template() -> bytes:
 
 # ============================================================
 # PACKAGING MASTER EXCEL UPLOAD
-# Columns: Code | Name | Type | Size | Material | Weight (g) | Dimensions | Description
+# Columns: Code | Name | Type | Size | Material | Weight (kg) | Dimensions | Description
 # ============================================================
 PACKAGING_COLUMN_ALIASES = {
     "code": ["code", "packaging code", "pack code"],
@@ -518,7 +518,7 @@ PACKAGING_COLUMN_ALIASES = {
     "type": ["type", "category"],
     "size": ["size"],
     "material": ["material"],
-    "weight_grams": ["weight (g)", "weight", "weight_grams", "weight g", "wt (g)", "wt"],
+    "weight_kg": ["weight (kg)", "weight (g)", "weight", "weight_kg", "weight_grams", "weight g", "weight kg", "wt (kg)", "wt (g)", "wt"],
     "dimensions": ["dimensions", "dim", "lxbxh"],
     "description": ["description", "desc", "details"],
 }
@@ -548,7 +548,7 @@ def parse_packaging_excel(file_bytes: bytes) -> List[dict]:
     missing = [r for r in required if r not in mapping]
     if missing:
         raise ValueError(
-            f"Missing required columns: {missing}. Expected: Code, Name, Type, Size, Material, Weight (g), Dimensions, Description"
+            f"Missing required columns: {missing}. Expected: Code, Name, Type, Size, Material, Weight (kg), Dimensions, Description"
         )
 
     out = []
@@ -568,7 +568,7 @@ def parse_packaging_excel(file_bytes: bytes) -> List[dict]:
         if not code:
             continue
         try:
-            wt = float(get("weight_grams") or 0)
+            wt = float(get("weight_kg") or 0)
         except (TypeError, ValueError):
             wt = 0.0
         out.append({
@@ -577,7 +577,7 @@ def parse_packaging_excel(file_bytes: bytes) -> List[dict]:
             "type": str(get("type")).strip(),
             "size": str(get("size")).strip(),
             "material": str(get("material")).strip(),
-            "weight_grams": wt,
+            "weight_kg": wt,
             "dimensions": str(get("dimensions")).strip(),
             "description": str(get("description")).strip(),
         })
@@ -588,12 +588,12 @@ def build_packaging_sample_template() -> bytes:
     wb = openpyxl.Workbook()
     ws = wb.active
     ws.title = "Packaging Master"
-    ws.append(["Code", "Name", "Type", "Size", "Material", "Weight (g)", "Dimensions", "Description"])
+    ws.append(["Code", "Name", "Type", "Size", "Material", "Weight (kg)", "Dimensions", "Description"])
     samples = [
-        ["PKG-HMBAG-S", "HM Bag Small", "HM Bag", "S", "HDPE", 5, "15x20 cm", "Heat-sealed bag for small fittings"],
-        ["PKG-LDPB-M", "LD Polybag Medium", "LD Polybag", "M", "LDPE", 8, "20x30 cm", "Clear LDPE polybag for handles"],
-        ["PKG-INBOX-DH", "Inner Box — Door Handle", "Inner Box", "DH", "Corrugated Board", 80, "30x10x5 cm", "Single-piece inner carton"],
-        ["PKG-CTN-20", "Master Carton — 20pc", "Carton", "20", "5-ply Corrugated", 850, "60x40x30 cm", "Holds 20 inner boxes"],
+        ["PKG-HMBAG-S", "HM Bag Small", "HM Bag", "S", "HDPE", 0.005, "15x20 cm", "Heat-sealed bag for small fittings"],
+        ["PKG-LDPB-M", "LD Polybag Medium", "LD Polybag", "M", "LDPE", 0.008, "20x30 cm", "Clear LDPE polybag for handles"],
+        ["PKG-INBOX-DH", "Inner Box — Door Handle", "Inner Box", "DH", "Corrugated Board", 0.08, "30x10x5 cm", "Single-piece inner carton"],
+        ["PKG-CTN-20", "Master Carton — 20pc", "Carton", "20", "5-ply Corrugated", 0.85, "60x40x30 cm", "Holds 20 inner boxes"],
         ["PKG-BWRAP", "Bubble Wrap Roll", "Bubble Wrap", "—", "PE", 0, "—", "Cut to wrap individual pieces"],
     ]
     for r in samples:

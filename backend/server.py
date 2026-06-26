@@ -92,6 +92,9 @@ async def on_startup():
     # storage
     init_storage()
 
+    # One-time data migration: rename weight_grams → weight_kg (÷1000), net_weight_grams → net_weight_kg (÷1000)
+    await _migrate_weight_units(db)
+
     # seed
     await seed_admin_user(db)
     await seed_demo_data(db)
@@ -117,6 +120,35 @@ async def on_startup():
 @app.on_event("shutdown")
 async def on_shutdown():
     client.close()
+
+
+async def _migrate_weight_units(db):
+    """Convert legacy weight_grams → weight_kg and net_weight_grams → net_weight_kg (÷1000).
+    Runs idempotently on every startup; only touches docs that still have the old field.
+    """
+    # packagings
+    n = 0
+    async for p in db.packagings.find({"weight_grams": {"$exists": True}}, {"_id": 0, "id": 1, "weight_grams": 1}):
+        new_kg = round((p.get("weight_grams") or 0) / 1000.0, 6)
+        await db.packagings.update_one(
+            {"id": p["id"]},
+            {"$set": {"weight_kg": new_kg}, "$unset": {"weight_grams": ""}},
+        )
+        n += 1
+    if n:
+        logger.info(f"Migrated weight_grams → weight_kg on {n} packagings")
+
+    # skus
+    n = 0
+    async for s in db.skus.find({"net_weight_grams": {"$exists": True}}, {"_id": 0, "id": 1, "net_weight_grams": 1}):
+        new_kg = round((s.get("net_weight_grams") or 0) / 1000.0, 6)
+        await db.skus.update_one(
+            {"id": s["id"]},
+            {"$set": {"net_weight_kg": new_kg}, "$unset": {"net_weight_grams": ""}},
+        )
+        n += 1
+    if n:
+        logger.info(f"Migrated net_weight_grams → net_weight_kg on {n} SKUs")
 
 
 # ---------- helpers ----------
@@ -387,7 +419,7 @@ async def create_packaging(payload: PackagingCreate, _user=Depends(require_role(
         "type": payload.type or "",
         "size": payload.size or "",
         "material": payload.material or "",
-        "weight_grams": payload.weight_grams or 0,
+        "weight_kg": payload.weight_kg or 0,
         "dimensions": payload.dimensions or "",
         "description": payload.description or "",
         "created_at": now_iso(),
@@ -410,7 +442,7 @@ async def update_packaging(packaging_id: str, payload: PackagingCreate, _user=De
             "type": payload.type or "",
             "size": payload.size or "",
             "material": payload.material or "",
-            "weight_grams": payload.weight_grams or 0,
+            "weight_kg": payload.weight_kg or 0,
             "dimensions": payload.dimensions or "",
             "description": payload.description or "",
         }},
@@ -482,8 +514,8 @@ async def upload_packaging_excel(
                 update_fields["size"] = r["size"]
             if r["material"]:
                 update_fields["material"] = r["material"]
-            if r["weight_grams"]:
-                update_fields["weight_grams"] = r["weight_grams"]
+            if r["weight_kg"]:
+                update_fields["weight_kg"] = r["weight_kg"]
             if r["dimensions"]:
                 update_fields["dimensions"] = r["dimensions"]
             if r["description"]:
@@ -503,7 +535,7 @@ async def upload_packaging_excel(
                 "type": r["type"],
                 "size": r["size"],
                 "material": r["material"],
-                "weight_grams": r["weight_grams"],
+                "weight_kg": r["weight_kg"],
                 "dimensions": r["dimensions"],
                 "description": r["description"],
                 "created_at": now_iso(),
@@ -686,7 +718,7 @@ async def list_skus(_user=Depends(auth_dependency)):
         "product_type": "",
         "assigned_unique_code": "",
         "factory_code": "",
-        "net_weight_grams": 0,
+        "net_weight_kg": 0,
         "actual_ctc": "",
         "threading": "",
         "product_unit": "Piece",
@@ -738,7 +770,7 @@ def _sku_doc_from_payload(payload: SKUCreate) -> dict:
         # Extended specs
         "assigned_unique_code": (payload.assigned_unique_code or "").strip(),
         "factory_code": (payload.factory_code or "").strip(),
-        "net_weight_grams": float(payload.net_weight_grams or 0),
+        "net_weight_kg": float(payload.net_weight_kg or 0),
         "actual_ctc": (payload.actual_ctc or "").strip(),
         "threading": (payload.threading or "").strip(),
         "product_unit": (payload.product_unit or "Piece").strip() or "Piece",
@@ -870,7 +902,7 @@ async def upload_sku_excel(
             v = (payload.get(k) or "").strip() if isinstance(payload.get(k), str) else payload.get(k)
             if v:
                 extra_fields[k] = v
-        for k in ["net_weight_grams", "carton_net_weight_kg", "carton_gross_weight_kg"]:
+        for k in ["net_weight_kg", "carton_net_weight_kg", "carton_gross_weight_kg"]:
             v = payload.get(k)
             if v not in (None, "", 0, 0.0):
                 try:

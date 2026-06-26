@@ -14,7 +14,7 @@ import { useAuth } from "@/context/AuthContext";
 
 const empty = {
   code: "", name: "", type: "", size: "", material: "",
-  weight_grams: 0, dimensions: "", description: "",
+  weight_kg: 0, dimensions: "", description: "",
 };
 
 const TYPES = ["HM Bag", "LD Polybag", "Inner Box", "Carton", "Bubble Wrap", "Tape", "Label", "Other"];
@@ -47,7 +47,7 @@ export default function Packagings() {
     setEditing(p);
     setForm({
       code: p.code, name: p.name, type: p.type || "", size: p.size || "",
-      material: p.material || "", weight_grams: p.weight_grams || 0,
+      material: p.material || "", weight_kg: p.weight_kg || 0,
       dimensions: p.dimensions || "", description: p.description || "",
     });
     setOpen(true);
@@ -56,7 +56,7 @@ export default function Packagings() {
   const save = async () => {
     try {
       if (!form.code || !form.name) { toast.error("Code and name required"); return; }
-      const payload = { ...form, weight_grams: parseFloat(form.weight_grams) || 0 };
+      const payload = { ...form, weight_kg: parseFloat(form.weight_kg) || 0 };
       if (editing) {
         await api.put(`/packagings/${editing.id}`, payload);
         toast.success("Packaging updated");
@@ -207,7 +207,7 @@ export default function Packagings() {
                   <th className="px-4 py-3">Type</th>
                   <th className="px-4 py-3">Size</th>
                   <th className="px-4 py-3">Material</th>
-                  <th className="px-4 py-3 text-right">Wt (g)</th>
+                  <th className="px-4 py-3 text-right">Wt (kg)</th>
                   <th className="px-4 py-3">Dimensions</th>
                   <th className="px-4 py-3 text-right">Actions</th>
                 </tr>
@@ -220,7 +220,7 @@ export default function Packagings() {
                     <td className="px-4 py-3 text-xs mono">{p.type || "—"}</td>
                     <td className="px-4 py-3 text-xs mono">{p.size || "—"}</td>
                     <td className="px-4 py-3 text-xs">{p.material || "—"}</td>
-                    <td className="px-4 py-3 text-right mono tabular-nums">{p.weight_grams || "—"}</td>
+                    <td className="px-4 py-3 text-right mono tabular-nums">{p.weight_kg || "—"}</td>
                     <td className="px-4 py-3 text-xs mono">{p.dimensions || "—"}</td>
                     <td className="px-4 py-3 text-right">
                       {canEdit && (
@@ -251,7 +251,7 @@ export default function Packagings() {
           </DialogHeader>
           <div className="space-y-3">
             <div className="bg-slate-50 border border-slate-200 p-3 text-xs text-slate-700 mono leading-relaxed">
-              Columns: <span className="font-bold">Code · Name · Type · Size · Material · Weight (g) · Dimensions · Description</span><br />
+              Columns: <span className="font-bold">Code · Name · Type · Size · Material · Weight (kg) · Dimensions · Description</span><br />
               <span className="text-emerald-700 font-bold">MERGE MODE:</span> New codes are added · For existing codes, only non-empty cells overwrite — blanks preserve existing data.
             </div>
             <Input
@@ -341,12 +341,12 @@ export default function Packagings() {
               />
             </div>
             <div>
-              <Label className="mono text-[10px] uppercase tracking-widest">Weight (g)</Label>
+              <Label className="mono text-[10px] uppercase tracking-widest">Weight (kg)</Label>
               <Input
                 type="number"
                 step="0.01"
-                value={form.weight_grams}
-                onChange={(e) => setForm({ ...form, weight_grams: e.target.value })}
+                value={form.weight_kg}
+                onChange={(e) => setForm({ ...form, weight_kg: e.target.value })}
                 className="mt-1 rounded-none"
               />
             </div>
