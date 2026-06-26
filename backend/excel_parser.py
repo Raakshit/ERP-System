@@ -101,3 +101,117 @@ def build_sample_template() -> bytes:
     wb.save(buf)
     buf.seek(0)
     return buf.read()
+
+
+# ============================================================
+# SKU MASTER EXCEL UPLOAD
+# Format: one row per BOM line. Multiple rows with the same SKU Code = multiple components.
+# Columns: SKU Code | SKU Name | Collection | Size | Finish | Component Code | Qty per SKU
+# ============================================================
+SKU_COLUMN_ALIASES = {
+    "sku_code": ["sku code", "code", "sku", "product code", "sku_code"],
+    "sku_name": ["sku name", "name", "product name", "sku_name"],
+    "collection": ["collection name", "collection"],
+    "size": ["size"],
+    "finish": ["finish", "finishing"],
+    "component_code": ["component code", "component", "comp code", "comp_code", "component_code"],
+    "qty_per_sku": ["qty per sku", "qty/sku", "qty_per_sku", "qty per unit", "quantity per sku", "component qty", "qty"],
+}
+
+
+def _map_sku_headers(headers: List[str]) -> dict:
+    mapping = {}
+    norm = [_normalize_header(h) for h in headers]
+    for key, aliases in SKU_COLUMN_ALIASES.items():
+        for i, h in enumerate(norm):
+            if h in aliases:
+                mapping[key] = i
+                break
+    return mapping
+
+
+def parse_sku_excel(file_bytes: bytes) -> dict:
+    """Parse SKU master Excel. Returns dict[sku_code] = {sku fields + bom list}."""
+    wb = openpyxl.load_workbook(io.BytesIO(file_bytes), data_only=True)
+    ws = wb.active
+    rows_iter = ws.iter_rows(values_only=True)
+    headers = next(rows_iter, None)
+    if not headers:
+        return {}
+
+    mapping = _map_sku_headers([str(h) if h is not None else "" for h in headers])
+    required = ["sku_code", "sku_name", "component_code", "qty_per_sku"]
+    missing = [r for r in required if r not in mapping]
+    if missing:
+        raise ValueError(
+            f"Missing required columns: {missing}. "
+            "Expected: SKU Code, SKU Name, Collection, Size, Finish, Component Code, Qty per SKU"
+        )
+
+    grouped: dict = {}
+    for row in rows_iter:
+        if row is None or all(c is None for c in row):
+            continue
+
+        def get(k):
+            idx = mapping.get(k)
+            if idx is None or idx >= len(row):
+                return ""
+            v = row[idx]
+            return "" if v is None else v
+
+        sku_code = str(get("sku_code")).strip()
+        comp_code = str(get("component_code")).strip()
+        if not sku_code or not comp_code:
+            continue
+        try:
+            qty = float(get("qty_per_sku") or 0)
+        except (TypeError, ValueError):
+            qty = 0.0
+        if qty <= 0:
+            continue
+
+        if sku_code not in grouped:
+            grouped[sku_code] = {
+                "code": sku_code,
+                "name": str(get("sku_name")).strip(),
+                "collection": str(get("collection")).strip(),
+                "size": str(get("size")).strip(),
+                "finish": str(get("finish")).strip(),
+                "bom_rows": [],
+            }
+        grouped[sku_code]["bom_rows"].append({
+            "component_code": comp_code,
+            "qty_per_sku": qty,
+        })
+    return grouped
+
+
+def build_sku_sample_template() -> bytes:
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "SKU Master"
+    headers = ["SKU Code", "SKU Name", "Collection", "Size", "Finish", "Component Code", "Qty per SKU"]
+    ws.append(headers)
+    sample_rows = [
+        ["HER-DH-101", "Heritage Door Handle", "Heritage", '6"', "Antique Brass", "CMP-PLT-DH", 1],
+        ["HER-DH-101", "Heritage Door Handle", "Heritage", '6"', "Antique Brass", "CMP-LVR-CP", 2],
+        ["HER-DH-101", "Heritage Door Handle", "Heritage", '6"', "Antique Brass", "CMP-BLT-M12", 4],
+        ["HER-DH-101", "Heritage Door Handle", "Heritage", '6"', "Antique Brass", "CMP-NUT-M12", 4],
+        ["HER-CP-204", "Heritage Cabinet Pull", "Heritage", '4"', "Antique Brass", "CMP-LVR-CP", 1],
+        ["HER-CP-204", "Heritage Cabinet Pull", "Heritage", '4"', "Antique Brass", "CMP-SCR-PH", 2],
+    ]
+    for r in sample_rows:
+        ws.append(r)
+    for i, w in enumerate([16, 26, 16, 10, 18, 16, 12], start=1):
+        ws.column_dimensions[chr(64 + i)].width = w
+    # Add helpful note row
+    note_ws = wb.create_sheet("Instructions")
+    note_ws.append(["One row = one BOM line. Repeat the same SKU Code for each component in its BOM."])
+    note_ws.append(["Component Codes MUST already exist in the Component Master."])
+    note_ws.append(["If an SKU Code already exists, its BOM and details will be REPLACED with the values from this file."])
+    note_ws.column_dimensions["A"].width = 100
+    buf = io.BytesIO()
+    wb.save(buf)
+    buf.seek(0)
+    return buf.read()

@@ -7,7 +7,7 @@ import { Card } from "@/components/ui/card";
 import {
   Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger, DialogFooter,
 } from "@/components/ui/dialog";
-import { Plus, Trash2, Pencil, X } from "lucide-react";
+import { Plus, Trash2, Pencil, X, Upload, Download, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { useAuth } from "@/context/AuthContext";
 
@@ -21,6 +21,10 @@ export default function SKUs() {
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState(null);
   const [form, setForm] = useState(empty);
+  const [uploadOpen, setUploadOpen] = useState(false);
+  const [uploadFile, setUploadFile] = useState(null);
+  const [uploading, setUploading] = useState(false);
+  const [uploadResult, setUploadResult] = useState(null);
 
   const load = async () => {
     const [s, c] = await Promise.all([api.get("/skus"), api.get("/components")]);
@@ -84,6 +88,45 @@ export default function SKUs() {
     load();
   };
 
+  const downloadTemplate = async () => {
+    try {
+      const res = await api.get("/skus/sample-template", { responseType: "blob" });
+      const url = URL.createObjectURL(res.data);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "sku_master_template.xlsx";
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch (e) {
+      toast.error("Template download failed");
+    }
+  };
+
+  const upload = async () => {
+    if (!uploadFile) return;
+    setUploading(true);
+    setUploadResult(null);
+    try {
+      const fd = new FormData();
+      fd.append("file", uploadFile);
+      const { data } = await api.post("/skus/upload", fd, {
+        headers: { "Content-Type": "multipart/form-data" },
+      });
+      setUploadResult(data);
+      const msg = `${data.created} created · ${data.updated} updated`;
+      if (data.missing_components.length || data.errors.length) {
+        toast.warning(msg + " · with warnings");
+      } else {
+        toast.success(msg);
+      }
+      load();
+    } catch (e) {
+      toast.error(e.response?.data?.detail || "Upload failed");
+    } finally {
+      setUploading(false);
+    }
+  };
+
   return (
     <div data-testid="skus-page">
       <div className="px-6 lg:px-10 py-8 border-b border-slate-200 bg-white flex items-center justify-between">
@@ -91,11 +134,26 @@ export default function SKUs() {
           <div className="mono text-[10px] uppercase tracking-[0.3em] text-slate-500">── Master Data</div>
           <h1 className="display text-3xl lg:text-4xl font-black tracking-tighter text-slate-900 mt-2">SKU Master & BOM</h1>
         </div>
-        {canEdit && (
-          <Button onClick={startCreate} data-testid="add-sku-btn" className="rounded-none bg-[#0052CC] hover:bg-[#0043A6]">
-            <Plus className="h-4 w-4 mr-2" /> New SKU
+        <div className="flex items-center gap-2">
+          <Button data-testid="sku-template-btn" onClick={downloadTemplate} variant="outline" className="rounded-none">
+            <Download className="h-4 w-4 mr-2" /> Template
           </Button>
-        )}
+          {canEdit && (
+            <Button
+              data-testid="sku-upload-open-btn"
+              onClick={() => { setUploadFile(null); setUploadResult(null); setUploadOpen(true); }}
+              variant="outline"
+              className="rounded-none"
+            >
+              <Upload className="h-4 w-4 mr-2" /> Upload Excel
+            </Button>
+          )}
+          {canEdit && (
+            <Button onClick={startCreate} data-testid="add-sku-btn" className="rounded-none bg-[#0052CC] hover:bg-[#0043A6]">
+              <Plus className="h-4 w-4 mr-2" /> New SKU
+            </Button>
+          )}
+        </div>
       </div>
 
       <div className="p-6 lg:p-10">
@@ -141,6 +199,66 @@ export default function SKUs() {
           </table>
         </Card>
       </div>
+
+      <Dialog open={uploadOpen} onOpenChange={setUploadOpen}>
+        <DialogContent className="rounded-none max-w-lg">
+          <DialogHeader>
+            <DialogTitle className="display font-bold tracking-tight">Bulk Upload SKU Master</DialogTitle>
+          </DialogHeader>
+          <div className="space-y-3">
+            <div className="bg-slate-50 border border-slate-200 p-3 text-xs text-slate-700 mono leading-relaxed">
+              Columns: <span className="font-bold">SKU Code · SKU Name · Collection · Size · Finish · Component Code · Qty per SKU</span><br />
+              Repeat the same SKU Code for each BOM component. Component Codes must already exist in Component Master.
+              Existing SKU Codes will be REPLACED with the uploaded BOM.
+            </div>
+            <div>
+              <Label className="mono text-[10px] uppercase tracking-widest">Excel File (.xlsx)</Label>
+              <Input
+                data-testid="sku-upload-input"
+                type="file"
+                accept=".xlsx"
+                onChange={(e) => { setUploadFile(e.target.files?.[0] || null); setUploadResult(null); }}
+                className="mt-1 rounded-none"
+              />
+            </div>
+            {uploadResult && (
+              <div className="border border-slate-200 p-3 space-y-2 text-xs" data-testid="sku-upload-result">
+                <div className="flex items-center gap-4">
+                  <div><span className="mono text-slate-500">Created:</span> <span className="font-bold text-emerald-700 mono tabular-nums">{uploadResult.created}</span></div>
+                  <div><span className="mono text-slate-500">Updated:</span> <span className="font-bold text-blue-700 mono tabular-nums">{uploadResult.updated}</span></div>
+                </div>
+                {uploadResult.missing_components?.length > 0 && (
+                  <div>
+                    <div className="mono text-[10px] uppercase tracking-widest text-amber-700 mt-2">Missing Components (skipped)</div>
+                    <ul className="text-[11px] text-slate-700 mono mt-1 max-h-32 overflow-y-auto">
+                      {uploadResult.missing_components.map((m, i) => <li key={i}>· {m}</li>)}
+                    </ul>
+                  </div>
+                )}
+                {uploadResult.errors?.length > 0 && (
+                  <div>
+                    <div className="mono text-[10px] uppercase tracking-widest text-red-700 mt-2">Errors</div>
+                    <ul className="text-[11px] text-red-700 mono mt-1">
+                      {uploadResult.errors.map((m, i) => <li key={i}>· {m}</li>)}
+                    </ul>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+          <DialogFooter>
+            <Button
+              data-testid="sku-upload-submit"
+              onClick={upload}
+              disabled={!uploadFile || uploading}
+              className="rounded-none bg-[#0052CC] hover:bg-[#0043A6] w-full h-11"
+            >
+              {uploading ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : <Upload className="h-4 w-4 mr-2" />}
+              Upload & Import
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent className="rounded-none max-w-2xl max-h-[90vh] overflow-y-auto">

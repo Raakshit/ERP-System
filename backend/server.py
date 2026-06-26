@@ -37,7 +37,7 @@ from auth import (
     require_role,
     verify_password,
 )
-from excel_parser import build_sample_template, parse_po_excel
+from excel_parser import build_sample_template, build_sku_sample_template, parse_po_excel, parse_sku_excel
 from models import (
     BOMItem,
     ComponentCreate,
@@ -406,6 +406,94 @@ async def update_sku(sku_id: str, payload: SKUCreate, _user=Depends(require_role
 async def delete_sku(sku_id: str, _user=Depends(require_role("admin"))):
     await db.skus.delete_one({"id": sku_id})
     return {"ok": True}
+
+
+@api.get("/skus/sample-template")
+async def download_sku_template(_user=Depends(auth_dependency)):
+    data = build_sku_sample_template()
+    return StreamingResponse(
+        io.BytesIO(data),
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": 'attachment; filename="sku_master_template.xlsx"'},
+    )
+
+
+@api.post("/skus/upload")
+async def upload_sku_excel(
+    file: UploadFile = File(...),
+    _user=Depends(require_role("admin", "supervisor")),
+):
+    if not (file.filename or "").lower().endswith((".xlsx", ".xls")):
+        raise HTTPException(status_code=400, detail="Only .xlsx files supported")
+    content = await file.read()
+    try:
+        grouped = parse_sku_excel(content)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+    if not grouped:
+        raise HTTPException(status_code=400, detail="No valid rows found in Excel")
+
+    # Build component lookup
+    code_to_comp = {}
+    async for c in db.components.find({}, {"_id": 0}):
+        code_to_comp[c["code"]] = c
+
+    created, updated, missing_components = 0, 0, []
+    errors = []
+
+    for sku_code, payload in grouped.items():
+        bom = []
+        sku_missing = []
+        for row in payload["bom_rows"]:
+            comp = code_to_comp.get(row["component_code"])
+            if not comp:
+                sku_missing.append(row["component_code"])
+                continue
+            bom.append({
+                "component_id": comp["id"],
+                "component_code": comp["code"],
+                "component_name": comp["name"],
+                "qty_per_sku": row["qty_per_sku"],
+            })
+        if sku_missing:
+            missing_components.extend([f"{sku_code} → {c}" for c in sku_missing])
+        if not bom:
+            errors.append(f"{sku_code}: no valid components found")
+            continue
+
+        existing = await db.skus.find_one({"code": sku_code})
+        if existing:
+            await db.skus.update_one(
+                {"id": existing["id"]},
+                {"$set": {
+                    "name": payload["name"] or existing["name"],
+                    "collection": payload["collection"] or existing.get("collection", ""),
+                    "size": payload["size"] or existing.get("size", ""),
+                    "finish": payload["finish"] or existing.get("finish", ""),
+                    "bom": bom,
+                }},
+            )
+            updated += 1
+        else:
+            await db.skus.insert_one({
+                "id": new_id(),
+                "code": sku_code,
+                "name": payload["name"],
+                "collection": payload["collection"],
+                "size": payload["size"],
+                "finish": payload["finish"],
+                "bom": bom,
+                "created_at": now_iso(),
+            })
+            created += 1
+
+    return {
+        "created": created,
+        "updated": updated,
+        "missing_components": missing_components,
+        "errors": errors,
+    }
 
 
 # ============================================================
