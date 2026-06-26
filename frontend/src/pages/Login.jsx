@@ -19,7 +19,10 @@ export default function Login() {
   const [error, setError] = useState("");
 
   useEffect(() => {
-    if (user) navigate(from, { replace: true });
+    if (user) {
+      const target = user.role === "checker" ? "/scanner" : from;
+      navigate(target, { replace: true });
+    }
   }, [user, navigate, from]);
 
   const onSubmit = async (e) => {
@@ -29,8 +32,7 @@ export default function Login() {
     try {
       const u = await login(email.trim(), password);
       toast.success(`Welcome, ${u.name}`);
-      // Checker → scanner by default
-      navigate(u.role === "checker" ? "/scanner" : from, { replace: true });
+      // navigation handled by useEffect to avoid race
     } catch (err) {
       const msg = err.response?.data?.detail || err.message || "Login failed";
       setError(typeof msg === "string" ? msg : JSON.stringify(msg));
