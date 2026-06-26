@@ -10,15 +10,15 @@ import {
 import { Plus, Trash2, Pencil, X, Upload, Download, Loader2, Search, ArrowUpDown, ArrowUp, ArrowDown } from "lucide-react";
 import { toast } from "sonner";
 import { useAuth } from "@/context/AuthContext";
-import { COMPONENT_CATEGORIES } from "@/lib/constants";
 
-const empty = { code: "", name: "", collection: "", size: "", finish: "", production_category: "", product_type: "", bom: [] };
+const empty = { code: "", name: "", collection: "", size: "", finish: "", production_category: "", product_type: "", units_per_carton: 0, bom: [], assembly_items: [], packaging_items: [] };
 
 export default function SKUs() {
   const { user } = useAuth();
   const canEdit = ["admin", "supervisor"].includes(user?.role);
   const [skus, setSkus] = useState([]);
   const [components, setComponents] = useState([]);
+  const [packagings, setPackagings] = useState([]);
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState(null);
   const [form, setForm] = useState(empty);
@@ -32,14 +32,16 @@ export default function SKUs() {
   const [sort, setSort] = useState({ key: "code", dir: "asc" });
 
   const load = async () => {
-    const [s, c, cl] = await Promise.all([
+    const [s, c, cl, pk] = await Promise.all([
       api.get("/skus"),
       api.get("/components"),
       api.get("/clients"),
+      api.get("/packagings"),
     ]);
     setSkus(s.data);
     setComponents(c.data);
     setClients(cl.data);
+    setPackagings(pk.data);
   };
   useEffect(() => { load(); }, []);
 
@@ -54,32 +56,57 @@ export default function SKUs() {
       code: s.code, name: s.name, collection: s.collection, size: s.size, finish: s.finish,
       production_category: s.production_category || "",
       product_type: s.product_type || "",
-      bom: s.bom.map((b) => {
-        const comp = components.find((c) => c.id === b.component_id);
-        return { ...b, _category: comp?.category || "Hardware Items" };
-      }),
+      units_per_carton: s.units_per_carton || 0,
+      bom: (s.bom || []).map((b) => ({ ...b })),
+      assembly_items: (s.assembly_items || []).map((b) => ({ ...b })),
+      packaging_items: (s.packaging_items || []).map((b) => ({ ...b })),
     });
     setOpen(true);
   };
 
-  const addBom = () => setForm((f) => ({ ...f, bom: [...f.bom, { component_id: "", component_code: "", component_name: "", qty_per_sku: 1, _category: "Hardware Items" }] }));
+  // ---------- Hardware BOM helpers ----------
+  const addBom = () => setForm((f) => ({ ...f, bom: [...f.bom, { component_id: "", component_code: "", component_name: "", qty_per_sku: 1 }] }));
   const removeBom = (i) => setForm((f) => ({ ...f, bom: f.bom.filter((_, idx) => idx !== i) }));
-  const setBomCategory = (i, cat) => {
-    setForm((f) => ({
-      ...f,
-      bom: f.bom.map((b, idx) => idx === i ? { ...b, _category: cat, component_id: "", component_code: "", component_name: "" } : b),
-    }));
-  };
   const setBomComponent = (i, componentId) => {
     const comp = components.find((c) => c.id === componentId);
     if (!comp) return;
     setForm((f) => ({
       ...f,
-      bom: f.bom.map((b, idx) => idx === i ? { ...b, component_id: comp.id, component_code: comp.code, component_name: comp.name, _category: comp.category || b._category } : b),
+      bom: f.bom.map((b, idx) => idx === i ? { ...b, component_id: comp.id, component_code: comp.code, component_name: comp.name } : b),
     }));
   };
   const setBomQty = (i, qty) => setForm((f) => ({
     ...f, bom: f.bom.map((b, idx) => idx === i ? { ...b, qty_per_sku: parseFloat(qty) || 0 } : b),
+  }));
+
+  // ---------- Assembly helpers ----------
+  const addAssembly = () => setForm((f) => ({ ...f, assembly_items: [...f.assembly_items, { component_id: "", component_code: "", component_name: "", qty_per_sku: 1 }] }));
+  const removeAssembly = (i) => setForm((f) => ({ ...f, assembly_items: f.assembly_items.filter((_, idx) => idx !== i) }));
+  const setAssemblyComponent = (i, componentId) => {
+    const comp = components.find((c) => c.id === componentId);
+    if (!comp) return;
+    setForm((f) => ({
+      ...f,
+      assembly_items: f.assembly_items.map((b, idx) => idx === i ? { ...b, component_id: comp.id, component_code: comp.code, component_name: comp.name } : b),
+    }));
+  };
+  const setAssemblyQty = (i, qty) => setForm((f) => ({
+    ...f, assembly_items: f.assembly_items.map((b, idx) => idx === i ? { ...b, qty_per_sku: parseFloat(qty) || 0 } : b),
+  }));
+
+  // ---------- Packaging helpers ----------
+  const addPackaging = () => setForm((f) => ({ ...f, packaging_items: [...f.packaging_items, { packaging_id: "", packaging_code: "", packaging_name: "", qty_per_sku: 1 }] }));
+  const removePackaging = (i) => setForm((f) => ({ ...f, packaging_items: f.packaging_items.filter((_, idx) => idx !== i) }));
+  const setPackagingItem = (i, packagingId) => {
+    const pk = packagings.find((p) => p.id === packagingId);
+    if (!pk) return;
+    setForm((f) => ({
+      ...f,
+      packaging_items: f.packaging_items.map((b, idx) => idx === i ? { ...b, packaging_id: pk.id, packaging_code: pk.code, packaging_name: pk.name } : b),
+    }));
+  };
+  const setPackagingQty = (i, qty) => setForm((f) => ({
+    ...f, packaging_items: f.packaging_items.map((b, idx) => idx === i ? { ...b, qty_per_sku: parseFloat(qty) || 0 } : b),
   }));
 
   const save = async () => {
@@ -88,15 +115,21 @@ export default function SKUs() {
         toast.error("Code and name required");
         return;
       }
-      // Strip _category before sending
-      const validBom = form.bom
-        .filter((b) => b.component_id && b.qty_per_sku > 0)
-        .map(({ _category, ...rest }) => rest);
+      const validBom = form.bom.filter((b) => b.component_id && b.qty_per_sku > 0);
+      const validAssembly = form.assembly_items.filter((b) => b.component_id && b.qty_per_sku > 0);
+      const validPackaging = form.packaging_items.filter((b) => b.packaging_id && b.qty_per_sku > 0);
+      const payload = {
+        ...form,
+        units_per_carton: parseInt(form.units_per_carton, 10) || 0,
+        bom: validBom,
+        assembly_items: validAssembly,
+        packaging_items: validPackaging,
+      };
       if (editing) {
-        await api.put(`/skus/${editing.id}`, { ...form, bom: validBom });
+        await api.put(`/skus/${editing.id}`, payload);
         toast.success("SKU updated");
       } else {
-        await api.post("/skus", { ...form, bom: validBom });
+        await api.post("/skus", payload);
         toast.success("SKU created");
       }
       setOpen(false);
@@ -135,9 +168,13 @@ export default function SKUs() {
     const sorted = [...filtered].sort((a, b) => {
       const av = (a[sort.key] ?? "").toString().toLowerCase();
       const bv = (b[sort.key] ?? "").toString().toLowerCase();
-      // numeric sort for components count
       if (sort.key === "components") {
-        return (a.bom?.length || 0) - (b.bom?.length || 0);
+        const acount = (a.bom?.length || 0) + (a.assembly_items?.length || 0) + (a.packaging_items?.length || 0);
+        const bcount = (b.bom?.length || 0) + (b.assembly_items?.length || 0) + (b.packaging_items?.length || 0);
+        return acount - bcount;
+      }
+      if (sort.key === "units_per_carton") {
+        return (a.units_per_carton || 0) - (b.units_per_carton || 0);
       }
       if (av < bv) return -1;
       if (av > bv) return 1;
@@ -280,7 +317,8 @@ export default function SKUs() {
                   { key: "collection", label: "Collection" },
                   { key: "size", label: "Size" },
                   { key: "finish", label: "Finish" },
-                  { key: "components", label: "BOM", align: "right" },
+                  { key: "units_per_carton", label: "Pcs/Carton", align: "right" },
+                  { key: "components", label: "Items (H·A·P)", align: "right" },
                 ].map((col) => (
                   <th
                     key={col.key}
@@ -299,7 +337,7 @@ export default function SKUs() {
             <tbody>
               {filteredSkus.length === 0 ? (
                 <tr>
-                  <td colSpan={10} className="px-4 py-10 text-center text-sm text-slate-500 mono">
+                  <td colSpan={11} className="px-4 py-10 text-center text-sm text-slate-500 mono">
                     {skus.length === 0 ? "No SKUs yet — upload an Excel or click New SKU" : "No SKUs match your search"}
                   </td>
                 </tr>
@@ -317,7 +355,14 @@ export default function SKUs() {
                   <td className="px-4 py-3 mono text-xs">{s.collection || "—"}</td>
                   <td className="px-4 py-3 mono text-xs">{s.size || "—"}</td>
                   <td className="px-4 py-3 mono text-xs">{s.finish || "—"}</td>
-                  <td className="px-4 py-3 text-right mono tabular-nums font-bold">{s.bom.length}</td>
+                  <td className="px-4 py-3 text-right mono tabular-nums">{s.units_per_carton || <span className="text-slate-300">—</span>}</td>
+                  <td className="px-4 py-3 text-right mono text-xs tabular-nums">
+                    <span className="font-bold text-slate-900">{(s.bom || []).length}</span>
+                    <span className="text-slate-400"> · </span>
+                    <span className="text-slate-700">{(s.assembly_items || []).length}</span>
+                    <span className="text-slate-400"> · </span>
+                    <span className="text-amber-700">{(s.packaging_items || []).length}</span>
+                  </td>
                   <td className="px-4 py-3 text-right">
                     {canEdit && (
                       <div className="flex justify-end gap-1">
@@ -346,8 +391,11 @@ export default function SKUs() {
           </DialogHeader>
           <div className="space-y-3">
             <div className="bg-slate-50 border border-slate-200 p-3 text-xs text-slate-700 mono leading-relaxed">
-              Columns: <span className="font-bold">SKU Code · SKU Name · Collection · Size · Finish · Production Category · Product Type · Component Code · Qty per SKU</span><br />
-              <span className="text-emerald-700 font-bold">MERGE MODE:</span> New SKUs are added · For existing SKU codes, BOM lines are merged — duplicate component rows are replaced with the new qty, other existing BOM lines are preserved.
+              <div className="font-bold mb-1">Multi-sheet workbook:</div>
+              <div>• <span className="font-bold">SKU Master</span> — SKU fields + Hardware BOM (Component Code · Qty)</div>
+              <div>• <span className="font-bold">Assembly Items</span> — screws, washers, springs etc. (SKU Code · Component Code · Qty)</div>
+              <div>• <span className="font-bold">Packaging Items</span> — HM Bag, LD Polybag, Inner Box, Carton (SKU Code · Packaging Code · Qty)</div>
+              <div className="mt-2"><span className="text-emerald-700 font-bold">MERGE MODE:</span> Each section is merged independently — duplicate rows are replaced; existing items not in the file are preserved.</div>
             </div>
             <div>
               <Label className="mono text-[10px] uppercase tracking-widest">Tag SKUs to Client (optional)</Label>
@@ -387,6 +435,14 @@ export default function SKUs() {
                     <div className="mono text-[10px] uppercase tracking-widest text-amber-700 mt-2">Missing Components (skipped)</div>
                     <ul className="text-[11px] text-slate-700 mono mt-1 max-h-32 overflow-y-auto">
                       {uploadResult.missing_components.map((m, i) => <li key={i}>· {m}</li>)}
+                    </ul>
+                  </div>
+                )}
+                {uploadResult.missing_packagings?.length > 0 && (
+                  <div>
+                    <div className="mono text-[10px] uppercase tracking-widest text-amber-700 mt-2">Missing Packagings (skipped)</div>
+                    <ul className="text-[11px] text-slate-700 mono mt-1 max-h-32 overflow-y-auto">
+                      {uploadResult.missing_packagings.map((m, i) => <li key={i}>· {m}</li>)}
                     </ul>
                   </div>
                 )}
@@ -464,76 +520,69 @@ export default function SKUs() {
                 <Label className="mono text-[10px] uppercase tracking-widest">Finish</Label>
                 <Input value={form.finish} onChange={(e) => setForm({ ...form, finish: e.target.value })} className="mt-1 rounded-none" />
               </div>
+              <div className="col-span-2">
+                <Label className="mono text-[10px] uppercase tracking-widest">Units per Carton</Label>
+                <Input
+                  data-testid="sku-form-upc"
+                  type="number"
+                  min="0"
+                  step="1"
+                  value={form.units_per_carton}
+                  onChange={(e) => setForm({ ...form, units_per_carton: e.target.value })}
+                  className="mt-1 rounded-none"
+                  placeholder="e.g. 20 pieces per master carton"
+                />
+              </div>
             </div>
 
-            <div className="border-t border-slate-200 pt-4">
-              <div className="flex items-center justify-between mb-2">
-                <Label className="mono text-[10px] uppercase tracking-widest">BOM — Components & Qty/SKU</Label>
-                <Button data-testid="sku-add-bom" type="button" size="sm" onClick={addBom} variant="outline" className="rounded-none">
-                  <Plus className="h-3 w-3 mr-1" /> Add
-                </Button>
-              </div>
-              <div className="space-y-2">
-                {form.bom.length === 0 && (
-                  <div className="text-xs text-slate-500 mono py-3">No components yet. Add at least one to enable AI recognition.</div>
-                )}
-                {form.bom.map((b, i) => {
-                  const cat = b._category || "Hardware Items";
-                  const filteredComps = components.filter((c) => (c.category || "Hardware Items") === cat);
-                  return (
-                    <div key={i} className="border border-slate-200 p-3 space-y-2">
-                      <div className="flex items-center gap-1">
-                        <span className="mono text-[9px] uppercase tracking-widest text-slate-500 mr-1">Category:</span>
-                        {COMPONENT_CATEGORIES.map((c) => (
-                          <button
-                            key={c}
-                            type="button"
-                            data-testid={`bom-cat-${i}-${c.replace(/\s+/g, "-").toLowerCase()}`}
-                            onClick={() => setBomCategory(i, c)}
-                            className={`mono text-[10px] uppercase tracking-widest px-2 py-1 border ${
-                              cat === c
-                                ? "bg-[#0052CC] border-[#0052CC] text-white"
-                                : "bg-white border-slate-300 text-slate-700 hover:bg-slate-50"
-                            }`}
-                          >
-                            {c.replace(" Items", "")}
-                          </button>
-                        ))}
-                        <button type="button" onClick={() => removeBom(i)} className="ml-auto p-1 text-slate-400 hover:text-red-600">
-                          <X className="h-4 w-4" />
-                        </button>
-                      </div>
-                      <div className="flex items-center gap-2">
-                        <select
-                          data-testid={`bom-component-${i}`}
-                          value={b.component_id}
-                          onChange={(e) => setBomComponent(i, e.target.value)}
-                          className="flex-1 h-10 border border-slate-300 rounded-none bg-white px-2 text-sm font-mono"
-                        >
-                          <option value="">
-                            {filteredComps.length === 0
-                              ? `No components in "${cat}" — add one in Component Master`
-                              : `Select ${cat.replace(" Items", "").toLowerCase()} component…`}
-                          </option>
-                          {filteredComps.map((c) => (
-                            <option key={c.id} value={c.id}>{c.code} · {c.name}</option>
-                          ))}
-                        </select>
-                        <Input
-                          data-testid={`bom-qty-${i}`}
-                          type="number"
-                          step="0.01"
-                          value={b.qty_per_sku}
-                          onChange={(e) => setBomQty(i, e.target.value)}
-                          className="w-24 rounded-none"
-                          placeholder="Qty"
-                        />
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
+            {/* === HARDWARE BOM === */}
+            <ItemsSection
+              testid="hardware"
+              title="Hardware BOM"
+              subtitle="Raw cast/forged/machined parts that flow through production stages"
+              items={form.bom}
+              onAdd={addBom}
+              onRemove={removeBom}
+              onChangeItem={setBomComponent}
+              onChangeQty={setBomQty}
+              options={components}
+              optionLabel={(c) => `${c.code} · ${c.name}`}
+              valueKey="component_id"
+              emptyText="Add hardware components (will be tracked through Forging → Machining → Polishing → Finishing)."
+            />
+
+            {/* === ASSEMBLY ITEMS === */}
+            <ItemsSection
+              testid="assembly"
+              title="Assembly Items"
+              subtitle="Screws, washers, springs, gaskets used during final assembly"
+              items={form.assembly_items}
+              onAdd={addAssembly}
+              onRemove={removeAssembly}
+              onChangeItem={setAssemblyComponent}
+              onChangeQty={setAssemblyQty}
+              options={components}
+              optionLabel={(c) => `${c.code} · ${c.name}`}
+              valueKey="component_id"
+              emptyText="Add assembly items (uses Component Master)."
+            />
+
+            {/* === PACKAGING ITEMS === */}
+            <ItemsSection
+              testid="packaging"
+              title="Packaging Items"
+              subtitle="HM Bag, LD Polybag, Inner Box, Carton, Bubble Wrap…"
+              items={form.packaging_items}
+              onAdd={addPackaging}
+              onRemove={removePackaging}
+              onChangeItem={setPackagingItem}
+              onChangeQty={setPackagingQty}
+              options={packagings}
+              optionLabel={(p) => `${p.code} · ${p.name}${p.type ? ` (${p.type})` : ""}`}
+              valueKey="packaging_id"
+              emptyText="Add packaging materials from the Packaging Master."
+              accent="amber"
+            />
           </div>
           <DialogFooter>
             <Button onClick={save} data-testid="sku-form-save" className="rounded-none bg-[#0052CC] hover:bg-[#0043A6] w-full h-11">
@@ -542,6 +591,71 @@ export default function SKUs() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+    </div>
+  );
+}
+
+function ItemsSection({
+  testid,
+  title,
+  subtitle,
+  items,
+  onAdd,
+  onRemove,
+  onChangeItem,
+  onChangeQty,
+  options,
+  optionLabel,
+  valueKey,
+  emptyText,
+  accent = "blue",
+}) {
+  const accentBorder = accent === "amber" ? "border-l-4 border-l-amber-400" : "border-l-4 border-l-[#0052CC]";
+  return (
+    <div className={`border-t border-slate-200 pt-4 ${accentBorder} pl-3`} data-testid={`sku-section-${testid}`}>
+      <div className="flex items-center justify-between mb-2">
+        <div>
+          <Label className="mono text-[10px] uppercase tracking-widest text-slate-900 font-bold">{title}</Label>
+          <div className="text-[10px] text-slate-500 mt-0.5">{subtitle}</div>
+        </div>
+        <Button data-testid={`sku-add-${testid}`} type="button" size="sm" onClick={onAdd} variant="outline" className="rounded-none">
+          <Plus className="h-3 w-3 mr-1" /> Add
+        </Button>
+      </div>
+      <div className="space-y-2">
+        {items.length === 0 && (
+          <div className="text-xs text-slate-400 mono py-2">{emptyText}</div>
+        )}
+        {items.map((b, i) => (
+          <div key={i} className="border border-slate-200 p-2 flex items-center gap-2">
+            <select
+              data-testid={`sku-${testid}-select-${i}`}
+              value={b[valueKey] || ""}
+              onChange={(e) => onChangeItem(i, e.target.value)}
+              className="flex-1 h-10 border border-slate-300 rounded-none bg-white px-2 text-sm font-mono"
+            >
+              <option value="">
+                {options.length === 0 ? "Master is empty — add items first" : "Select item…"}
+              </option>
+              {options.map((o) => (
+                <option key={o.id} value={o.id}>{optionLabel(o)}</option>
+              ))}
+            </select>
+            <Input
+              data-testid={`sku-${testid}-qty-${i}`}
+              type="number"
+              step="0.01"
+              value={b.qty_per_sku}
+              onChange={(e) => onChangeQty(i, e.target.value)}
+              className="w-24 rounded-none"
+              placeholder="Qty"
+            />
+            <button type="button" onClick={() => onRemove(i)} data-testid={`sku-${testid}-remove-${i}`} className="p-1 text-slate-400 hover:text-red-600">
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+        ))}
+      </div>
     </div>
   );
 }

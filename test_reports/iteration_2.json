@@ -1,0 +1,44 @@
+{
+  "summary": "Tested Packaging Master CRUD + bulk upload, new 3-section SKU (Hardware/Assembly/Packaging) + units_per_carton, multi-sheet SKU Excel template, sidebar nav and SKU list columns. 8/9 backend tests passed. UI flow end-to-end passes: created TEST-UI-SKU with 1 Hardware + 1 Assembly + 1 Packaging (PKG-HMBAG-S) + Pcs/Carton=20; list shows Items (H·A·P)=1·1·1 and Pcs/Carton=20; edit dialog re-opens all 3 sections populated with saved data. Bulk upload of multi-sheet SKU template returns missing_components & missing_packagings arrays as expected. Packaging Master page renders with seed PKG-HMBAG-S, create works, template (4-sheet packaging) downloads, bulk upload returns created+updated counts.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {
+        "endpoint": "GET /api/skus",
+        "issue": "Older/seed SKUs returned without the new fields units_per_carton, assembly_items, packaging_items (KeyError when consumer assumes presence). UI handles via optional chaining (shows 0 and 0·0·0) but API contract should always return these keys. Recommend backfill or add defaults in serializer."
+      }
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "All dialogs", "issues": ["Console warning: Missing `Description` or `aria-describedby` for shadcn DialogContent on Packaging & SKU dialogs. Accessibility nit, not blocking."]}
+    ]
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_sku_packaging.py",
+    "/app/test_reports/pytest/sku_packaging.xml"
+  ],
+  "action_items": [
+    "(Optional/minor) In server.py list_skus / list_docs, ensure SKU documents always include units_per_carton (default 0), assembly_items (default []), packaging_items (default []) so API contract is uniform across legacy SKUs. UI already handles missing values, so non-blocking.",
+    "(Optional) Add aria-describedby or DialogDescription to Packaging/SKU shadcn DialogContent to silence the a11y console warning."
+  ],
+  "critical_code_review_comments": [
+    "Legacy SKU documents (older inserts) don't have units_per_carton/assembly_items/packaging_items — server should normalize on read to keep API contract stable.",
+    "SKUs.jsx (and Packagings.jsx) use confirm() for delete confirmation — consider replacing with shadcn AlertDialog for consistency with rest of the app.",
+    "excel_parser.py has duplicate `buf.seek(0); return buf.read()` block at the end of build_component_sample_template (lines 441-442) — dead code.",
+    "Packaging upload upserts by Code but doesn't surface row-level validation errors; weight_grams accepts negative values (Pydantic Optional[float]) with no >=0 constraint.",
+    "SKU upload endpoint return now includes both missing_components and missing_packagings arrays — verified by template re-upload (CMP-BLT-M12 etc. were correctly reported as missing while PKG-HMBAG-S resolved)."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_sku_packaging.py (new)"
+  ],
+  "success_rate": {"backend": "89% (8/9)", "frontend": "100% on tested flows"},
+  "test_credentials": "admin@prodflow.com / admin123",
+  "seed_data_creation": "Tests create transient TEST-PKG-*, TEST-UI-PKG-*, TEST-SKU-3SEC-*, TEST-UI-SKU-* records and clean them up. Manual UI test created TEST-UI-SKU-3513 and TEST-UI-PKG-137855 — both cleaned via DELETE /api/skus/{id} and /api/packagings/{id}.",
+  "retest_needed": false,
+  "main_agent_can_self_test": true,
+  "context_for_next_testing_agent": "Run: REACT_APP_BACKEND_URL=$URL pytest /app/backend/tests/test_sku_packaging.py -v. The single failing test (test_list_skus_has_new_fields) is a non-blocking API contract issue — UI handles missing fields gracefully. All requested feature flows (Packaging CRUD/template/upload, SKU 3-section form, multi-sheet SKU template, units_per_carton, sidebar nav, list columns, edit-roundtrip) are working in both backend and UI.",
+  "rca_of_the_issue": "test_list_skus_has_new_fields failed because pre-existing seed SKUs (HER-DH-101 etc.) were inserted before models added units_per_carton/assembly_items/packaging_items fields. The list endpoint returns raw mongo docs (with _id stripped), not Pydantic-validated SKU objects, so missing fields stay missing. Mitigation: either run a one-time migration ({$set: {units_per_carton: 0, assembly_items: [], packaging_items: []}} on docs missing those keys), or normalize in the server response (e.g., wrap with SKU.model_validate(...).model_dump())."
+}

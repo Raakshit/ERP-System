@@ -116,6 +116,7 @@ SKU_COLUMN_ALIASES = {
     "finish": ["finish", "finishing"],
     "production_category": ["production category", "prod category", "production_category", "prod_category"],
     "product_type": ["product type", "type", "product_type"],
+    "units_per_carton": ["units per carton", "units/carton", "units_per_carton", "carton qty", "carton size", "pcs per carton"],
     "component_code": ["component code", "component", "comp code", "comp_code", "component_code"],
     "qty_per_sku": ["qty per sku", "qty/sku", "qty_per_sku", "qty per unit", "quantity per sku", "component qty", "qty"],
 }
@@ -133,21 +134,58 @@ def _map_sku_headers(headers: List[str]) -> dict:
 
 
 def parse_sku_excel(file_bytes: bytes) -> dict:
-    """Parse SKU master Excel. Returns dict[sku_code] = {sku fields + bom list}."""
+    """Parse SKU master Excel. Returns dict[sku_code] = {sku fields + bom_rows + assembly_rows + packaging_rows}.
+
+    Supports multi-sheet workbook:
+      • Sheet "SKU Master" (or active sheet / first sheet): SKU details + Hardware BOM lines
+      • Sheet "Assembly Items" (optional): one row per assembly item per SKU
+      • Sheet "Packaging Items" (optional): one row per packaging item per SKU
+    """
     wb = openpyxl.load_workbook(io.BytesIO(file_bytes), data_only=True)
-    ws = wb.active
+
+    # Find the SKU Master sheet (first sheet or by name)
+    main_ws = None
+    for sheetname in wb.sheetnames:
+        if sheetname.strip().lower() in {"sku master", "sku", "bom", "hardware", "main"}:
+            main_ws = wb[sheetname]
+            break
+    if main_ws is None:
+        main_ws = wb.active
+
+    grouped: dict = _parse_main_sku_sheet(main_ws)
+
+    # Assembly Items sheet
+    for sheetname in wb.sheetnames:
+        if sheetname.strip().lower() in {"assembly items", "assembly", "assembly_items"}:
+            _parse_extra_sku_sheet(wb[sheetname], grouped, target_key="assembly_rows", item_alias_set=_COMPONENT_CODE_ALIASES, item_key="component_code")
+            break
+
+    # Packaging Items sheet
+    for sheetname in wb.sheetnames:
+        if sheetname.strip().lower() in {"packaging items", "packaging", "packing items", "packing", "packaging_items"}:
+            _parse_extra_sku_sheet(wb[sheetname], grouped, target_key="packaging_rows", item_alias_set=_PACKAGING_CODE_ALIASES, item_key="packaging_code")
+            break
+
+    return grouped
+
+
+_COMPONENT_CODE_ALIASES = ["component code", "component", "comp code", "comp_code", "component_code", "code", "item code"]
+_PACKAGING_CODE_ALIASES = ["packaging code", "packaging", "pack code", "pack_code", "packaging_code", "code", "item code"]
+
+
+def _parse_main_sku_sheet(ws) -> dict:
     rows_iter = ws.iter_rows(values_only=True)
     headers = next(rows_iter, None)
     if not headers:
         return {}
 
     mapping = _map_sku_headers([str(h) if h is not None else "" for h in headers])
-    required = ["sku_code", "sku_name", "component_code", "qty_per_sku"]
+    required = ["sku_code", "sku_name"]
     missing = [r for r in required if r not in mapping]
     if missing:
         raise ValueError(
-            f"Missing required columns: {missing}. "
-            "Expected: SKU Code, SKU Name, Collection, Size, Finish, Component Code, Qty per SKU"
+            f"Missing required columns in SKU Master sheet: {missing}. "
+            "Expected: SKU Code, SKU Name (and optionally Collection, Size, Finish, Production Category, Product Type, Units per Carton, Component Code, Qty per SKU)"
         )
 
     grouped: dict = {}
@@ -163,17 +201,14 @@ def parse_sku_excel(file_bytes: bytes) -> dict:
             return "" if v is None else v
 
         sku_code = str(get("sku_code")).strip()
-        comp_code = str(get("component_code")).strip()
-        if not sku_code or not comp_code:
-            continue
-        try:
-            qty = float(get("qty_per_sku") or 0)
-        except (TypeError, ValueError):
-            qty = 0.0
-        if qty <= 0:
+        if not sku_code:
             continue
 
         if sku_code not in grouped:
+            try:
+                upc = int(float(get("units_per_carton") or 0))
+            except (TypeError, ValueError):
+                upc = 0
             grouped[sku_code] = {
                 "code": sku_code,
                 "name": str(get("sku_name")).strip(),
@@ -182,8 +217,21 @@ def parse_sku_excel(file_bytes: bytes) -> dict:
                 "finish": str(get("finish")).strip(),
                 "production_category": str(get("production_category")).strip(),
                 "product_type": str(get("product_type")).strip(),
+                "units_per_carton": upc,
                 "bom_rows": [],
+                "assembly_rows": [],
+                "packaging_rows": [],
             }
+
+        comp_code = str(get("component_code")).strip()
+        if not comp_code:
+            continue
+        try:
+            qty = float(get("qty_per_sku") or 0)
+        except (TypeError, ValueError):
+            qty = 0.0
+        if qty <= 0:
+            continue
         grouped[sku_code]["bom_rows"].append({
             "component_code": comp_code,
             "qty_per_sku": qty,
@@ -191,30 +239,109 @@ def parse_sku_excel(file_bytes: bytes) -> dict:
     return grouped
 
 
+def _parse_extra_sku_sheet(ws, grouped: dict, target_key: str, item_alias_set: list, item_key: str):
+    """Parse an Assembly or Packaging sheet. Columns: SKU Code | Item Code | Qty per SKU."""
+    rows_iter = ws.iter_rows(values_only=True)
+    headers = next(rows_iter, None)
+    if not headers:
+        return
+
+    norm = [_normalize_header(h) for h in headers]
+    sku_idx = None
+    item_idx = None
+    qty_idx = None
+    for i, h in enumerate(norm):
+        if sku_idx is None and h in {"sku code", "sku", "product code"}:
+            sku_idx = i
+        if item_idx is None and h in item_alias_set:
+            item_idx = i
+        if qty_idx is None and h in SKU_COLUMN_ALIASES["qty_per_sku"]:
+            qty_idx = i
+    if sku_idx is None or item_idx is None or qty_idx is None:
+        # silently skip — sheet may be just instructions
+        return
+
+    for row in rows_iter:
+        if row is None or all(c is None for c in row):
+            continue
+        sku_code = str(row[sku_idx] or "").strip() if sku_idx < len(row) else ""
+        item_code = str(row[item_idx] or "").strip() if item_idx < len(row) else ""
+        if not sku_code or not item_code:
+            continue
+        try:
+            qty = float(row[qty_idx] or 0) if qty_idx < len(row) else 0.0
+        except (TypeError, ValueError):
+            qty = 0.0
+        if qty <= 0:
+            continue
+        # ensure parent SKU row exists (allow assembly/packaging rows for SKUs not in main sheet — would skip in upload)
+        if sku_code not in grouped:
+            grouped[sku_code] = {
+                "code": sku_code,
+                "name": "",
+                "collection": "",
+                "size": "",
+                "finish": "",
+                "production_category": "",
+                "product_type": "",
+                "units_per_carton": 0,
+                "bom_rows": [],
+                "assembly_rows": [],
+                "packaging_rows": [],
+            }
+        grouped[sku_code][target_key].append({
+            item_key: item_code,
+            "qty_per_sku": qty,
+        })
+
+
 def build_sku_sample_template() -> bytes:
     wb = openpyxl.Workbook()
+    # Sheet 1: SKU Master (hardware BOM + SKU fields)
     ws = wb.active
     ws.title = "SKU Master"
-    headers = ["SKU Code", "SKU Name", "Collection", "Size", "Finish", "Production Category", "Product Type", "Component Code", "Qty per SKU"]
+    headers = ["SKU Code", "SKU Name", "Collection", "Size", "Finish", "Production Category", "Product Type", "Units per Carton", "Component Code", "Qty per SKU"]
     ws.append(headers)
     sample_rows = [
-        ["HER-DH-101", "Heritage Door Handle", "Heritage", '6"', "Antique Brass", "Cast Brass", "Door Handle", "CMP-PLT-DH", 1],
-        ["HER-DH-101", "Heritage Door Handle", "Heritage", '6"', "Antique Brass", "Cast Brass", "Door Handle", "CMP-LVR-CP", 2],
-        ["HER-DH-101", "Heritage Door Handle", "Heritage", '6"', "Antique Brass", "Cast Brass", "Door Handle", "CMP-BLT-M12", 4],
-        ["HER-DH-101", "Heritage Door Handle", "Heritage", '6"', "Antique Brass", "Cast Brass", "Door Handle", "CMP-NUT-M12", 4],
-        ["HER-CP-204", "Heritage Cabinet Pull", "Heritage", '4"', "Antique Brass", "Cast Brass", "Cabinet Pull", "CMP-LVR-CP", 1],
-        ["HER-CP-204", "Heritage Cabinet Pull", "Heritage", '4"', "Antique Brass", "Cast Brass", "Cabinet Pull", "CMP-SCR-PH", 2],
+        ["HER-DH-101", "Heritage Door Handle", "Heritage", '6"', "Antique Brass", "Cast Brass", "Door Handle", 20, "CMP-PLT-DH", 1],
+        ["HER-DH-101", "Heritage Door Handle", "Heritage", '6"', "Antique Brass", "Cast Brass", "Door Handle", 20, "CMP-LVR-CP", 2],
+        ["HER-DH-101", "Heritage Door Handle", "Heritage", '6"', "Antique Brass", "Cast Brass", "Door Handle", 20, "CMP-BLT-M12", 4],
+        ["HER-CP-204", "Heritage Cabinet Pull", "Heritage", '4"', "Antique Brass", "Cast Brass", "Cabinet Pull", 50, "CMP-LVR-CP", 1],
     ]
     for r in sample_rows:
         ws.append(r)
-    for i, w in enumerate([16, 26, 16, 10, 18, 18, 18, 16, 12], start=1):
+    for i, w in enumerate([16, 26, 16, 10, 18, 18, 18, 14, 16, 12], start=1):
         ws.column_dimensions[chr(64 + i)].width = w
-    # Add helpful note row
+
+    # Sheet 2: Assembly Items
+    asy = wb.create_sheet("Assembly Items")
+    asy.append(["SKU Code", "Component Code", "Qty per SKU"])
+    asy.append(["HER-DH-101", "CMP-SCR-PH-4x20", 4])
+    asy.append(["HER-DH-101", "CMP-WSR-12", 4])
+    asy.append(["HER-CP-204", "CMP-SCR-PH-4x20", 2])
+    for i, w in enumerate([16, 22, 14], start=1):
+        asy.column_dimensions[chr(64 + i)].width = w
+
+    # Sheet 3: Packaging Items
+    pkg = wb.create_sheet("Packaging Items")
+    pkg.append(["SKU Code", "Packaging Code", "Qty per SKU"])
+    pkg.append(["HER-DH-101", "PKG-HMBAG-S", 1])
+    pkg.append(["HER-DH-101", "PKG-INBOX-DH", 1])
+    pkg.append(["HER-DH-101", "PKG-CTN-20", 0.05])
+    pkg.append(["HER-CP-204", "PKG-LDPB-S", 1])
+    for i, w in enumerate([16, 22, 14], start=1):
+        pkg.column_dimensions[chr(64 + i)].width = w
+
+    # Instructions
     note_ws = wb.create_sheet("Instructions")
-    note_ws.append(["One row = one BOM line. Repeat the same SKU Code for each component in its BOM."])
-    note_ws.append(["Component Codes MUST already exist in the Component Master."])
-    note_ws.append(["MERGE BEHAVIOUR: For existing SKU Codes, BOM lines are MERGED — duplicate component rows are replaced with the new qty, other existing BOM lines are preserved. New SKU Codes are added fresh."])
-    note_ws.column_dimensions["A"].width = 100
+    note_ws.append(["SHEET 1 — SKU Master: One row = one Hardware BOM line. Repeat the SKU Code for each hardware component."])
+    note_ws.append(["SHEET 2 — Assembly Items: assembly screws, washers, springs etc. — one row per (SKU, Component)."])
+    note_ws.append(["SHEET 3 — Packaging Items: HM Bag, LD Polybag, Inner Box, Carton — references the Packaging Master (not Components)."])
+    note_ws.append(["Component Codes MUST already exist in Component Master. Packaging Codes MUST already exist in Packaging Master."])
+    note_ws.append(["MERGE BEHAVIOUR: For existing SKU Codes, each section is MERGED — duplicate item rows are replaced with the new qty; existing items not referenced in the file are PRESERVED."])
+    note_ws.append(["Units per Carton: enter once on the first row for each SKU (used for shipping/packing plans)."])
+    note_ws.column_dimensions["A"].width = 110
+
     buf = io.BytesIO()
     wb.save(buf)
     buf.seek(0)
@@ -311,5 +438,108 @@ def build_component_sample_template() -> bytes:
     buf.seek(0)
     return buf.read()
 
+    buf.seek(0)
+    return buf.read()
+
+
+# ============================================================
+# PACKAGING MASTER EXCEL UPLOAD
+# Columns: Code | Name | Type | Size | Material | Weight (g) | Dimensions | Description
+# ============================================================
+PACKAGING_COLUMN_ALIASES = {
+    "code": ["code", "packaging code", "pack code"],
+    "name": ["name", "packaging name", "pack name"],
+    "type": ["type", "category"],
+    "size": ["size"],
+    "material": ["material"],
+    "weight_grams": ["weight (g)", "weight", "weight_grams", "weight g", "wt (g)", "wt"],
+    "dimensions": ["dimensions", "dim", "lxbxh"],
+    "description": ["description", "desc", "details"],
+}
+
+
+def _map_packaging_headers(headers: List[str]) -> dict:
+    mapping = {}
+    norm = [_normalize_header(h) for h in headers]
+    for key, aliases in PACKAGING_COLUMN_ALIASES.items():
+        for i, h in enumerate(norm):
+            if h in aliases:
+                mapping[key] = i
+                break
+    return mapping
+
+
+def parse_packaging_excel(file_bytes: bytes) -> List[dict]:
+    wb = openpyxl.load_workbook(io.BytesIO(file_bytes), data_only=True)
+    ws = wb.active
+    rows_iter = ws.iter_rows(values_only=True)
+    headers = next(rows_iter, None)
+    if not headers:
+        return []
+
+    mapping = _map_packaging_headers([str(h) if h is not None else "" for h in headers])
+    required = ["code", "name"]
+    missing = [r for r in required if r not in mapping]
+    if missing:
+        raise ValueError(
+            f"Missing required columns: {missing}. Expected: Code, Name, Type, Size, Material, Weight (g), Dimensions, Description"
+        )
+
+    out = []
+    for row in rows_iter:
+        if row is None or all(c is None for c in row):
+            continue
+
+        def get(k):
+            idx = mapping.get(k)
+            if idx is None or idx >= len(row):
+                return ""
+            v = row[idx]
+            return "" if v is None else v
+
+        code = str(get("code")).strip().upper()
+        name = str(get("name")).strip()
+        if not code or not name:
+            continue
+        try:
+            wt = float(get("weight_grams") or 0)
+        except (TypeError, ValueError):
+            wt = 0.0
+        out.append({
+            "code": code,
+            "name": name,
+            "type": str(get("type")).strip(),
+            "size": str(get("size")).strip(),
+            "material": str(get("material")).strip(),
+            "weight_grams": wt,
+            "dimensions": str(get("dimensions")).strip(),
+            "description": str(get("description")).strip(),
+        })
+    return out
+
+
+def build_packaging_sample_template() -> bytes:
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "Packaging Master"
+    ws.append(["Code", "Name", "Type", "Size", "Material", "Weight (g)", "Dimensions", "Description"])
+    samples = [
+        ["PKG-HMBAG-S", "HM Bag Small", "HM Bag", "S", "HDPE", 5, "15x20 cm", "Heat-sealed bag for small fittings"],
+        ["PKG-LDPB-M", "LD Polybag Medium", "LD Polybag", "M", "LDPE", 8, "20x30 cm", "Clear LDPE polybag for handles"],
+        ["PKG-INBOX-DH", "Inner Box — Door Handle", "Inner Box", "DH", "Corrugated Board", 80, "30x10x5 cm", "Single-piece inner carton"],
+        ["PKG-CTN-20", "Master Carton — 20pc", "Carton", "20", "5-ply Corrugated", 850, "60x40x30 cm", "Holds 20 inner boxes"],
+        ["PKG-BWRAP", "Bubble Wrap Roll", "Bubble Wrap", "—", "PE", 0, "—", "Cut to wrap individual pieces"],
+    ]
+    for r in samples:
+        ws.append(r)
+    for i, w in enumerate([18, 28, 14, 10, 18, 12, 18, 50], start=1):
+        ws.column_dimensions[chr(64 + i)].width = w
+    note_ws = wb.create_sheet("Instructions")
+    note_ws.append(["One row per packaging material. Code is the unique reference (e.g. PKG-HMBAG-S)."])
+    note_ws.append(["Type should be one of: HM Bag, LD Polybag, Inner Box, Carton, Bubble Wrap, Tape, Label, Other"])
+    note_ws.append(["Existing codes are UPDATED; new codes are created."])
+    note_ws.column_dimensions["A"].width = 110
+    buf = io.BytesIO()
+    wb.save(buf)
     buf.seek(0)
     return buf.read()

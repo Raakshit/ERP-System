@@ -39,15 +39,18 @@ from auth import (
 )
 from excel_parser import (
     build_component_sample_template,
+    build_packaging_sample_template,
     build_sample_template,
     build_sku_sample_template,
     parse_component_excel,
+    parse_packaging_excel,
     parse_po_excel,
     parse_sku_excel,
 )
 from models import (
     BOMItem,
     ComponentCreate,
+    PackagingCreate,
     PRODUCTION_STAGES,
     STAGE_LABELS,
     ProductionEntryCreate,
@@ -83,6 +86,8 @@ async def on_startup():
     await db.production_entries.create_index("po_id")
     await db.production_entries.create_index([("created_at", -1)])
     await db.clients.create_index("code", unique=True)
+    await db.finishes.create_index("code", unique=True)
+    await db.packagings.create_index("code", unique=True)
 
     # storage
     init_storage()
@@ -353,6 +358,145 @@ async def delete_finish(finish_id: str, _user=Depends(require_role("admin"))):
 
 
 # ============================================================
+# PACKAGINGS (master)
+# ============================================================
+PACKAGING_TYPES = ["HM Bag", "LD Polybag", "Inner Box", "Carton", "Bubble Wrap", "Tape", "Label", "Other"]
+
+
+@api.get("/packagings")
+async def list_packagings(_user=Depends(auth_dependency)):
+    return await list_docs(db.packagings, sort=[("name", 1)], limit=100000)
+
+
+@api.get("/packagings/types")
+async def packaging_types(_user=Depends(auth_dependency)):
+    return PACKAGING_TYPES
+
+
+@api.post("/packagings")
+async def create_packaging(payload: PackagingCreate, _user=Depends(require_role("admin", "supervisor"))):
+    code = payload.code.strip().upper()
+    if not code or not payload.name.strip():
+        raise HTTPException(status_code=400, detail="Code and name required")
+    if await db.packagings.find_one({"code": code}):
+        raise HTTPException(status_code=409, detail="Packaging code already exists")
+    doc = {
+        "id": new_id(),
+        "code": code,
+        "name": payload.name.strip(),
+        "type": payload.type or "",
+        "size": payload.size or "",
+        "material": payload.material or "",
+        "weight_grams": payload.weight_grams or 0,
+        "dimensions": payload.dimensions or "",
+        "description": payload.description or "",
+        "created_at": now_iso(),
+    }
+    await db.packagings.insert_one(doc)
+    return strip_id(doc)
+
+
+@api.put("/packagings/{packaging_id}")
+async def update_packaging(packaging_id: str, payload: PackagingCreate, _user=Depends(require_role("admin", "supervisor"))):
+    code = payload.code.strip().upper()
+    existing = await db.packagings.find_one({"code": code})
+    if existing and existing["id"] != packaging_id:
+        raise HTTPException(status_code=409, detail="Packaging code already exists")
+    res = await db.packagings.update_one(
+        {"id": packaging_id},
+        {"$set": {
+            "code": code,
+            "name": payload.name.strip(),
+            "type": payload.type or "",
+            "size": payload.size or "",
+            "material": payload.material or "",
+            "weight_grams": payload.weight_grams or 0,
+            "dimensions": payload.dimensions or "",
+            "description": payload.description or "",
+        }},
+    )
+    if res.matched_count == 0:
+        raise HTTPException(status_code=404, detail="Packaging not found")
+    return strip_id(await db.packagings.find_one({"id": packaging_id}))
+
+
+@api.delete("/packagings/{packaging_id}")
+async def delete_packaging(packaging_id: str, _user=Depends(require_role("admin"))):
+    res = await db.packagings.delete_one({"id": packaging_id})
+    if res.deleted_count == 0:
+        raise HTTPException(status_code=404, detail="Packaging not found")
+    return {"ok": True}
+
+
+@api.get("/packagings/sample-template")
+async def download_packaging_template(_user=Depends(auth_dependency)):
+    data = build_packaging_sample_template()
+    return StreamingResponse(
+        io.BytesIO(data),
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": 'attachment; filename="packaging_master_template.xlsx"'},
+    )
+
+
+@api.post("/packagings/upload")
+async def upload_packaging_excel(
+    file: UploadFile = File(...),
+    _user=Depends(require_role("admin", "supervisor")),
+):
+    if not (file.filename or "").lower().endswith((".xlsx", ".xls")):
+        raise HTTPException(status_code=400, detail="Only .xlsx files supported")
+    content = await file.read()
+    try:
+        rows = parse_packaging_excel(content)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+    if not rows:
+        raise HTTPException(status_code=400, detail="No valid rows found in Excel")
+
+    created, updated = 0, 0
+    duplicates_in_file: list[str] = []
+    seen: set[str] = set()
+    for r in rows:
+        code = r["code"]
+        if code in seen:
+            duplicates_in_file.append(code)
+            continue
+        seen.add(code)
+        existing = await db.packagings.find_one({"code": code})
+        if existing:
+            await db.packagings.update_one(
+                {"id": existing["id"]},
+                {"$set": {
+                    "name": r["name"],
+                    "type": r["type"],
+                    "size": r["size"],
+                    "material": r["material"],
+                    "weight_grams": r["weight_grams"],
+                    "dimensions": r["dimensions"],
+                    "description": r["description"],
+                }},
+            )
+            updated += 1
+        else:
+            await db.packagings.insert_one({
+                "id": new_id(),
+                "code": code,
+                "name": r["name"],
+                "type": r["type"],
+                "size": r["size"],
+                "material": r["material"],
+                "weight_grams": r["weight_grams"],
+                "dimensions": r["dimensions"],
+                "description": r["description"],
+                "created_at": now_iso(),
+            })
+            created += 1
+
+    return {"created": created, "updated": updated, "duplicates_in_file": duplicates_in_file}
+
+
+# ============================================================
 # COMPONENTS
 # ============================================================
 @api.get("/components")
@@ -512,7 +656,10 @@ async def create_sku(payload: SKUCreate, _user=Depends(require_role("admin", "su
         "finish": payload.finish or "",
         "production_category": payload.production_category or "",
         "product_type": payload.product_type or "",
+        "units_per_carton": int(payload.units_per_carton or 0),
         "bom": [b.model_dump() for b in payload.bom],
+        "assembly_items": [b.model_dump() for b in payload.assembly_items],
+        "packaging_items": [b.model_dump() for b in payload.packaging_items],
         "created_at": now_iso(),
     }
     await db.skus.insert_one(doc)
@@ -531,7 +678,10 @@ async def update_sku(sku_id: str, payload: SKUCreate, _user=Depends(require_role
             "finish": payload.finish or "",
             "production_category": payload.production_category or "",
             "product_type": payload.product_type or "",
+            "units_per_carton": int(payload.units_per_carton or 0),
             "bom": [b.model_dump() for b in payload.bom],
+            "assembly_items": [b.model_dump() for b in payload.assembly_items],
+            "packaging_items": [b.model_dump() for b in payload.packaging_items],
         }},
     )
     if res.matched_count == 0:
@@ -589,17 +739,21 @@ async def upload_sku_excel(
     code_to_comp = {}
     async for c in db.components.find({}, {"_id": 0}):
         code_to_comp[c["code"]] = c
+    # Build packaging lookup
+    code_to_pack = {}
+    async for p in db.packagings.find({}, {"_id": 0}):
+        code_to_pack[p["code"]] = p
 
-    created, updated, missing_components = 0, 0, []
+    created, updated, missing_components, missing_packagings = 0, 0, [], []
     errors = []
 
     for sku_code, payload in grouped.items():
+        # Hardware BOM
         file_bom = []
-        sku_missing = []
         for row in payload["bom_rows"]:
             comp = code_to_comp.get(row["component_code"])
             if not comp:
-                sku_missing.append(row["component_code"])
+                missing_components.append(f"{sku_code} → {row['component_code']}")
                 continue
             file_bom.append({
                 "component_id": comp["id"],
@@ -607,18 +761,47 @@ async def upload_sku_excel(
                 "component_name": comp["name"],
                 "qty_per_sku": row["qty_per_sku"],
             })
-        if sku_missing:
-            missing_components.extend([f"{sku_code} → {c}" for c in sku_missing])
-        if not file_bom:
-            errors.append(f"{sku_code}: no valid components found")
+        # Assembly items
+        file_assembly = []
+        for row in payload.get("assembly_rows", []):
+            comp = code_to_comp.get(row["component_code"])
+            if not comp:
+                missing_components.append(f"{sku_code} → {row['component_code']} (assembly)")
+                continue
+            file_assembly.append({
+                "component_id": comp["id"],
+                "component_code": comp["code"],
+                "component_name": comp["name"],
+                "qty_per_sku": row["qty_per_sku"],
+            })
+        # Packaging items
+        file_packaging = []
+        for row in payload.get("packaging_rows", []):
+            pack = code_to_pack.get(row["packaging_code"])
+            if not pack:
+                missing_packagings.append(f"{sku_code} → {row['packaging_code']}")
+                continue
+            file_packaging.append({
+                "packaging_id": pack["id"],
+                "packaging_code": pack["code"],
+                "packaging_name": pack["name"],
+                "qty_per_sku": row["qty_per_sku"],
+            })
+
+        if not file_bom and not file_assembly and not file_packaging:
+            errors.append(f"{sku_code}: no valid items found in any sheet")
             continue
 
         existing = await db.skus.find_one({"code": sku_code})
         if existing:
-            # MERGE BOM: keep all existing rows; replace any whose component_id is in the file; add new ones
-            file_ids = {b["component_id"] for b in file_bom}
-            merged_bom = [b for b in existing.get("bom", []) if b["component_id"] not in file_ids]
-            merged_bom.extend(file_bom)
+            # MERGE — only the sheets present in this file are merged; others kept untouched
+            def merge_list(existing_list, new_list, id_key):
+                if not new_list:
+                    return existing_list or []
+                file_ids = {b[id_key] for b in new_list}
+                merged = [b for b in (existing_list or []) if b.get(id_key) not in file_ids]
+                merged.extend(new_list)
+                return merged
 
             update_fields = {
                 "name": payload["name"] or existing["name"],
@@ -627,7 +810,10 @@ async def upload_sku_excel(
                 "finish": payload["finish"] or existing.get("finish", ""),
                 "production_category": payload.get("production_category") or existing.get("production_category", ""),
                 "product_type": payload.get("product_type") or existing.get("product_type", ""),
-                "bom": merged_bom,
+                "units_per_carton": int(payload.get("units_per_carton") or existing.get("units_per_carton", 0) or 0),
+                "bom": merge_list(existing.get("bom"), file_bom, "component_id"),
+                "assembly_items": merge_list(existing.get("assembly_items"), file_assembly, "component_id"),
+                "packaging_items": merge_list(existing.get("packaging_items"), file_packaging, "packaging_id"),
             }
             if client_doc:
                 update_fields["client_id"] = client_doc["id"]
@@ -645,7 +831,10 @@ async def upload_sku_excel(
                 "finish": payload["finish"],
                 "production_category": payload.get("production_category", ""),
                 "product_type": payload.get("product_type", ""),
+                "units_per_carton": int(payload.get("units_per_carton") or 0),
                 "bom": file_bom,
+                "assembly_items": file_assembly,
+                "packaging_items": file_packaging,
                 "client_id": client_doc["id"] if client_doc else None,
                 "client_code": client_doc["code"] if client_doc else "",
                 "client_name": client_doc["name"] if client_doc else "",
@@ -657,6 +846,7 @@ async def upload_sku_excel(
         "created": created,
         "updated": updated,
         "missing_components": missing_components,
+        "missing_packagings": missing_packagings,
         "errors": errors,
         "client": {"id": client_doc["id"], "code": client_doc["code"], "name": client_doc["name"]} if client_doc else None,
     }

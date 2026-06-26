@@ -60,11 +60,40 @@ class Component(ComponentBase):
     created_at: str = Field(default_factory=now_iso)
 
 
+# ---------------- PACKAGING (master) ----------------
+class PackagingBase(BaseModel):
+    code: str
+    name: str
+    type: Optional[str] = ""  # HM Bag | LD Polybag | Inner Box | Carton | Other
+    size: Optional[str] = ""
+    material: Optional[str] = ""
+    weight_grams: Optional[float] = 0
+    dimensions: Optional[str] = ""  # e.g. "10x15x5 cm"
+    description: Optional[str] = ""
+
+
+class PackagingCreate(PackagingBase):
+    pass
+
+
+class Packaging(PackagingBase):
+    model_config = ConfigDict(extra="ignore")
+    id: str = Field(default_factory=new_id)
+    created_at: str = Field(default_factory=now_iso)
+
+
 # ---------------- SKU ----------------
 class BOMItem(BaseModel):
     component_id: str
     component_code: str
     component_name: str
+    qty_per_sku: float
+
+
+class PackagingBOMItem(BaseModel):
+    packaging_id: str
+    packaging_code: str
+    packaging_name: str
     qty_per_sku: float
 
 
@@ -76,16 +105,21 @@ class SKUBase(BaseModel):
     finish: Optional[str] = ""
     production_category: Optional[str] = ""
     product_type: Optional[str] = ""
+    units_per_carton: Optional[int] = 0
 
 
 class SKUCreate(SKUBase):
     bom: List[BOMItem] = Field(default_factory=list)
+    assembly_items: List[BOMItem] = Field(default_factory=list)
+    packaging_items: List[PackagingBOMItem] = Field(default_factory=list)
 
 
 class SKU(SKUBase):
     model_config = ConfigDict(extra="ignore")
     id: str = Field(default_factory=new_id)
     bom: List[BOMItem] = Field(default_factory=list)
+    assembly_items: List[BOMItem] = Field(default_factory=list)
+    packaging_items: List[PackagingBOMItem] = Field(default_factory=list)
     created_at: str = Field(default_factory=now_iso)
 
 
