@@ -431,27 +431,31 @@ def build_sku_sample_template() -> bytes:
 
     # ─── Tab 2: Assembly BOM ───
     asy = wb.create_sheet("Assembly BOM")
-    asy.append(["SKU Code", "Component Code", "Qty per SKU"])
-    asy.append(["HER-DH-101", "CMP-WSR-12", 4])
-    asy.append(["HER-DH-101", "CMP-SPRG-S", 2])
-    asy.append(["HER-CP-204", "CMP-CLIP-M", 1])
-    for i, w in enumerate([16, 22, 14], start=1):
+    asy.append(["SKU Code", "Assembly Type", "Component Code", "Qty per SKU"])
+    asy.append(["HER-DH-101", "Washer",  "CMP-WSR-12",  4])
+    asy.append(["HER-DH-101", "Spring",  "CMP-SPRG-S",  2])
+    asy.append(["HER-CP-204", "Circlip", "CMP-CLIP-M",  1])
+    for i, w in enumerate([16, 18, 22, 14], start=1):
         asy.column_dimensions[chr(64 + i)].width = w
 
     # ─── Tab 3: Fasteners BOM ───
     fas = wb.create_sheet("Fasteners BOM")
-    fas.append(["SKU Code", "Component Code", "Qty per SKU"])
-    fas.append(["HER-DH-101", "CMP-SCR-PH-4x20", 4])
-    fas.append(["HER-CP-204", "CMP-BOLT-M6-25", 2])
-    for i, w in enumerate([16, 22, 14], start=1):
+    fas.append(["SKU Code", "Fastener Type", "Component Code", "Qty per SKU"])
+    fas.append(["HER-DH-101", "Machine Screw", "CMP-SCR-PH-4x20", 4])
+    fas.append(["HER-CP-204", "Bolt",          "CMP-BOLT-M6-25",  2])
+    for i, w in enumerate([16, 18, 22, 14], start=1):
         fas.column_dimensions[chr(64 + i)].width = w
 
     # ─── Tab 4: Packaging BOM ───
     pkg = wb.create_sheet("Packaging BOM")
-    pkg.append(["SKU Code", "Packaging Code", "Qty per SKU"])
-    pkg.append(["HER-DH-101", "PKG-BWRAP", 0.2])
-    pkg.append(["HER-CP-204", "PKG-BWRAP", 0.1])
-    for i, w in enumerate([16, 22, 14], start=1):
+    pkg.append(["SKU Code", "Packaging Type", "Packaging Code", "Qty per SKU"])
+    pkg.append(["HER-DH-101", "HM Bag",     "PKG-HMBAG-S",  1])
+    pkg.append(["HER-DH-101", "LD Polybag", "PKG-LDPB-M",   1])
+    pkg.append(["HER-DH-101", "Inner Box",  "PKG-INBOX-DH", 1])
+    pkg.append(["HER-DH-101", "Carton",     "PKG-CTN-20",   0.05])
+    pkg.append(["HER-CP-204", "HM Bag",     "PKG-HMBAG-S",  1])
+    pkg.append(["HER-CP-204", "Bubble Wrap","PKG-BWRAP",    0.1])
+    for i, w in enumerate([16, 18, 22, 14], start=1):
         pkg.column_dimensions[chr(64 + i)].width = w
 
     # ─── Tab 5: SKU Attributes ───
@@ -460,31 +464,22 @@ def build_sku_sample_template() -> bytes:
         "SKU Code", "SKU Name", "Assigned Unique Code", "Factory Code",
         "Production Category", "Product Type", "Product Unit",
         "Collection", "Size", "Finish",
-        "Net Weight (kg)", "Actual CTC", "Threading",
-        "HM Bag Code", "LD Polybag Code", "Bubble Bag Code",
-        "Inner Box Code", "Inner Box Quantity",
-        "Carton Code", "Units per Carton", "Carton Net Weight (kg)",
+        "Net Weight (kg)", "Actual CTC",
     ]
     attr.append(attr_headers)
     attr.append([
         "HER-DH-101", "Heritage Door Handle", "UID-DH-001", "FAC-DH-101",
         "Cast Brass", "Door Handle", "Pair",
         "Heritage", '6"', "Antique Brass",
-        0.42, "96mm", "M6",
-        "PKG-HMBAG-S", "PKG-LDPB-M", "PKG-BBAG-S",
-        "PKG-INBOX-DH", 1,
-        "PKG-CTN-20", 20, 9.5,
+        0.42, "96mm",
     ])
     attr.append([
         "HER-CP-204", "Heritage Cabinet Pull", "UID-CP-204", "FAC-CP-204",
         "Cast Brass", "Cabinet Pull", "Piece",
         "Heritage", '4"', "Antique Brass",
-        0.18, "128mm", "M4",
-        "PKG-HMBAG-S", "", "",
-        "PKG-INBOX-DH", 4,
-        "PKG-CTN-20", 50, 11.0,
+        0.18, "128mm",
     ])
-    attr_widths = [16, 26, 18, 16, 18, 18, 12, 16, 10, 18, 14, 12, 12, 16, 16, 16, 16, 14, 16, 14, 20]
+    attr_widths = [16, 26, 18, 16, 18, 18, 12, 16, 10, 18, 14, 12]
     for i, w in enumerate(attr_widths, start=1):
         col_letter = openpyxl.utils.get_column_letter(i)
         attr.column_dimensions[col_letter].width = w
@@ -495,15 +490,15 @@ def build_sku_sample_template() -> bytes:
         ["This workbook has 5 tabs. Each tab has ONE responsibility."],
         [""],
         ["TAB 1 — Hardware BOM:    one row per (SKU, Hardware Component, Qty/SKU)."],
-        ["TAB 2 — Assembly BOM:    one row per (SKU, Assembly Component, Qty/SKU)."],
-        ["TAB 3 — Fasteners BOM:   one row per (SKU, Fasteners Component, Qty/SKU)."],
-        ["TAB 4 — Packaging BOM:   one row per (SKU, Packaging Component, Qty/SKU). For EXTRA packaging — bubble wrap, tape, labels, inserts. (HM Bag / LD Polybag / Bubble Bag / Inner Box / Master Carton are set on Tab 5.)"],
-        ["TAB 5 — SKU Attributes:  one row per SKU — all SKU-level metadata (name, weight, CTC, threading, primary packaging codes, units per carton, carton net weight, etc.)."],
+        ["TAB 2 — Assembly BOM:    one row per (SKU, Assembly Component, Qty/SKU). Assembly Type column is informational — copies the component's subtype."],
+        ["TAB 3 — Fasteners BOM:   one row per (SKU, Fasteners Component, Qty/SKU). Fastener Type column is informational."],
+        ["TAB 4 — Packaging BOM:   one row per (SKU, Packaging Component, Qty/SKU). All packaging — including HM Bag / LD Polybag / Inner Box / Master Carton — is now captured here. Packaging Type column is informational."],
+        ["TAB 5 — SKU Attributes:  one row per SKU — only core SKU-level metadata (name, codes, weight, CTC). Packaging/threading/carton info now lives in the BOM tabs."],
         [""],
         ["Component Codes (for Tabs 1-4) MUST already exist in Component Master with the matching category."],
         ["Product Unit must be one of: Piece · Pair · Set"],
-        ["Net Weight is per single piece in kilograms. Carton Net Weight is per full master carton in kilograms."],
-        ["Carton Gross Weight is AUTO-CALCULATED on the server (net weight × units_per_carton + all packaging weights) — do not enter it manually."],
+        ["For Carton qty: use a fractional Qty/SKU (e.g. 0.05 = 1 carton holds 20 pieces). For Inner Box: e.g. 1 = one per piece, or 0.25 = one inner box per 4 pieces."],
+        ["Net Weight is per single piece in kilograms."],
         [""],
         ["MERGE BEHAVIOUR: For existing SKU Codes, each tab is MERGED independently — duplicate rows are replaced; existing items not in the file are PRESERVED. Empty attribute cells on Tab 5 do NOT overwrite existing values."],
     ]
