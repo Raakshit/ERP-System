@@ -3,7 +3,7 @@ import { useParams, Link } from "react-router-dom";
 import api from "@/lib/api";
 import { Card } from "@/components/ui/card";
 import { Progress } from "@/components/ui/progress";
-import { ArrowLeft, Camera } from "lucide-react";
+import { ArrowLeft, Camera, AlertTriangle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { COMPONENT_CATEGORIES } from "@/lib/constants";
 
@@ -68,33 +68,58 @@ function groupByComponent(rows, skuFinish) {
 }
 
 /**
- * Per-SKU Assembly + Packing progress.
- * "Assembled sets" = min across components of floor(final_check.accepted / qty_per_sku).
- * Same for "Packed sets".
+ * Per-SKU Assembly + Packing progress + starvation analysis.
+ * - `assembled` / `packed`: how many complete SKU sets have been processed
+ * - `readyToAssemble`: how many SKU sets could still be assembled with currently
+ *   finished components (i.e. floor(finishing_accepted / qty_per_sku), minus what's
+ *   already assembled, taken as MIN across all BOM components)
+ * - `starved`: SKU has unfinished qty but ZERO additional sets can be built right
+ *   now — at least one component (the `bottleneck`) is missing finished stock.
  */
 function perSkuProgress(breakdown, poItems) {
   return poItems.map((it) => {
     const rows = breakdown.filter((b) => b.sku_code === it.sku_code);
     if (rows.length === 0) {
-      return { ...it, assembled: 0, packed: 0, assemblyOK: 0, assemblyNG: 0, packingOK: 0, packingNG: 0 };
+      return {
+        ...it, assembled: 0, packed: 0, assemblyNG: 0, packingNG: 0,
+        readyToAssemble: 0, starved: false, bottleneck: null, noBom: true,
+      };
     }
-    let assembled = Infinity, packed = Infinity;
-    let assemblyOK = 0, assemblyNG = 0, packingOK = 0, packingNG = 0;
+    let assembled = Infinity, packed = Infinity, readyMin = Infinity;
+    let assemblyNG = 0, packingNG = 0;
+    let bottleneck = null;
+    let bottleneckSpare = Infinity;
+    let hasActivity = false;
     for (const r of rows) {
-      const a = r.qty_per_sku > 0 ? Math.floor(r.stages.final_check.accepted / r.qty_per_sku) : 0;
-      const p = r.qty_per_sku > 0 ? Math.floor(r.stages.packing.accepted / r.qty_per_sku) : 0;
+      const qps = r.qty_per_sku || 1;
+      const a = Math.floor(r.stages.final_check.accepted / qps);
+      const p = Math.floor(r.stages.packing.accepted / qps);
+      const ready = Math.floor(r.stages.finishing_check.accepted / qps);
       assembled = Math.min(assembled, a);
       packed = Math.min(packed, p);
-      assemblyOK += r.stages.final_check.accepted;
+      readyMin = Math.min(readyMin, ready);
       assemblyNG += r.stages.final_check.rejected;
-      packingOK += r.stages.packing.accepted;
       packingNG += r.stages.packing.rejected;
+      // any activity = anything checked in any stage for this SKU
+      for (const stage of Object.keys(r.stages)) {
+        if (r.stages[stage].accepted > 0 || r.stages[stage].rejected > 0) hasActivity = true;
+      }
+      const spare = ready - a;
+      if (spare < bottleneckSpare) {
+        bottleneckSpare = spare;
+        bottleneck = { code: r.component_code, name: r.component_name, ready, accepted: r.stages.finishing_check.accepted };
+      }
     }
+    if (assembled === Infinity) assembled = 0;
+    if (packed === Infinity) packed = 0;
+    if (readyMin === Infinity) readyMin = 0;
+    const readyToAssemble = Math.max(0, readyMin - assembled);
+    const remaining = Math.max(0, it.qty - assembled);
+    // STARVED only when there's been real production activity but no more can be assembled
+    const starved = remaining > 0 && readyToAssemble === 0 && hasActivity;
     return {
-      ...it,
-      assembled: assembled === Infinity ? 0 : assembled,
-      packed: packed === Infinity ? 0 : packed,
-      assemblyOK, assemblyNG, packingOK, packingNG,
+      ...it, assembled, packed, assemblyNG, packingNG,
+      readyToAssemble, starved, bottleneck, remaining, hasActivity, noBom: false,
     };
   });
 }
@@ -229,12 +254,24 @@ export default function PODetail() {
                       <div className="mono text-[10px] uppercase tracking-[0.2em] text-slate-500 mt-1">
                         Tracked per SKU once finish is applied
                       </div>
+                      {(() => {
+                        const starvedCount = skuRows.filter((s) => s.starved).length;
+                        if (starvedCount > 0) {
+                          return (
+                            <div className="mt-2 mono text-[10px] uppercase tracking-widest text-red-700 flex items-center gap-1.5" data-testid="starved-banner">
+                              <AlertTriangle className="h-3 w-3" strokeWidth={2.5} />
+                              {starvedCount} SKU{starvedCount !== 1 ? "s" : ""} STARVED · waiting on finished components
+                            </div>
+                          );
+                        }
+                        return null;
+                      })()}
                     </div>
                     <div className="overflow-x-auto">
                       <table className="w-full text-xs">
                         <thead className="bg-white border-b border-slate-200">
                           <tr className="text-left mono text-[10px] uppercase tracking-widest text-slate-600">
-                            <th className="px-3 py-3">SKU</th>
+                            <th className="px-3 py-3">SKU / Status</th>
                             <th className="px-3 py-3">Finish</th>
                             <th className="px-3 py-3 text-right">Qty</th>
                             <th className="px-3 py-3 text-center border-l border-slate-200" colSpan={2}>Assembly</th>
@@ -254,11 +291,43 @@ export default function PODetail() {
                           {skuRows.map((s, i) => {
                             const aPct = s.qty > 0 ? Math.min(100, (s.assembled / s.qty) * 100) : 0;
                             const pPct = s.qty > 0 ? Math.min(100, (s.packed / s.qty) * 100) : 0;
+                            const fullyAssembled = s.assembled >= s.qty;
+                            const rowBg = s.starved
+                              ? "bg-red-50/60 border-l-4 border-red-500"
+                              : (i % 2 ? "bg-slate-50/40" : "");
                             return (
-                              <tr key={i} className={`border-b border-slate-100 ${i % 2 ? "bg-slate-50/40" : ""}`}>
+                              <tr key={i} className={`border-b border-slate-100 ${rowBg}`} data-testid={`sku-row-${s.sku_code}`}>
                                 <td className="px-3 py-2">
-                                  <div className="mono font-bold text-slate-800">{s.sku_code}</div>
+                                  <div className="flex items-center gap-2">
+                                    <div className="mono font-bold text-slate-800">{s.sku_code}</div>
+                                    {s.starved && (
+                                      <span className="mono text-[9px] uppercase tracking-widest px-1.5 py-0.5 bg-red-600 text-white font-bold">
+                                        STARVED
+                                      </span>
+                                    )}
+                                    {!s.starved && !fullyAssembled && s.readyToAssemble > 0 && (
+                                      <span className="mono text-[9px] uppercase tracking-widest px-1.5 py-0.5 bg-emerald-600 text-white font-bold">
+                                        +{s.readyToAssemble} READY
+                                      </span>
+                                    )}
+                                    {!s.starved && !fullyAssembled && s.readyToAssemble === 0 && !s.hasActivity && (
+                                      <span className="mono text-[9px] uppercase tracking-widest px-1.5 py-0.5 bg-slate-200 text-slate-600 font-bold">
+                                        PENDING
+                                      </span>
+                                    )}
+                                    {fullyAssembled && (
+                                      <span className="mono text-[9px] uppercase tracking-widest px-1.5 py-0.5 bg-slate-700 text-white font-bold">
+                                        DONE
+                                      </span>
+                                    )}
+                                  </div>
                                   <div className="text-[10px] text-slate-500">{s.sku_name}</div>
+                                  {s.starved && s.bottleneck && (
+                                    <div className="mono text-[10px] text-red-700 mt-1 flex items-center gap-1" data-testid={`bottleneck-${s.sku_code}`}>
+                                      <AlertTriangle className="h-3 w-3" strokeWidth={2.5} />
+                                      Waiting: <span className="font-bold">{s.bottleneck.code}</span> ({s.bottleneck.accepted} finished)
+                                    </div>
+                                  )}
                                 </td>
                                 <td className="px-3 py-2 mono text-[11px] text-slate-700">{s.finish || "—"}</td>
                                 <td className="px-3 py-2 text-right mono tabular-nums font-bold">{s.qty}</td>
