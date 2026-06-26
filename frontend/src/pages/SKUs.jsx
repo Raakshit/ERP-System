@@ -24,13 +24,20 @@ export default function SKUs() {
   const [form, setForm] = useState(empty);
   const [uploadOpen, setUploadOpen] = useState(false);
   const [uploadFile, setUploadFile] = useState(null);
+  const [uploadClientId, setUploadClientId] = useState("");
   const [uploading, setUploading] = useState(false);
   const [uploadResult, setUploadResult] = useState(null);
+  const [clients, setClients] = useState([]);
 
   const load = async () => {
-    const [s, c] = await Promise.all([api.get("/skus"), api.get("/components")]);
+    const [s, c, cl] = await Promise.all([
+      api.get("/skus"),
+      api.get("/components"),
+      api.get("/clients"),
+    ]);
     setSkus(s.data);
     setComponents(c.data);
+    setClients(cl.data);
   };
   useEffect(() => { load(); }, []);
 
@@ -122,6 +129,7 @@ export default function SKUs() {
     try {
       const fd = new FormData();
       fd.append("file", uploadFile);
+      if (uploadClientId) fd.append("client_id", uploadClientId);
       const { data } = await api.post("/skus/upload", fd, {
         headers: { "Content-Type": "multipart/form-data" },
       });
@@ -154,7 +162,7 @@ export default function SKUs() {
           {canEdit && (
             <Button
               data-testid="sku-upload-open-btn"
-              onClick={() => { setUploadFile(null); setUploadResult(null); setUploadOpen(true); }}
+              onClick={() => { setUploadFile(null); setUploadResult(null); setUploadClientId(""); setUploadOpen(true); }}
               variant="outline"
               className="rounded-none"
             >
@@ -176,6 +184,7 @@ export default function SKUs() {
               <tr className="text-left mono text-[10px] uppercase tracking-widest text-slate-600">
                 <th className="px-4 py-3">Code</th>
                 <th className="px-4 py-3">Name</th>
+                <th className="px-4 py-3">Client</th>
                 <th className="px-4 py-3">Collection</th>
                 <th className="px-4 py-3">Size</th>
                 <th className="px-4 py-3">Finish</th>
@@ -188,6 +197,11 @@ export default function SKUs() {
                 <tr key={s.id} className={`border-b border-slate-100 hover:bg-slate-50 ${i % 2 ? "bg-slate-50/30" : ""}`}>
                   <td className="px-4 py-3 mono font-bold text-slate-900">{s.code}</td>
                   <td className="px-4 py-3 text-slate-800">{s.name}</td>
+                  <td className="px-4 py-3 text-xs">
+                    {s.client_code ? (
+                      <span><span className="mono font-bold text-slate-900">{s.client_code}</span> <span className="text-slate-500">{s.client_name}</span></span>
+                    ) : <span className="text-slate-300 mono">—</span>}
+                  </td>
                   <td className="px-4 py-3 mono text-xs">{s.collection || "—"}</td>
                   <td className="px-4 py-3 mono text-xs">{s.size || "—"}</td>
                   <td className="px-4 py-3 mono text-xs">{s.finish || "—"}</td>
@@ -223,6 +237,23 @@ export default function SKUs() {
               Columns: <span className="font-bold">SKU Code · SKU Name · Collection · Size · Finish · Component Code · Qty per SKU</span><br />
               Repeat the same SKU Code for each BOM component. Component Codes must already exist in Component Master.
               Existing SKU Codes will be REPLACED with the uploaded BOM.
+            </div>
+            <div>
+              <Label className="mono text-[10px] uppercase tracking-widest">Tag SKUs to Client (optional)</Label>
+              <select
+                data-testid="sku-upload-client"
+                value={uploadClientId}
+                onChange={(e) => setUploadClientId(e.target.value)}
+                className="mt-1 w-full h-10 border border-slate-300 rounded-none bg-white px-2 text-sm font-mono"
+              >
+                <option value="">— No client (leave unlinked) —</option>
+                {clients.map((c) => (
+                  <option key={c.id} value={c.id}>{c.code} · {c.name}</option>
+                ))}
+              </select>
+              <p className="text-[10px] text-slate-500 mt-1 mono">
+                If selected, every SKU in this file will be tagged to this client (overwriting any prior tag).
+              </p>
             </div>
             <div>
               <Label className="mono text-[10px] uppercase tracking-widest">Excel File (.xlsx)</Label>

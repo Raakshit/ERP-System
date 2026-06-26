@@ -554,6 +554,7 @@ async def download_sku_template(_user=Depends(auth_dependency)):
 @api.post("/skus/upload")
 async def upload_sku_excel(
     file: UploadFile = File(...),
+    client_id: str = Form(""),
     _user=Depends(require_role("admin", "supervisor")),
 ):
     if not (file.filename or "").lower().endswith((".xlsx", ".xls")):
@@ -566,6 +567,13 @@ async def upload_sku_excel(
 
     if not grouped:
         raise HTTPException(status_code=400, detail="No valid rows found in Excel")
+
+    # Resolve client (optional)
+    client_doc = None
+    if client_id:
+        client_doc = await db.clients.find_one({"id": client_id}, {"_id": 0})
+        if not client_doc:
+            raise HTTPException(status_code=400, detail="Client not found")
 
     # Build component lookup
     code_to_comp = {}
@@ -596,27 +604,29 @@ async def upload_sku_excel(
             continue
 
         existing = await db.skus.find_one({"code": sku_code})
+        update_fields = {
+            "name": payload["name"] or (existing["name"] if existing else ""),
+            "collection": payload["collection"] or (existing.get("collection", "") if existing else ""),
+            "size": payload["size"] or (existing.get("size", "") if existing else ""),
+            "finish": payload["finish"] or (existing.get("finish", "") if existing else ""),
+            "bom": bom,
+        }
+        if client_doc:
+            update_fields["client_id"] = client_doc["id"]
+            update_fields["client_code"] = client_doc["code"]
+            update_fields["client_name"] = client_doc["name"]
+
         if existing:
-            await db.skus.update_one(
-                {"id": existing["id"]},
-                {"$set": {
-                    "name": payload["name"] or existing["name"],
-                    "collection": payload["collection"] or existing.get("collection", ""),
-                    "size": payload["size"] or existing.get("size", ""),
-                    "finish": payload["finish"] or existing.get("finish", ""),
-                    "bom": bom,
-                }},
-            )
+            await db.skus.update_one({"id": existing["id"]}, {"$set": update_fields})
             updated += 1
         else:
             await db.skus.insert_one({
                 "id": new_id(),
                 "code": sku_code,
-                "name": payload["name"],
-                "collection": payload["collection"],
-                "size": payload["size"],
-                "finish": payload["finish"],
-                "bom": bom,
+                "client_id": client_doc["id"] if client_doc else None,
+                "client_code": client_doc["code"] if client_doc else "",
+                "client_name": client_doc["name"] if client_doc else "",
+                **update_fields,
                 "created_at": now_iso(),
             })
             created += 1
@@ -626,6 +636,7 @@ async def upload_sku_excel(
         "updated": updated,
         "missing_components": missing_components,
         "errors": errors,
+        "client": {"id": client_doc["id"], "code": client_doc["code"], "name": client_doc["name"]} if client_doc else None,
     }
 
 
