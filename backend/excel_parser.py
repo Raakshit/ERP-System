@@ -213,6 +213,8 @@ def build_sku_sample_template() -> bytes:
     note_ws.column_dimensions["A"].width = 100
     buf = io.BytesIO()
     wb.save(buf)
+    buf.seek(0)
+    return buf.read()
 
 
 # ============================================================
