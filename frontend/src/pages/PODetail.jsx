@@ -531,54 +531,6 @@ export default function PODetail() {
             );
           })()}
         </div>
-
-        {/* Recent entries */}
-        <Card className="rounded-none border-slate-200 overflow-hidden">
-          <div className="p-4 border-b border-slate-200 bg-slate-50 flex items-center justify-between">
-            <div>
-              <div className="mono text-[10px] uppercase tracking-[0.3em] text-slate-500">Audit Trail</div>
-              <h3 className="display text-lg font-bold text-slate-900">Recent Checks</h3>
-            </div>
-          </div>
-          {entries.length === 0 ? (
-            <div className="p-6 text-center text-sm text-slate-500 mono">No entries yet for this PO.</div>
-          ) : (
-            <table className="w-full text-xs">
-              <thead className="bg-white border-b border-slate-200">
-                <tr className="text-left mono text-[10px] uppercase tracking-widest text-slate-600">
-                  <th className="px-4 py-2">When</th>
-                  <th className="px-4 py-2">Checker</th>
-                  <th className="px-4 py-2">Stage</th>
-                  <th className="px-4 py-2">Component</th>
-                  <th className="px-4 py-2 text-right">Checked</th>
-                  <th className="px-4 py-2 text-right text-emerald-700">OK</th>
-                  <th className="px-4 py-2 text-right text-red-700">NG</th>
-                  <th className="px-4 py-2 text-right text-amber-700">Rework</th>
-                  <th className="px-4 py-2 text-right">Moved</th>
-                  <th className="px-4 py-2">AI Conf</th>
-                </tr>
-              </thead>
-              <tbody>
-                {entries.map((e) => (
-                  <tr key={e.id} className="border-b border-slate-100">
-                    <td className="px-4 py-2 mono text-[11px] text-slate-600">{new Date(e.created_at).toLocaleString()}</td>
-                    <td className="px-4 py-2 font-semibold">{e.checker_name}</td>
-                    <td className="px-4 py-2 mono uppercase text-[11px]">{e.stage.replace("_check","")}</td>
-                    <td className="px-4 py-2 mono">{e.component_code}</td>
-                    <td className="px-4 py-2 text-right mono tabular-nums">{e.qty_checked}</td>
-                    <td className="px-4 py-2 text-right mono tabular-nums text-emerald-700">{e.qty_accepted}</td>
-                    <td className="px-4 py-2 text-right mono tabular-nums text-red-700">{e.qty_rejected}</td>
-                    <td className="px-4 py-2 text-right mono tabular-nums text-amber-700">{e.qty_rework}</td>
-                    <td className="px-4 py-2 text-right mono tabular-nums">{e.qty_moved_forward}</td>
-                    <td className="px-4 py-2 mono text-[11px]">
-                      {e.ai_confidence != null ? `${Math.round(e.ai_confidence * 100)}%` : "—"}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          )}
-        </Card>
       </div>
     </div>
   );
