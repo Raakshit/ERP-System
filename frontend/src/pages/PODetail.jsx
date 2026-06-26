@@ -88,7 +88,7 @@ function perSkuProgress(breakdown, poItems) {
     let assembled = Infinity, packed = Infinity, readyMin = Infinity;
     let assemblyNG = 0, packingNG = 0;
     let bottleneck = null;
-    let bottleneckSpare = Infinity;
+    let bottleneckReady = Infinity; // smallest ready value found
     let hasActivity = false;
     for (const r of rows) {
       const qps = r.qty_per_sku || 1;
@@ -100,14 +100,20 @@ function perSkuProgress(breakdown, poItems) {
       readyMin = Math.min(readyMin, ready);
       assemblyNG += r.stages.final_check.rejected;
       packingNG += r.stages.packing.rejected;
-      // any activity = anything checked in any stage for this SKU
       for (const stage of Object.keys(r.stages)) {
         if (r.stages[stage].accepted > 0 || r.stages[stage].rejected > 0) hasActivity = true;
       }
-      const spare = ready - a;
-      if (spare < bottleneckSpare) {
-        bottleneckSpare = spare;
-        bottleneck = { code: r.component_code, name: r.component_name, ready, accepted: r.stages.finishing_check.accepted };
+      // Track the component with the lowest assemblable capacity (the cap)
+      if (ready < bottleneckReady) {
+        bottleneckReady = ready;
+        bottleneck = {
+          code: r.component_code,
+          name: r.component_name,
+          ready,
+          accepted: r.stages.finishing_check.accepted,
+          qty_per_sku: qps,
+          required: r.required,
+        };
       }
     }
     if (assembled === Infinity) assembled = 0;
@@ -115,11 +121,12 @@ function perSkuProgress(breakdown, poItems) {
     if (readyMin === Infinity) readyMin = 0;
     const readyToAssemble = Math.max(0, readyMin - assembled);
     const remaining = Math.max(0, it.qty - assembled);
-    // STARVED only when there's been real production activity but no more can be assembled
     const starved = remaining > 0 && readyToAssemble === 0 && hasActivity;
+    // Capped = ready capacity exists but can't reach full SKU qty because of bottleneck
+    const capped = !starved && readyToAssemble > 0 && (readyMin + assembled) < it.qty;
     return {
       ...it, assembled, packed, assemblyNG, packingNG,
-      readyToAssemble, starved, bottleneck, remaining, hasActivity, noBom: false,
+      readyToAssemble, starved, capped, bottleneck, remaining, hasActivity, noBom: false,
     };
   });
 }
@@ -325,7 +332,13 @@ export default function PODetail() {
                                   {s.starved && s.bottleneck && (
                                     <div className="mono text-[10px] text-red-700 mt-1 flex items-center gap-1" data-testid={`bottleneck-${s.sku_code}`}>
                                       <AlertTriangle className="h-3 w-3" strokeWidth={2.5} />
-                                      Waiting: <span className="font-bold">{s.bottleneck.code}</span> ({s.bottleneck.accepted} finished)
+                                      Waiting: <span className="font-bold">{s.bottleneck.code}</span> ({s.bottleneck.accepted} finished, needs {s.bottleneck.qty_per_sku}/SKU)
+                                    </div>
+                                  )}
+                                  {s.capped && s.bottleneck && (
+                                    <div className="mono text-[10px] text-amber-700 mt-1 flex items-center gap-1" data-testid={`cap-${s.sku_code}`}>
+                                      <AlertTriangle className="h-3 w-3" strokeWidth={2.5} />
+                                      Capped by <span className="font-bold">{s.bottleneck.code}</span> ({s.bottleneck.accepted} finished ÷ {s.bottleneck.qty_per_sku}/SKU = {s.bottleneck.ready} sets)
                                     </div>
                                   )}
                                 </td>
@@ -433,6 +446,8 @@ export default function PODetail() {
                                 const finishingAgg = finishList.reduce((acc, f) => ({
                                   accepted: acc.accepted + f.accepted, rejected: acc.rejected + f.rejected,
                                 }), { accepted: 0, rejected: 0 });
+                                // Standardised single-finish label: always show finish code
+                                const singleFinishLabel = !multiFinish && finishList[0] ? finishList[0].finish : "";
                                 return (
                                   <Fragment key={`${category}-grp-${gi}`}>
                                     {/* Component bulk row */}
@@ -440,8 +455,16 @@ export default function PODetail() {
                                       <td className="px-3 py-2.5">
                                         <div className="mono font-bold text-slate-900">{g.component_code}</div>
                                         <div className="text-[11px] text-slate-600">{g.component_name}</div>
-                                        <div className="mono text-[9px] uppercase tracking-widest text-slate-400 mt-0.5">
-                                          Bulk · {finishList.length} finish{finishList.length !== 1 ? "es" : ""}
+                                        <div className="mono text-[9px] uppercase tracking-widest text-slate-400 mt-0.5 flex items-center gap-1.5 flex-wrap">
+                                          <span>Bulk</span>
+                                          <span className="text-slate-300">·</span>
+                                          {multiFinish ? (
+                                            <span className="text-amber-700 font-bold">{finishList.length} finishes</span>
+                                          ) : (
+                                            <span className="px-1.5 py-0.5 bg-amber-50 border border-amber-200 text-amber-800 font-bold normal-case tracking-normal">
+                                              {singleFinishLabel}
+                                            </span>
+                                          )}
                                         </div>
                                       </td>
                                       <td className="px-3 py-2.5 text-right mono tabular-nums font-bold text-slate-900">{g.total_required.toLocaleString()}</td>
