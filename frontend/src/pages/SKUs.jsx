@@ -5,22 +5,20 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Card } from "@/components/ui/card";
 import {
-  Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger, DialogFooter,
+  Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter,
 } from "@/components/ui/dialog";
-import { Plus, Trash2, Pencil, X, Upload, Download, Loader2, Search, ArrowUpDown, ArrowUp, ArrowDown } from "lucide-react";
+import { Plus, Trash2, Pencil, Upload, Download, Loader2, Search, ArrowUpDown, ArrowUp, ArrowDown } from "lucide-react";
 import { toast } from "sonner";
 import { useAuth } from "@/context/AuthContext";
 
 const empty = {
   code: "", name: "", collection: "", size: "", finish: "",
-  production_category: "", product_type: "", units_per_carton: 0,
-  // Extended specs
+  production_category: "", product_type: "",
+  // Extended specs (match SKU Attributes Excel template)
   assigned_unique_code: "", factory_code: "",
-  net_weight_kg: 0, actual_ctc: "", threading: "", product_unit: "Piece",
-  // Primary packaging
-  hm_bag_code: "", ld_polybag_code: "", bubble_bag_code: "", inner_box_code: "", inner_box_quantity: 0,
-  carton_code: "", carton_net_weight_kg: 0, carton_gross_weight_kg: 0,
-  // Lists
+  net_weight_kg: 0, actual_ctc: "", product_unit: "Piece",
+  client_id: "",
+  // Hidden BOM lists — preserved across edits, managed exclusively via Excel BOM tabs
   bom: [], assembly_items: [], fasteners_items: [], packaging_items: [],
 };
 
@@ -30,8 +28,6 @@ export default function SKUs() {
   const { user } = useAuth();
   const canEdit = ["admin", "supervisor"].includes(user?.role);
   const [skus, setSkus] = useState([]);
-  const [components, setComponents] = useState([]);
-  const [packagings, setPackagings] = useState([]);
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState(null);
   const [form, setForm] = useState(empty);
@@ -45,16 +41,12 @@ export default function SKUs() {
   const [sort, setSort] = useState({ key: "code", dir: "asc" });
 
   const load = async () => {
-    const [s, c, cl] = await Promise.all([
+    const [s, cl] = await Promise.all([
       api.get("/skus"),
-      api.get("/components"),
       api.get("/clients"),
     ]);
     setSkus(s.data);
-    setComponents(c.data);
     setClients(cl.data);
-    // Packagings are now part of components (category="Packaging")
-    setPackagings(c.data.filter((x) => x.category === "Packaging"));
   };
   useEffect(() => { load(); }, []);
 
@@ -69,21 +61,13 @@ export default function SKUs() {
       code: s.code, name: s.name, collection: s.collection, size: s.size, finish: s.finish,
       production_category: s.production_category || "",
       product_type: s.product_type || "",
-      units_per_carton: s.units_per_carton || 0,
       assigned_unique_code: s.assigned_unique_code || "",
       factory_code: s.factory_code || "",
       net_weight_kg: s.net_weight_kg || 0,
       actual_ctc: s.actual_ctc || "",
-      threading: s.threading || "",
       product_unit: s.product_unit || "Piece",
-      hm_bag_code: s.hm_bag_code || "",
-      ld_polybag_code: s.ld_polybag_code || "",
-      bubble_bag_code: s.bubble_bag_code || "",
-      inner_box_code: s.inner_box_code || "",
-      inner_box_quantity: s.inner_box_quantity || 0,
-      carton_code: s.carton_code || "",
-      carton_net_weight_kg: s.carton_net_weight_kg || 0,
-      carton_gross_weight_kg: s.carton_gross_weight_kg || 0,
+      client_id: s.client_id || "",
+      // Hidden BOM data — preserved unchanged across saves
       bom: (s.bom || []).map((b) => ({ ...b })),
       assembly_items: (s.assembly_items || []).map((b) => ({ ...b })),
       fasteners_items: (s.fasteners_items || []).map((b) => ({ ...b })),
@@ -92,65 +76,9 @@ export default function SKUs() {
     setOpen(true);
   };
 
-  // ---------- Hardware BOM helpers ----------
-  const addBom = () => setForm((f) => ({ ...f, bom: [...f.bom, { component_id: "", component_code: "", component_name: "", qty_per_sku: 1 }] }));
-  const removeBom = (i) => setForm((f) => ({ ...f, bom: f.bom.filter((_, idx) => idx !== i) }));
-  const setBomComponent = (i, componentId) => {
-    const comp = components.find((c) => c.id === componentId);
-    if (!comp) return;
-    setForm((f) => ({
-      ...f,
-      bom: f.bom.map((b, idx) => idx === i ? { ...b, component_id: comp.id, component_code: comp.code, component_name: comp.name } : b),
-    }));
-  };
-  const setBomQty = (i, qty) => setForm((f) => ({
-    ...f, bom: f.bom.map((b, idx) => idx === i ? { ...b, qty_per_sku: parseFloat(qty) || 0 } : b),
-  }));
-
-  // ---------- Assembly helpers ----------
-  const addAssembly = () => setForm((f) => ({ ...f, assembly_items: [...f.assembly_items, { component_id: "", component_code: "", component_name: "", qty_per_sku: 1 }] }));
-  const removeAssembly = (i) => setForm((f) => ({ ...f, assembly_items: f.assembly_items.filter((_, idx) => idx !== i) }));
-  const setAssemblyComponent = (i, componentId) => {
-    const comp = components.find((c) => c.id === componentId);
-    if (!comp) return;
-    setForm((f) => ({
-      ...f,
-      assembly_items: f.assembly_items.map((b, idx) => idx === i ? { ...b, component_id: comp.id, component_code: comp.code, component_name: comp.name } : b),
-    }));
-  };
-  const setAssemblyQty = (i, qty) => setForm((f) => ({
-    ...f, assembly_items: f.assembly_items.map((b, idx) => idx === i ? { ...b, qty_per_sku: parseFloat(qty) || 0 } : b),
-  }));
-
-  // ---------- Fasteners helpers ----------
-  const addFasteners = () => setForm((f) => ({ ...f, fasteners_items: [...f.fasteners_items, { component_id: "", component_code: "", component_name: "", qty_per_sku: 1 }] }));
-  const removeFasteners = (i) => setForm((f) => ({ ...f, fasteners_items: f.fasteners_items.filter((_, idx) => idx !== i) }));
-  const setFastenersComponent = (i, componentId) => {
-    const comp = components.find((c) => c.id === componentId);
-    if (!comp) return;
-    setForm((f) => ({
-      ...f,
-      fasteners_items: f.fasteners_items.map((b, idx) => idx === i ? { ...b, component_id: comp.id, component_code: comp.code, component_name: comp.name } : b),
-    }));
-  };
-  const setFastenersQty = (i, qty) => setForm((f) => ({
-    ...f, fasteners_items: f.fasteners_items.map((b, idx) => idx === i ? { ...b, qty_per_sku: parseFloat(qty) || 0 } : b),
-  }));
-
-  // ---------- Packaging helpers ----------
-  const addPackaging = () => setForm((f) => ({ ...f, packaging_items: [...f.packaging_items, { component_id: "", component_code: "", component_name: "", qty_per_sku: 1 }] }));
-  const removePackaging = (i) => setForm((f) => ({ ...f, packaging_items: f.packaging_items.filter((_, idx) => idx !== i) }));
-  const setPackagingItem = (i, componentId) => {
-    const comp = components.find((c) => c.id === componentId);
-    if (!comp) return;
-    setForm((f) => ({
-      ...f,
-      packaging_items: f.packaging_items.map((b, idx) => idx === i ? { ...b, component_id: comp.id, component_code: comp.code, component_name: comp.name } : b),
-    }));
-  };
-  const setPackagingQty = (i, qty) => setForm((f) => ({
-    ...f, packaging_items: f.packaging_items.map((b, idx) => idx === i ? { ...b, qty_per_sku: parseFloat(qty) || 0 } : b),
-  }));
+  // ---------- BOM helpers ----------
+  // NOTE: BOM lines (hardware/assembly/fasteners/packaging) are now managed exclusively via Excel BOM tabs.
+  // The form preserves existing BOM data unchanged across saves (pass-through).
 
   const save = async () => {
     try {
@@ -158,20 +86,10 @@ export default function SKUs() {
         toast.error("Code and name required");
         return;
       }
-      const validBom = form.bom.filter((b) => b.component_id && b.qty_per_sku > 0);
-      const validAssembly = form.assembly_items.filter((b) => b.component_id && b.qty_per_sku > 0);
-      const validFasteners = form.fasteners_items.filter((b) => b.component_id && b.qty_per_sku > 0);
-      const validPackaging = form.packaging_items.filter((b) => b.component_id && b.qty_per_sku > 0);
       const payload = {
         ...form,
-        units_per_carton: parseInt(form.units_per_carton, 10) || 0,
         net_weight_kg: parseFloat(form.net_weight_kg) || 0,
-        inner_box_quantity: parseInt(form.inner_box_quantity, 10) || 0,
-        carton_net_weight_kg: parseFloat(form.carton_net_weight_kg) || 0,
-        bom: validBom,
-        assembly_items: validAssembly,
-        fasteners_items: validFasteners,
-        packaging_items: validPackaging,
+        client_id: form.client_id || null,
       };
       // carton_gross_weight_kg is auto-computed server-side; strip if present
       delete payload.carton_gross_weight_kg;
@@ -218,13 +136,8 @@ export default function SKUs() {
     const sorted = [...filtered].sort((a, b) => {
       const av = (a[sort.key] ?? "").toString().toLowerCase();
       const bv = (b[sort.key] ?? "").toString().toLowerCase();
-      if (sort.key === "components") {
-        const acount = (a.bom?.length || 0) + (a.assembly_items?.length || 0) + (a.fasteners_items?.length || 0) + (a.packaging_items?.length || 0);
-        const bcount = (b.bom?.length || 0) + (b.assembly_items?.length || 0) + (b.fasteners_items?.length || 0) + (b.packaging_items?.length || 0);
-        return acount - bcount;
-      }
-      if (sort.key === "units_per_carton") {
-        return (a.units_per_carton || 0) - (b.units_per_carton || 0);
+      if (sort.key === "net_weight_kg") {
+        return (a.net_weight_kg || 0) - (b.net_weight_kg || 0);
       }
       if (av < bv) return -1;
       if (av > bv) return 1;
@@ -360,15 +273,18 @@ export default function SKUs() {
               <tr className="text-left mono text-[10px] uppercase tracking-widest text-slate-600">
                 {[
                   { key: "client_code", label: "Client" },
+                  { key: "code", label: "SKU Code" },
+                  { key: "name", label: "SKU Name" },
+                  { key: "assigned_unique_code", label: "Unique Code" },
+                  { key: "factory_code", label: "Factory Code" },
                   { key: "production_category", label: "Prod. Category" },
                   { key: "product_type", label: "Product Type" },
-                  { key: "code", label: "Code" },
-                  { key: "name", label: "Name" },
+                  { key: "product_unit", label: "Unit" },
                   { key: "collection", label: "Collection" },
                   { key: "size", label: "Size" },
                   { key: "finish", label: "Finish" },
-                  { key: "units_per_carton", label: "Pcs/Carton", align: "right" },
-                  { key: "components", label: "Items (H·A·F·P)", align: "right" },
+                  { key: "net_weight_kg", label: "Net Wt (kg)", align: "right" },
+                  { key: "actual_ctc", label: "CTC" },
                 ].map((col) => (
                   <th
                     key={col.key}
@@ -387,7 +303,7 @@ export default function SKUs() {
             <tbody>
               {filteredSkus.length === 0 ? (
                 <tr>
-                  <td colSpan={11} className="px-4 py-10 text-center text-sm text-slate-500 mono">
+                  <td colSpan={14} className="px-4 py-10 text-center text-sm text-slate-500 mono">
                     {skus.length === 0 ? "No SKUs yet — upload an Excel or click New SKU" : "No SKUs match your search"}
                   </td>
                 </tr>
@@ -398,23 +314,18 @@ export default function SKUs() {
                       <span><span className="mono font-bold text-slate-900">{s.client_code}</span> <span className="text-slate-500">{s.client_name}</span></span>
                     ) : <span className="text-slate-300 mono">—</span>}
                   </td>
-                  <td className="px-4 py-3 mono text-xs">{s.production_category || "—"}</td>
-                  <td className="px-4 py-3 mono text-xs">{s.product_type || "—"}</td>
                   <td className="px-4 py-3 mono font-bold text-slate-900">{s.code}</td>
                   <td className="px-4 py-3 text-slate-800">{s.name}</td>
-                  <td className="px-4 py-3 mono text-xs">{s.collection || "—"}</td>
-                  <td className="px-4 py-3 mono text-xs">{s.size || "—"}</td>
-                  <td className="px-4 py-3 mono text-xs">{s.finish || "—"}</td>
-                  <td className="px-4 py-3 text-right mono tabular-nums">{s.units_per_carton || <span className="text-slate-300">—</span>}</td>
-                  <td className="px-4 py-3 text-right mono text-xs tabular-nums">
-                    <span className="font-bold text-slate-900">{(s.bom || []).length}</span>
-                    <span className="text-slate-400"> · </span>
-                    <span className="text-slate-700">{(s.assembly_items || []).length}</span>
-                    <span className="text-slate-400"> · </span>
-                    <span className="text-slate-700">{(s.fasteners_items || []).length}</span>
-                    <span className="text-slate-400"> · </span>
-                    <span className="text-amber-700">{(s.packaging_items || []).length}</span>
-                  </td>
+                  <td className="px-4 py-3 mono text-xs">{s.assigned_unique_code || <span className="text-slate-300">—</span>}</td>
+                  <td className="px-4 py-3 mono text-xs">{s.factory_code || <span className="text-slate-300">—</span>}</td>
+                  <td className="px-4 py-3 mono text-xs">{s.production_category || <span className="text-slate-300">—</span>}</td>
+                  <td className="px-4 py-3 mono text-xs">{s.product_type || <span className="text-slate-300">—</span>}</td>
+                  <td className="px-4 py-3 mono text-xs">{s.product_unit || <span className="text-slate-300">—</span>}</td>
+                  <td className="px-4 py-3 mono text-xs">{s.collection || <span className="text-slate-300">—</span>}</td>
+                  <td className="px-4 py-3 mono text-xs">{s.size || <span className="text-slate-300">—</span>}</td>
+                  <td className="px-4 py-3 mono text-xs">{s.finish || <span className="text-slate-300">—</span>}</td>
+                  <td className="px-4 py-3 text-right mono tabular-nums text-xs">{s.net_weight_kg ? Number(s.net_weight_kg).toFixed(3) : <span className="text-slate-300">—</span>}</td>
+                  <td className="px-4 py-3 mono text-xs">{s.actual_ctc || <span className="text-slate-300">—</span>}</td>
                   <td className="px-4 py-3 text-right">
                     {canEdit && (
                       <div className="flex justify-end gap-1">
@@ -542,6 +453,19 @@ export default function SKUs() {
                 <Field label="Name *">
                   <Input data-testid="sku-form-name" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} className="rounded-none" />
                 </Field>
+                <Field label="Client" className="col-span-2">
+                  <select
+                    data-testid="sku-form-client"
+                    value={form.client_id || ""}
+                    onChange={(e) => setForm({ ...form, client_id: e.target.value })}
+                    className="h-10 w-full border border-slate-300 rounded-none bg-white px-2 text-sm font-mono"
+                  >
+                    <option value="">— No client (leave unlinked) —</option>
+                    {clients.map((c) => (
+                      <option key={c.id} value={c.id}>{c.code} · {c.name}</option>
+                    ))}
+                  </select>
+                </Field>
                 <Field label="Assigned Unique Code">
                   <Input data-testid="sku-form-uid" value={form.assigned_unique_code} onChange={(e) => setForm({ ...form, assigned_unique_code: e.target.value })} className="rounded-none" placeholder="e.g. UID-DH-001" />
                 </Field>
@@ -601,70 +525,16 @@ export default function SKUs() {
               </div>
             </FormSection>
 
-            {/* === HARDWARE BOM === */}
-            <ItemsSection
-              testid="hardware"
-              title="Hardware BOM"
-              subtitle="Raw cast/forged/machined parts that flow through production stages"
-              items={form.bom}
-              onAdd={addBom}
-              onRemove={removeBom}
-              onChangeItem={setBomComponent}
-              onChangeQty={setBomQty}
-              options={components.filter((c) => c.category === "Hardware")}
-              optionLabel={(c) => `${c.code} · ${c.name}`}
-              valueKey="component_id"
-              emptyText="Add hardware components (will be tracked through Forging → Machining → Polishing → Finishing)."
-            />
-
-            {/* === ASSEMBLY BOM === */}
-            <ItemsSection
-              testid="assembly"
-              title="Assembly BOM"
-              subtitle="Washers, springs, circlips, grub screws, brass pins…"
-              items={form.assembly_items}
-              onAdd={addAssembly}
-              onRemove={removeAssembly}
-              onChangeItem={setAssemblyComponent}
-              onChangeQty={setAssemblyQty}
-              options={components.filter((c) => c.category === "Assembly")}
-              optionLabel={(c) => `${c.code} · ${c.name}${c.subtype ? ` (${c.subtype})` : ""}`}
-              valueKey="component_id"
-              emptyText="Add assembly items from Component Master (category: Assembly)."
-            />
-
-            {/* === FASTENERS BOM === */}
-            <ItemsSection
-              testid="fasteners"
-              title="Fasteners BOM"
-              subtitle="Wood screws, machine screws, bolts, nuts…"
-              items={form.fasteners_items}
-              onAdd={addFasteners}
-              onRemove={removeFasteners}
-              onChangeItem={setFastenersComponent}
-              onChangeQty={setFastenersQty}
-              options={components.filter((c) => c.category === "Fasteners")}
-              optionLabel={(c) => `${c.code} · ${c.name}${c.subtype ? ` (${c.subtype})` : ""}`}
-              valueKey="component_id"
-              emptyText="Add fasteners from Component Master (category: Fasteners)."
-            />
-
-            {/* === PACKAGING BOM (extras) === */}
-            <ItemsSection
-              testid="packaging"
-              title="Packaging BOM"
-              subtitle="Extras — bubble wrap, tape, labels, inserts. Primary packaging is set above."
-              items={form.packaging_items}
-              onAdd={addPackaging}
-              onRemove={removePackaging}
-              onChangeItem={setPackagingItem}
-              onChangeQty={setPackagingQty}
-              options={components.filter((c) => c.category === "Packaging")}
-              optionLabel={(c) => `${c.code} · ${c.name}${c.subtype ? ` (${c.subtype})` : ""}`}
-              valueKey="component_id"
-              emptyText="Add extra packaging materials from Component Master (category: Packaging)."
-              accent="amber"
-            />
+            {/* BOM lines are managed exclusively via the SKU Master Excel BOM tabs. */}
+            {editing && (
+              <div className="bg-slate-50 border border-slate-200 px-3 py-2 text-[11px] text-slate-600 mono leading-relaxed">
+                <span className="font-bold text-slate-700">BOM items</span> (Hardware · Assembly · Fasteners · Packaging) are managed via the SKU Master Excel BOM tabs. Current:{' '}
+                <span className="font-bold">{(form.bom || []).length}</span> H ·{' '}
+                <span className="font-bold">{(form.assembly_items || []).length}</span> A ·{' '}
+                <span className="font-bold">{(form.fasteners_items || []).length}</span> F ·{' '}
+                <span className="font-bold">{(form.packaging_items || []).length}</span> P (preserved on save).
+              </div>
+            )}
           </div>
           <DialogFooter>
             <Button onClick={save} data-testid="sku-form-save" className="rounded-none bg-[#0052CC] hover:bg-[#0043A6] w-full h-11">
@@ -694,96 +564,6 @@ function Field({ label, children, className = "" }) {
     <div className={className}>
       <Label className="mono text-[10px] uppercase tracking-widest text-slate-600">{label}</Label>
       <div className="mt-1">{children}</div>
-    </div>
-  );
-}
-
-function PackagingSelect({ testid, value, onChange, packagings, typeFilter }) {
-  const filtered = typeFilter ? packagings.filter((p) => p.subtype === typeFilter) : packagings;
-  const showAll = filtered.length === 0 && packagings.length > 0;
-  const opts = showAll ? packagings : filtered;
-  return (
-    <select
-      data-testid={testid}
-      value={value || ""}
-      onChange={(e) => onChange(e.target.value)}
-      className="h-10 w-full border border-slate-300 rounded-none bg-white px-2 text-sm font-mono"
-    >
-      <option value="">
-        {packagings.length === 0
-          ? "No packaging in Component Master — add items first"
-          : showAll
-            ? `No "${typeFilter}" subtype — pick any…`
-            : "— Select —"}
-      </option>
-      {opts.map((p) => (
-        <option key={p.id} value={p.code}>{p.code} · {p.name}{p.subtype ? ` (${p.subtype})` : ""}</option>
-      ))}
-    </select>
-  );
-}
-
-function ItemsSection({
-  testid,
-  title,
-  subtitle,
-  items,
-  onAdd,
-  onRemove,
-  onChangeItem,
-  onChangeQty,
-  options,
-  optionLabel,
-  valueKey,
-  emptyText,
-  accent = "blue",
-}) {
-  const accentBorder = accent === "amber" ? "border-l-4 border-l-amber-400" : "border-l-4 border-l-[#0052CC]";
-  return (
-    <div className={`border-t border-slate-200 pt-4 ${accentBorder} pl-3`} data-testid={`sku-section-${testid}`}>
-      <div className="flex items-center justify-between mb-2">
-        <div>
-          <Label className="mono text-[10px] uppercase tracking-widest text-slate-900 font-bold">{title}</Label>
-          <div className="text-[10px] text-slate-500 mt-0.5">{subtitle}</div>
-        </div>
-        <Button data-testid={`sku-add-${testid}`} type="button" size="sm" onClick={onAdd} variant="outline" className="rounded-none">
-          <Plus className="h-3 w-3 mr-1" /> Add
-        </Button>
-      </div>
-      <div className="space-y-2">
-        {items.length === 0 && (
-          <div className="text-xs text-slate-400 mono py-2">{emptyText}</div>
-        )}
-        {items.map((b, i) => (
-          <div key={i} className="border border-slate-200 p-2 flex items-center gap-2">
-            <select
-              data-testid={`sku-${testid}-select-${i}`}
-              value={b[valueKey] || ""}
-              onChange={(e) => onChangeItem(i, e.target.value)}
-              className="flex-1 h-10 border border-slate-300 rounded-none bg-white px-2 text-sm font-mono"
-            >
-              <option value="">
-                {options.length === 0 ? "Master is empty — add items first" : "Select item…"}
-              </option>
-              {options.map((o) => (
-                <option key={o.id} value={o.id}>{optionLabel(o)}</option>
-              ))}
-            </select>
-            <Input
-              data-testid={`sku-${testid}-qty-${i}`}
-              type="number"
-              step="0.01"
-              value={b.qty_per_sku}
-              onChange={(e) => onChangeQty(i, e.target.value)}
-              className="w-24 rounded-none"
-              placeholder="Qty"
-            />
-            <button type="button" onClick={() => onRemove(i)} data-testid={`sku-${testid}-remove-${i}`} className="p-1 text-slate-400 hover:text-red-600">
-              <X className="h-4 w-4" />
-            </button>
-          </div>
-        ))}
-      </div>
     </div>
   );
 }

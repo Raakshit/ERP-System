@@ -401,58 +401,54 @@ export default function Components() {
                   <Label className="mono text-[10px] uppercase tracking-widest">Name *</Label>
                   <Input data-testid="comp-form-name" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} className="mt-1 rounded-none" />
                 </div>
-                {form.category === "Hardware" ? (
-                  <>
-                    <div>
-                      <Label className="mono text-[10px] uppercase tracking-widest">Material</Label>
-                      <Input value={form.material} onChange={(e) => setForm({ ...form, material: e.target.value })} className="mt-1 rounded-none" placeholder="e.g. Brass / Steel" />
-                    </div>
-                    <div>
-                      <Label className="mono text-[10px] uppercase tracking-widest">Weight (kg)</Label>
-                      <Input type="number" step="0.001" value={form.weight_kg} onChange={(e) => setForm({ ...form, weight_kg: e.target.value })} className="mt-1 rounded-none" />
-                    </div>
-                    <div>
-                      <Label className="mono text-[10px] uppercase tracking-widest">Length (mm)</Label>
-                      <Input type="number" step="0.1" value={form.length_mm} onChange={(e) => setForm({ ...form, length_mm: e.target.value })} className="mt-1 rounded-none" />
-                    </div>
-                    <div>
-                      <Label className="mono text-[10px] uppercase tracking-widest">Width (mm)</Label>
-                      <Input type="number" step="0.1" value={form.width_mm} onChange={(e) => setForm({ ...form, width_mm: e.target.value })} className="mt-1 rounded-none" />
-                    </div>
-                    <div className="col-span-2">
-                      <Label className="mono text-[10px] uppercase tracking-widest">Height (mm)</Label>
-                      <Input type="number" step="0.1" value={form.height_mm} onChange={(e) => setForm({ ...form, height_mm: e.target.value })} className="mt-1 rounded-none" />
-                    </div>
-                  </>
-                ) : (
-                  <>
-                    {/* Weight field — useful for Packaging gross weight calculation */}
-                    {form.category === "Packaging" && (
-                      <div className="col-span-2">
-                        <Label className="mono text-[10px] uppercase tracking-widest">Weight per Unit (kg)</Label>
-                        <Input data-testid="comp-form-weight" type="number" step="0.001" value={form.weight_kg} onChange={(e) => setForm({ ...form, weight_kg: e.target.value })} className="mt-1 rounded-none" placeholder="used for carton gross weight auto-calc" />
-                      </div>
-                    )}
-                    {/* Dynamic fields from subtype schema */}
-                    {subtypeFields.map((f) => (
-                      <div key={f.key} className={subtypeFields.length === 1 ? "col-span-2" : ""}>
-                        <Label className="mono text-[10px] uppercase tracking-widest">{f.label}</Label>
-                        <Input
-                          data-testid={`comp-form-attr-${f.key}`}
-                          type={f.type === "number" ? "number" : "text"}
-                          step={f.type === "number" ? "any" : undefined}
-                          value={form.attributes[f.key] ?? ""}
-                          onChange={(e) => setForm({ ...form, attributes: { ...form.attributes, [f.key]: e.target.value } })}
-                          className="mt-1 rounded-none"
-                        />
-                      </div>
-                    ))}
-                  </>
-                )}
                 <div className="col-span-2">
                   <Label className="mono text-[10px] uppercase tracking-widest">Description</Label>
                   <Textarea value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} className="mt-1 rounded-none" rows={2} />
                 </div>
+                {/* Core dimensional fields — present on all categories (match Excel template columns) */}
+                <div>
+                  <Label className="mono text-[10px] uppercase tracking-widest">Material</Label>
+                  <Input data-testid="comp-form-material" value={form.material} onChange={(e) => setForm({ ...form, material: e.target.value })} className="mt-1 rounded-none" placeholder="e.g. Brass / Steel / HDPE" />
+                </div>
+                <div>
+                  <Label className="mono text-[10px] uppercase tracking-widest">Weight (kg)</Label>
+                  <Input data-testid="comp-form-weight" type="number" step="0.001" value={form.weight_kg} onChange={(e) => setForm({ ...form, weight_kg: e.target.value })} className="mt-1 rounded-none" />
+                </div>
+                <div>
+                  <Label className="mono text-[10px] uppercase tracking-widest">Length (mm)</Label>
+                  <Input data-testid="comp-form-length" type="number" step="0.1" value={form.length_mm} onChange={(e) => setForm({ ...form, length_mm: e.target.value })} className="mt-1 rounded-none" />
+                </div>
+                <div>
+                  <Label className="mono text-[10px] uppercase tracking-widest">Width (mm)</Label>
+                  <Input data-testid="comp-form-width" type="number" step="0.1" value={form.width_mm} onChange={(e) => setForm({ ...form, width_mm: e.target.value })} className="mt-1 rounded-none" />
+                </div>
+                <div className="col-span-2">
+                  <Label className="mono text-[10px] uppercase tracking-widest">Height (mm)</Label>
+                  <Input data-testid="comp-form-height" type="number" step="0.1" value={form.height_mm} onChange={(e) => setForm({ ...form, height_mm: e.target.value })} className="mt-1 rounded-none" />
+                </div>
+                {/* Subtype-specific extra attributes (Assembly / Fasteners / Packaging only) */}
+                {form.category !== "Hardware" && subtypeFields.length > 0 && (
+                  <div className="col-span-2 border-t border-slate-200 pt-3 mt-1">
+                    <div className="mono text-[10px] uppercase tracking-widest text-slate-500 mb-2">
+                      {form.subtype} — additional attributes
+                    </div>
+                    <div className="grid grid-cols-2 gap-3">
+                      {subtypeFields.map((f) => (
+                        <div key={f.key} className={subtypeFields.length === 1 ? "col-span-2" : ""}>
+                          <Label className="mono text-[10px] uppercase tracking-widest">{f.label}</Label>
+                          <Input
+                            data-testid={`comp-form-attr-${f.key}`}
+                            type={f.type === "number" ? "number" : "text"}
+                            step={f.type === "number" ? "any" : undefined}
+                            value={form.attributes[f.key] ?? ""}
+                            onChange={(e) => setForm({ ...form, attributes: { ...form.attributes, [f.key]: e.target.value } })}
+                            className="mt-1 rounded-none"
+                          />
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
               </div>
               <DialogFooter className="gap-2">
                 {!editing && (

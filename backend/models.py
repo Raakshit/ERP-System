@@ -148,6 +148,7 @@ class SKUBase(BaseModel):
 
 
 class SKUCreate(SKUBase):
+    client_id: Optional[str] = None
     bom: List[BOMItem] = Field(default_factory=list)
     assembly_items: List[BOMItem] = Field(default_factory=list)
     fasteners_items: List[BOMItem] = Field(default_factory=list)
@@ -157,6 +158,9 @@ class SKUCreate(SKUBase):
 class SKU(SKUBase):
     model_config = ConfigDict(extra="ignore")
     id: str = Field(default_factory=new_id)
+    client_id: Optional[str] = None
+    client_code: Optional[str] = ""
+    client_name: Optional[str] = ""
     bom: List[BOMItem] = Field(default_factory=list)
     assembly_items: List[BOMItem] = Field(default_factory=list)
     fasteners_items: List[BOMItem] = Field(default_factory=list)

@@ -798,6 +798,7 @@ async def create_sku(payload: SKUCreate, _user=Depends(require_role("admin", "su
     if await db.skus.find_one({"code": payload.code}):
         raise HTTPException(status_code=409, detail="SKU code already exists")
     doc = _sku_doc_from_payload(payload)
+    await _apply_client_to_sku_doc(doc, payload.client_id)
     doc["id"] = new_id()
     doc["created_at"] = now_iso()
     doc["carton_gross_weight_kg"] = _compute_carton_gross_weight(doc, await _packaging_lookup(db))
@@ -808,11 +809,27 @@ async def create_sku(payload: SKUCreate, _user=Depends(require_role("admin", "su
 @api.put("/skus/{sku_id}")
 async def update_sku(sku_id: str, payload: SKUCreate, _user=Depends(require_role("admin", "supervisor"))):
     update_fields = _sku_doc_from_payload(payload)
+    await _apply_client_to_sku_doc(update_fields, payload.client_id)
     update_fields["carton_gross_weight_kg"] = _compute_carton_gross_weight(update_fields, await _packaging_lookup(db))
     res = await db.skus.update_one({"id": sku_id}, {"$set": update_fields})
     if res.matched_count == 0:
         raise HTTPException(status_code=404, detail="SKU not found")
     return strip_id(await db.skus.find_one({"id": sku_id}))
+
+
+async def _apply_client_to_sku_doc(doc: dict, client_id: Optional[str]):
+    """Resolve client_id → fills client_id/code/name on the SKU doc (clears them if client_id is empty)."""
+    if client_id:
+        cl = await db.clients.find_one({"id": client_id}, {"_id": 0})
+        if not cl:
+            raise HTTPException(status_code=400, detail="Client not found")
+        doc["client_id"] = cl["id"]
+        doc["client_code"] = cl.get("code") or ""
+        doc["client_name"] = cl.get("name") or ""
+    else:
+        doc["client_id"] = None
+        doc["client_code"] = ""
+        doc["client_name"] = ""
 
 
 def _sku_doc_from_payload(payload: SKUCreate) -> dict:
