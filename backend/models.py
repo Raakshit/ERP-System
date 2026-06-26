@@ -105,7 +105,22 @@ class SKUBase(BaseModel):
     finish: Optional[str] = ""
     production_category: Optional[str] = ""
     product_type: Optional[str] = ""
-    units_per_carton: Optional[int] = 0
+    units_per_carton: Optional[int] = 0  # alias: Carton Quantity
+    # ─── Extended fields ───
+    assigned_unique_code: Optional[str] = ""   # internal / customer-assigned unique reference
+    factory_code: Optional[str] = ""           # factory part number (different from SKU code)
+    net_weight_grams: Optional[float] = 0      # weight per single piece (g)
+    actual_ctc: Optional[str] = ""             # center-to-center, e.g. "96mm"
+    threading: Optional[str] = ""              # thread spec, e.g. "M6 / M8 / BSP"
+    product_unit: Optional[str] = "Piece"      # Piece | Pair | Set
+    # ─── Primary packaging assignment (references Packaging Master by code) ───
+    hm_bag_code: Optional[str] = ""
+    ld_polybag_code: Optional[str] = ""
+    inner_box_code: Optional[str] = ""
+    inner_box_quantity: Optional[int] = 0      # pieces per inner box
+    carton_code: Optional[str] = ""
+    carton_net_weight_kg: Optional[float] = 0  # kg
+    carton_gross_weight_kg: Optional[float] = 0  # kg
 
 
 class SKUCreate(SKUBase):

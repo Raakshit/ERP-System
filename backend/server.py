@@ -654,12 +654,29 @@ async def upload_component_photo(
 async def list_skus(_user=Depends(auth_dependency)):
     skus = await list_docs(db.skus, sort=[("code", 1)], limit=100000)
     # Normalize legacy docs to always include new fields
+    defaults = {
+        "units_per_carton": 0,
+        "assembly_items": [],
+        "packaging_items": [],
+        "production_category": "",
+        "product_type": "",
+        "assigned_unique_code": "",
+        "factory_code": "",
+        "net_weight_grams": 0,
+        "actual_ctc": "",
+        "threading": "",
+        "product_unit": "Piece",
+        "hm_bag_code": "",
+        "ld_polybag_code": "",
+        "inner_box_code": "",
+        "inner_box_quantity": 0,
+        "carton_code": "",
+        "carton_net_weight_kg": 0,
+        "carton_gross_weight_kg": 0,
+    }
     for s in skus:
-        s.setdefault("units_per_carton", 0)
-        s.setdefault("assembly_items", [])
-        s.setdefault("packaging_items", [])
-        s.setdefault("production_category", "")
-        s.setdefault("product_type", "")
+        for k, v in defaults.items():
+            s.setdefault(k, v)
     return skus
 
 
@@ -667,8 +684,25 @@ async def list_skus(_user=Depends(auth_dependency)):
 async def create_sku(payload: SKUCreate, _user=Depends(require_role("admin", "supervisor"))):
     if await db.skus.find_one({"code": payload.code}):
         raise HTTPException(status_code=409, detail="SKU code already exists")
-    doc = {
-        "id": new_id(),
+    doc = _sku_doc_from_payload(payload)
+    doc["id"] = new_id()
+    doc["created_at"] = now_iso()
+    await db.skus.insert_one(doc)
+    return strip_id(doc)
+
+
+@api.put("/skus/{sku_id}")
+async def update_sku(sku_id: str, payload: SKUCreate, _user=Depends(require_role("admin", "supervisor"))):
+    update_fields = _sku_doc_from_payload(payload)
+    res = await db.skus.update_one({"id": sku_id}, {"$set": update_fields})
+    if res.matched_count == 0:
+        raise HTTPException(status_code=404, detail="SKU not found")
+    return strip_id(await db.skus.find_one({"id": sku_id}))
+
+
+def _sku_doc_from_payload(payload: SKUCreate) -> dict:
+    """Build a Mongo-ready dict from an SKUCreate payload (used by create + update)."""
+    return {
         "code": payload.code.strip(),
         "name": payload.name.strip(),
         "collection": payload.collection or "",
@@ -677,36 +711,26 @@ async def create_sku(payload: SKUCreate, _user=Depends(require_role("admin", "su
         "production_category": payload.production_category or "",
         "product_type": payload.product_type or "",
         "units_per_carton": int(payload.units_per_carton or 0),
+        # Extended specs
+        "assigned_unique_code": (payload.assigned_unique_code or "").strip(),
+        "factory_code": (payload.factory_code or "").strip(),
+        "net_weight_grams": float(payload.net_weight_grams or 0),
+        "actual_ctc": (payload.actual_ctc or "").strip(),
+        "threading": (payload.threading or "").strip(),
+        "product_unit": (payload.product_unit or "Piece").strip() or "Piece",
+        # Primary packaging assignment
+        "hm_bag_code": (payload.hm_bag_code or "").strip().upper(),
+        "ld_polybag_code": (payload.ld_polybag_code or "").strip().upper(),
+        "inner_box_code": (payload.inner_box_code or "").strip().upper(),
+        "inner_box_quantity": int(payload.inner_box_quantity or 0),
+        "carton_code": (payload.carton_code or "").strip().upper(),
+        "carton_net_weight_kg": float(payload.carton_net_weight_kg or 0),
+        "carton_gross_weight_kg": float(payload.carton_gross_weight_kg or 0),
+        # Lists
         "bom": [b.model_dump() for b in payload.bom],
         "assembly_items": [b.model_dump() for b in payload.assembly_items],
         "packaging_items": [b.model_dump() for b in payload.packaging_items],
-        "created_at": now_iso(),
     }
-    await db.skus.insert_one(doc)
-    return strip_id(doc)
-
-
-@api.put("/skus/{sku_id}")
-async def update_sku(sku_id: str, payload: SKUCreate, _user=Depends(require_role("admin", "supervisor"))):
-    res = await db.skus.update_one(
-        {"id": sku_id},
-        {"$set": {
-            "code": payload.code.strip(),
-            "name": payload.name.strip(),
-            "collection": payload.collection or "",
-            "size": payload.size or "",
-            "finish": payload.finish or "",
-            "production_category": payload.production_category or "",
-            "product_type": payload.product_type or "",
-            "units_per_carton": int(payload.units_per_carton or 0),
-            "bom": [b.model_dump() for b in payload.bom],
-            "assembly_items": [b.model_dump() for b in payload.assembly_items],
-            "packaging_items": [b.model_dump() for b in payload.packaging_items],
-        }},
-    )
-    if res.matched_count == 0:
-        raise HTTPException(status_code=404, detail="SKU not found")
-    return strip_id(await db.skus.find_one({"id": sku_id}))
 
 
 @api.delete("/skus")
@@ -813,6 +837,28 @@ async def upload_sku_excel(
             continue
 
         existing = await db.skus.find_one({"code": sku_code})
+        # Extra spec fields (only overwrite if value present in file)
+        extra_fields = {}
+        for k in [
+            "assigned_unique_code", "factory_code", "actual_ctc", "threading",
+            "product_unit", "hm_bag_code", "ld_polybag_code", "inner_box_code", "carton_code",
+        ]:
+            v = (payload.get(k) or "").strip() if isinstance(payload.get(k), str) else payload.get(k)
+            if v:
+                extra_fields[k] = v
+        for k in ["net_weight_grams", "carton_net_weight_kg", "carton_gross_weight_kg"]:
+            v = payload.get(k)
+            if v not in (None, "", 0, 0.0):
+                try:
+                    extra_fields[k] = float(v)
+                except (TypeError, ValueError):
+                    pass
+        if payload.get("inner_box_quantity"):
+            try:
+                extra_fields["inner_box_quantity"] = int(float(payload["inner_box_quantity"]))
+            except (TypeError, ValueError):
+                pass
+
         if existing:
             # MERGE — only the sheets present in this file are merged; others kept untouched
             def merge_list(existing_list, new_list, id_key):
@@ -834,6 +880,7 @@ async def upload_sku_excel(
                 "bom": merge_list(existing.get("bom"), file_bom, "component_id"),
                 "assembly_items": merge_list(existing.get("assembly_items"), file_assembly, "component_id"),
                 "packaging_items": merge_list(existing.get("packaging_items"), file_packaging, "packaging_id"),
+                **extra_fields,
             }
             if client_doc:
                 update_fields["client_id"] = client_doc["id"]
@@ -859,6 +906,7 @@ async def upload_sku_excel(
                 "client_code": client_doc["code"] if client_doc else "",
                 "client_name": client_doc["name"] if client_doc else "",
                 "created_at": now_iso(),
+                **extra_fields,
             })
             created += 1
 

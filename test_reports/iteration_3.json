@@ -1,0 +1,41 @@
+{
+  "summary": "Backend: 15/15 tests passing (6 new + 9 regression). New tests cover the 12 SKU spec fields end-to-end — GET defaults for legacy SKUs, POST persistence, PUT field-level edit, 23-column template, full template re-upload (HER-DH-101 verified with UID/factory/CTC/threading/Pair/PKG-HMBAG-S/PKG-LDPB-M/PKG-INBOX-DH/PKG-CTN-20/9.5/10.2), and merge-mode (empty cells in uploaded sheet do NOT overwrite existing spec values). Frontend: UI flow passes end-to-end. New SKU dialog renders Identification, Specifications and Primary Packaging sections with all 14 new fields visible/editable. Product Unit dropdown lists Piece/Pair/Set. HM Bag/LD Polybag/Inner Box/Carton dropdowns are correctly filtered by Packaging Master type. Save persists all fields to API; reopening Edit reloads them correctly (round-trip verified for 13 fields). SKU table still shows Pcs/Carton and Items H·A·P breakdown correctly.",
+  "backend_issues": {
+    "critical": [],
+    "minor": []
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "New SKU dialog", "issues": ["Carton Net Weight (kg) and Carton Gross Weight (kg) inputs have no data-testid attribute — automated testing has to fall back to placeholder/index. Recommend adding `data-testid=\"sku-form-cnwt\"` and `sku-form-cgwt`."]},
+      {"screen": "New SKU dialog", "issues": ["React hydration warning: <span> cannot be a child of <option> — caused by code-instrumentation spans wrapping option text content. Cosmetic console-only warning, no functional impact."]}
+    ]
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_sku_extended_fields.py",
+    "/app/backend/tests/test_sku_packaging.py",
+    "/app/test_reports/pytest/sku_extended_fields.xml"
+  ],
+  "action_items": [
+    "(Optional) Add data-testid attributes to Carton Net Weight (kg) and Carton Gross Weight (kg) inputs (e.g. sku-form-cnwt / sku-form-cgwt) for more robust UI test coverage.",
+    "(Optional) Fix the <span> inside <option> hydration warning — likely the project's dev-instrumentation wrapping; not user code in SKUs.jsx itself."
+  ],
+  "critical_code_review_comments": [
+    "Backend SKU list normalization via setdefault (server.py list_skus) correctly fills 14 new fields for legacy docs — fixes the iteration-2 contract gap.",
+    "_sku_doc_from_payload uppercases packaging codes (.upper()) on create/update, but excel upload preserves them as-typed via extra_fields — consistent because Packaging codes are seeded uppercase, but worth aligning to one normalization rule across both paths.",
+    "Bulk upload merge logic for spec fields is correct: only non-empty/non-zero values are added to extra_fields, so empty cells preserve existing data (test_bulk_upload_merge_preserves_existing_spec PASSES).",
+    "PUT /api/skus/{id} requires the FULL SKUCreate payload (it $sets all fields including empty ones), so a partial edit from a stale client would clobber other fields. Frontend handles this by editing from the loaded SKU, but a PATCH endpoint with selective $set would be safer.",
+    "PackagingSelect (SKUs.jsx) gracefully falls back to all packagings when no type matches — good UX; confirmed via UI (each dropdown shows only its matching type when seeded data has one of each)."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_sku_extended_fields.py (new)"
+  ],
+  "success_rate": {"backend": "100% (15/15 incl. regression)", "frontend": "100% on tested flows"},
+  "test_credentials": "admin@prodflow.com / admin123",
+  "seed_data_creation": "Tests create transient TEST-SKU-EXT-*, TEST-SKU-PUT-*, TEST-MERGE-*, TUIE-* SKU records and clean them up via DELETE /api/skus/{id}. NO call to delete-all endpoint. Existing Packaging Master entries (PKG-HMBAG-S, PKG-LDPB-M, PKG-INBOX-DH, PKG-CTN-20, PKG-BWRAP) used as-is.",
+  "retest_needed": false,
+  "main_agent_can_self_test": true,
+  "context_for_next_testing_agent": "Run: REACT_APP_BACKEND_URL=$URL pytest /app/backend/tests/test_sku_extended_fields.py /app/backend/tests/test_sku_packaging.py -v. All 15 tests pass. UI round-trip for the 13 spec fields verified end-to-end (create → API persist → Edit reload). Two minor non-blocking nits: missing data-testid on the 2 carton-weight inputs, and a hydration warning span-in-option from dev instrumentation.",
+  "rca_of_the_issue": "No bugs encountered — implementation matches the PRD. Legacy-SKU contract gap from iteration-2 is now fixed via setdefault normalization in list_skus."
+}

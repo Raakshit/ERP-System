@@ -11,7 +11,20 @@ import { Plus, Trash2, Pencil, X, Upload, Download, Loader2, Search, ArrowUpDown
 import { toast } from "sonner";
 import { useAuth } from "@/context/AuthContext";
 
-const empty = { code: "", name: "", collection: "", size: "", finish: "", production_category: "", product_type: "", units_per_carton: 0, bom: [], assembly_items: [], packaging_items: [] };
+const empty = {
+  code: "", name: "", collection: "", size: "", finish: "",
+  production_category: "", product_type: "", units_per_carton: 0,
+  // Extended specs
+  assigned_unique_code: "", factory_code: "",
+  net_weight_grams: 0, actual_ctc: "", threading: "", product_unit: "Piece",
+  // Primary packaging
+  hm_bag_code: "", ld_polybag_code: "", inner_box_code: "", inner_box_quantity: 0,
+  carton_code: "", carton_net_weight_kg: 0, carton_gross_weight_kg: 0,
+  // Lists
+  bom: [], assembly_items: [], packaging_items: [],
+};
+
+const PRODUCT_UNITS = ["Piece", "Pair", "Set"];
 
 export default function SKUs() {
   const { user } = useAuth();
@@ -57,6 +70,19 @@ export default function SKUs() {
       production_category: s.production_category || "",
       product_type: s.product_type || "",
       units_per_carton: s.units_per_carton || 0,
+      assigned_unique_code: s.assigned_unique_code || "",
+      factory_code: s.factory_code || "",
+      net_weight_grams: s.net_weight_grams || 0,
+      actual_ctc: s.actual_ctc || "",
+      threading: s.threading || "",
+      product_unit: s.product_unit || "Piece",
+      hm_bag_code: s.hm_bag_code || "",
+      ld_polybag_code: s.ld_polybag_code || "",
+      inner_box_code: s.inner_box_code || "",
+      inner_box_quantity: s.inner_box_quantity || 0,
+      carton_code: s.carton_code || "",
+      carton_net_weight_kg: s.carton_net_weight_kg || 0,
+      carton_gross_weight_kg: s.carton_gross_weight_kg || 0,
       bom: (s.bom || []).map((b) => ({ ...b })),
       assembly_items: (s.assembly_items || []).map((b) => ({ ...b })),
       packaging_items: (s.packaging_items || []).map((b) => ({ ...b })),
@@ -121,6 +147,10 @@ export default function SKUs() {
       const payload = {
         ...form,
         units_per_carton: parseInt(form.units_per_carton, 10) || 0,
+        net_weight_grams: parseFloat(form.net_weight_grams) || 0,
+        inner_box_quantity: parseInt(form.inner_box_quantity, 10) || 0,
+        carton_net_weight_kg: parseFloat(form.carton_net_weight_kg) || 0,
+        carton_gross_weight_kg: parseFloat(form.carton_gross_weight_kg) || 0,
         bom: validBom,
         assembly_items: validAssembly,
         packaging_items: validPackaging,
@@ -472,68 +502,145 @@ export default function SKUs() {
       </Dialog>
 
       <Dialog open={open} onOpenChange={setOpen}>
-        <DialogContent className="rounded-none max-w-2xl max-h-[90vh] overflow-y-auto">
+        <DialogContent className="rounded-none max-w-3xl max-h-[92vh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle className="display font-bold tracking-tight">
               {editing ? "Edit SKU" : "New SKU"}
             </DialogTitle>
           </DialogHeader>
-          <div className="space-y-4">
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <Label className="mono text-[10px] uppercase tracking-widest">Code *</Label>
-                <Input data-testid="sku-form-code" value={form.code} onChange={(e) => setForm({ ...form, code: e.target.value })} className="mt-1 rounded-none" />
+          <div className="space-y-5">
+            {/* ───── IDENTIFICATION ───── */}
+            <FormSection title="Identification">
+              <div className="grid grid-cols-2 gap-3">
+                <Field label="Code *">
+                  <Input data-testid="sku-form-code" value={form.code} onChange={(e) => setForm({ ...form, code: e.target.value })} className="rounded-none" />
+                </Field>
+                <Field label="Name *">
+                  <Input data-testid="sku-form-name" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} className="rounded-none" />
+                </Field>
+                <Field label="Assigned Unique Code">
+                  <Input data-testid="sku-form-uid" value={form.assigned_unique_code} onChange={(e) => setForm({ ...form, assigned_unique_code: e.target.value })} className="rounded-none" placeholder="e.g. UID-DH-001" />
+                </Field>
+                <Field label="Factory Code">
+                  <Input data-testid="sku-form-factory" value={form.factory_code} onChange={(e) => setForm({ ...form, factory_code: e.target.value })} className="rounded-none" placeholder="e.g. FAC-DH-101" />
+                </Field>
+                <Field label="Production Category">
+                  <Input data-testid="sku-form-prod-cat" value={form.production_category} onChange={(e) => setForm({ ...form, production_category: e.target.value })} className="rounded-none" placeholder="e.g. Cast Brass · Stamped Steel" />
+                </Field>
+                <Field label="Product Type">
+                  <Input data-testid="sku-form-prod-type" value={form.product_type} onChange={(e) => setForm({ ...form, product_type: e.target.value })} className="rounded-none" placeholder="e.g. Door Handle · Cabinet Pull" />
+                </Field>
+                <Field label="Product Unit">
+                  <select
+                    data-testid="sku-form-product-unit"
+                    value={form.product_unit}
+                    onChange={(e) => setForm({ ...form, product_unit: e.target.value })}
+                    className="h-10 w-full border border-slate-300 rounded-none bg-white px-2 text-sm font-mono"
+                  >
+                    {PRODUCT_UNITS.map((u) => <option key={u} value={u}>{u}</option>)}
+                  </select>
+                </Field>
+                <Field label="Collection">
+                  <Input value={form.collection} onChange={(e) => setForm({ ...form, collection: e.target.value })} className="rounded-none" />
+                </Field>
               </div>
-              <div>
-                <Label className="mono text-[10px] uppercase tracking-widest">Name *</Label>
-                <Input data-testid="sku-form-name" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} className="mt-1 rounded-none" />
+            </FormSection>
+
+            {/* ───── SPECIFICATIONS ───── */}
+            <FormSection title="Specifications">
+              <div className="grid grid-cols-2 gap-3">
+                <Field label="Size">
+                  <Input value={form.size} onChange={(e) => setForm({ ...form, size: e.target.value })} className="rounded-none" />
+                </Field>
+                <Field label="Finish">
+                  <Input value={form.finish} onChange={(e) => setForm({ ...form, finish: e.target.value })} className="rounded-none" />
+                </Field>
+                <Field label="Net Weight (g)">
+                  <Input
+                    data-testid="sku-form-net-wt"
+                    type="number" step="0.01" min="0"
+                    value={form.net_weight_grams}
+                    onChange={(e) => setForm({ ...form, net_weight_grams: e.target.value })}
+                    className="rounded-none"
+                    placeholder="per single piece"
+                  />
+                </Field>
+                <Field label="Actual CTC">
+                  <Input
+                    data-testid="sku-form-ctc"
+                    value={form.actual_ctc}
+                    onChange={(e) => setForm({ ...form, actual_ctc: e.target.value })}
+                    className="rounded-none"
+                    placeholder="e.g. 96mm · 128mm"
+                  />
+                </Field>
+                <Field label="Threading" className="col-span-2">
+                  <Input
+                    data-testid="sku-form-threading"
+                    value={form.threading}
+                    onChange={(e) => setForm({ ...form, threading: e.target.value })}
+                    className="rounded-none"
+                    placeholder="e.g. M6 / M8 / BSP / —"
+                  />
+                </Field>
               </div>
-              <div>
-                <Label className="mono text-[10px] uppercase tracking-widest">Production Category</Label>
-                <Input
-                  data-testid="sku-form-prod-cat"
-                  value={form.production_category}
-                  onChange={(e) => setForm({ ...form, production_category: e.target.value })}
-                  className="mt-1 rounded-none"
-                  placeholder="e.g. Cast Brass · Stamped Steel"
-                />
+            </FormSection>
+
+            {/* ───── PRIMARY PACKAGING ───── */}
+            <FormSection title="Primary Packaging" subtitle="Standard packaging assigned to this SKU (referenced from Packaging Master)">
+              <div className="grid grid-cols-2 gap-3">
+                <Field label="HM Bag Code">
+                  <PackagingSelect testid="sku-form-hmbag" value={form.hm_bag_code} onChange={(v) => setForm({ ...form, hm_bag_code: v })} packagings={packagings} typeFilter="HM Bag" />
+                </Field>
+                <Field label="LD Polybag Code">
+                  <PackagingSelect testid="sku-form-ldpb" value={form.ld_polybag_code} onChange={(v) => setForm({ ...form, ld_polybag_code: v })} packagings={packagings} typeFilter="LD Polybag" />
+                </Field>
+                <Field label="Inner Box Code">
+                  <PackagingSelect testid="sku-form-inbox" value={form.inner_box_code} onChange={(v) => setForm({ ...form, inner_box_code: v })} packagings={packagings} typeFilter="Inner Box" />
+                </Field>
+                <Field label="Inner Box Quantity">
+                  <Input
+                    data-testid="sku-form-inbox-qty"
+                    type="number" min="0" step="1"
+                    value={form.inner_box_quantity}
+                    onChange={(e) => setForm({ ...form, inner_box_quantity: e.target.value })}
+                    className="rounded-none"
+                    placeholder="pcs per inner box"
+                  />
+                </Field>
+                <Field label="Carton Code">
+                  <PackagingSelect testid="sku-form-carton" value={form.carton_code} onChange={(v) => setForm({ ...form, carton_code: v })} packagings={packagings} typeFilter="Carton" />
+                </Field>
+                <Field label="Carton Quantity (pcs/carton)">
+                  <Input
+                    data-testid="sku-form-upc"
+                    type="number" min="0" step="1"
+                    value={form.units_per_carton}
+                    onChange={(e) => setForm({ ...form, units_per_carton: e.target.value })}
+                    className="rounded-none"
+                    placeholder="e.g. 20"
+                  />
+                </Field>
+                <Field label="Carton Net Weight (kg)">
+                  <Input
+                    data-testid="sku-form-cartnet"
+                    type="number" min="0" step="0.01"
+                    value={form.carton_net_weight_kg}
+                    onChange={(e) => setForm({ ...form, carton_net_weight_kg: e.target.value })}
+                    className="rounded-none"
+                  />
+                </Field>
+                <Field label="Carton Gross Weight (kg)">
+                  <Input
+                    data-testid="sku-form-cartgross"
+                    type="number" min="0" step="0.01"
+                    value={form.carton_gross_weight_kg}
+                    onChange={(e) => setForm({ ...form, carton_gross_weight_kg: e.target.value })}
+                    className="rounded-none"
+                  />
+                </Field>
               </div>
-              <div>
-                <Label className="mono text-[10px] uppercase tracking-widest">Product Type</Label>
-                <Input
-                  data-testid="sku-form-prod-type"
-                  value={form.product_type}
-                  onChange={(e) => setForm({ ...form, product_type: e.target.value })}
-                  className="mt-1 rounded-none"
-                  placeholder="e.g. Door Handle · Cabinet Pull · Knob"
-                />
-              </div>
-              <div>
-                <Label className="mono text-[10px] uppercase tracking-widest">Collection</Label>
-                <Input value={form.collection} onChange={(e) => setForm({ ...form, collection: e.target.value })} className="mt-1 rounded-none" />
-              </div>
-              <div>
-                <Label className="mono text-[10px] uppercase tracking-widest">Size</Label>
-                <Input value={form.size} onChange={(e) => setForm({ ...form, size: e.target.value })} className="mt-1 rounded-none" />
-              </div>
-              <div className="col-span-2">
-                <Label className="mono text-[10px] uppercase tracking-widest">Finish</Label>
-                <Input value={form.finish} onChange={(e) => setForm({ ...form, finish: e.target.value })} className="mt-1 rounded-none" />
-              </div>
-              <div className="col-span-2">
-                <Label className="mono text-[10px] uppercase tracking-widest">Units per Carton</Label>
-                <Input
-                  data-testid="sku-form-upc"
-                  type="number"
-                  min="0"
-                  step="1"
-                  value={form.units_per_carton}
-                  onChange={(e) => setForm({ ...form, units_per_carton: e.target.value })}
-                  className="mt-1 rounded-none"
-                  placeholder="e.g. 20 pieces per master carton"
-                />
-              </div>
-            </div>
+            </FormSection>
 
             {/* === HARDWARE BOM === */}
             <ItemsSection
@@ -567,11 +674,11 @@ export default function SKUs() {
               emptyText="Add assembly items (uses Component Master)."
             />
 
-            {/* === PACKAGING ITEMS === */}
+            {/* === PACKAGING ITEMS (extras) === */}
             <ItemsSection
               testid="packaging"
-              title="Packaging Items"
-              subtitle="HM Bag, LD Polybag, Inner Box, Carton, Bubble Wrap…"
+              title="Additional Packaging"
+              subtitle="Extras beyond Primary Packaging — bubble wrap, tape, labels, inserts…"
               items={form.packaging_items}
               onAdd={addPackaging}
               onRemove={removePackaging}
@@ -580,7 +687,7 @@ export default function SKUs() {
               options={packagings}
               optionLabel={(p) => `${p.code} · ${p.name}${p.type ? ` (${p.type})` : ""}`}
               valueKey="packaging_id"
-              emptyText="Add packaging materials from the Packaging Master."
+              emptyText="Add extra packaging materials (HM Bag/LD Polybag/Inner Box/Carton are set in Primary Packaging above)."
               accent="amber"
             />
           </div>
@@ -592,6 +699,52 @@ export default function SKUs() {
         </DialogContent>
       </Dialog>
     </div>
+  );
+}
+
+function FormSection({ title, subtitle, children }) {
+  return (
+    <div className="border border-slate-200 bg-slate-50/40 p-3">
+      <div className="mono text-[10px] uppercase tracking-[0.2em] text-slate-700 font-bold pb-2 mb-3 border-b border-slate-200">
+        {title}
+        {subtitle && <span className="ml-2 text-slate-500 normal-case tracking-normal font-normal">— {subtitle}</span>}
+      </div>
+      {children}
+    </div>
+  );
+}
+
+function Field({ label, children, className = "" }) {
+  return (
+    <div className={className}>
+      <Label className="mono text-[10px] uppercase tracking-widest text-slate-600">{label}</Label>
+      <div className="mt-1">{children}</div>
+    </div>
+  );
+}
+
+function PackagingSelect({ testid, value, onChange, packagings, typeFilter }) {
+  const filtered = typeFilter ? packagings.filter((p) => p.type === typeFilter) : packagings;
+  const showAll = filtered.length === 0 && packagings.length > 0;
+  const opts = showAll ? packagings : filtered;
+  return (
+    <select
+      data-testid={testid}
+      value={value || ""}
+      onChange={(e) => onChange(e.target.value)}
+      className="h-10 w-full border border-slate-300 rounded-none bg-white px-2 text-sm font-mono"
+    >
+      <option value="">
+        {packagings.length === 0
+          ? "Packaging Master is empty — add items first"
+          : showAll
+            ? `No "${typeFilter}" type — pick any…`
+            : "— Select —"}
+      </option>
+      {opts.map((p) => (
+        <option key={p.id} value={p.code}>{p.code} · {p.name}{p.size ? ` (${p.size})` : ""}</option>
+      ))}
+    </select>
   );
 }
 

@@ -116,9 +116,24 @@ SKU_COLUMN_ALIASES = {
     "finish": ["finish", "finishing"],
     "production_category": ["production category", "prod category", "production_category", "prod_category"],
     "product_type": ["product type", "type", "product_type"],
-    "units_per_carton": ["units per carton", "units/carton", "units_per_carton", "carton qty", "carton size", "pcs per carton"],
+    "units_per_carton": ["units per carton", "units/carton", "units_per_carton", "carton qty", "carton quantity", "carton size", "pcs per carton"],
     "component_code": ["component code", "component", "comp code", "comp_code", "component_code"],
     "qty_per_sku": ["qty per sku", "qty/sku", "qty_per_sku", "qty per unit", "quantity per sku", "component qty", "qty"],
+    # Extended specs
+    "assigned_unique_code": ["assigned unique code", "unique code", "uid", "assigned_unique_code"],
+    "factory_code": ["factory code", "factory_code", "factory ref", "factory part code"],
+    "net_weight_grams": ["net weight", "net wt", "net weight (g)", "net_weight_grams", "weight (g)", "weight"],
+    "actual_ctc": ["actual ctc", "ctc", "center to center", "actual_ctc"],
+    "threading": ["threading", "thread", "thread spec"],
+    "product_unit": ["product unit", "unit", "uom", "product_unit"],
+    # Primary packaging
+    "hm_bag_code": ["hm bag code", "hm bag", "hm_bag_code", "hm bag pkg"],
+    "ld_polybag_code": ["ld polybag code", "ld polybag", "lp polybag", "lp polybag code", "polybag code", "ld_polybag_code"],
+    "inner_box_code": ["inner box code", "inner box", "inner_box_code"],
+    "inner_box_quantity": ["inner box quantity", "inner box qty", "pcs per inner box", "inner_box_quantity"],
+    "carton_code": ["carton code", "master carton code", "carton_code"],
+    "carton_net_weight_kg": ["carton net weight", "carton net wt", "carton net weight (kg)", "carton_net_weight_kg"],
+    "carton_gross_weight_kg": ["carton gross weight", "carton gross wt", "carton gross weight (kg)", "carton_gross_weight_kg"],
 }
 
 
@@ -173,6 +188,20 @@ _COMPONENT_CODE_ALIASES = ["component code", "component", "comp code", "comp_cod
 _PACKAGING_CODE_ALIASES = ["packaging code", "packaging", "pack code", "pack_code", "packaging_code", "code", "item code"]
 
 
+def _safe_float(v) -> float:
+    try:
+        return float(v) if v not in (None, "") else 0.0
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def _safe_int(v) -> int:
+    try:
+        return int(float(v)) if v not in (None, "") else 0
+    except (TypeError, ValueError):
+        return 0
+
+
 def _parse_main_sku_sheet(ws) -> dict:
     rows_iter = ws.iter_rows(values_only=True)
     headers = next(rows_iter, None)
@@ -218,6 +247,20 @@ def _parse_main_sku_sheet(ws) -> dict:
                 "production_category": str(get("production_category")).strip(),
                 "product_type": str(get("product_type")).strip(),
                 "units_per_carton": upc,
+                # Extended specs
+                "assigned_unique_code": str(get("assigned_unique_code")).strip(),
+                "factory_code": str(get("factory_code")).strip(),
+                "net_weight_grams": _safe_float(get("net_weight_grams")),
+                "actual_ctc": str(get("actual_ctc")).strip(),
+                "threading": str(get("threading")).strip(),
+                "product_unit": str(get("product_unit")).strip(),
+                "hm_bag_code": str(get("hm_bag_code")).strip(),
+                "ld_polybag_code": str(get("ld_polybag_code")).strip(),
+                "inner_box_code": str(get("inner_box_code")).strip(),
+                "inner_box_quantity": _safe_int(get("inner_box_quantity")),
+                "carton_code": str(get("carton_code")).strip(),
+                "carton_net_weight_kg": _safe_float(get("carton_net_weight_kg")),
+                "carton_gross_weight_kg": _safe_float(get("carton_gross_weight_kg")),
                 "bom_rows": [],
                 "assembly_rows": [],
                 "packaging_rows": [],
@@ -300,18 +343,40 @@ def build_sku_sample_template() -> bytes:
     # Sheet 1: SKU Master (hardware BOM + SKU fields)
     ws = wb.active
     ws.title = "SKU Master"
-    headers = ["SKU Code", "SKU Name", "Collection", "Size", "Finish", "Production Category", "Product Type", "Units per Carton", "Component Code", "Qty per SKU"]
+    headers = [
+        "SKU Code", "SKU Name", "Assigned Unique Code", "Factory Code",
+        "Production Category", "Product Type", "Product Unit",
+        "Collection", "Size", "Finish",
+        "Net Weight (g)", "Actual CTC", "Threading",
+        "HM Bag Code", "LD Polybag Code",
+        "Inner Box Code", "Inner Box Quantity",
+        "Carton Code", "Units per Carton", "Carton Net Weight (kg)", "Carton Gross Weight (kg)",
+        "Component Code", "Qty per SKU",
+    ]
     ws.append(headers)
     sample_rows = [
-        ["HER-DH-101", "Heritage Door Handle", "Heritage", '6"', "Antique Brass", "Cast Brass", "Door Handle", 20, "CMP-PLT-DH", 1],
-        ["HER-DH-101", "Heritage Door Handle", "Heritage", '6"', "Antique Brass", "Cast Brass", "Door Handle", 20, "CMP-LVR-CP", 2],
-        ["HER-DH-101", "Heritage Door Handle", "Heritage", '6"', "Antique Brass", "Cast Brass", "Door Handle", 20, "CMP-BLT-M12", 4],
-        ["HER-CP-204", "Heritage Cabinet Pull", "Heritage", '4"', "Antique Brass", "Cast Brass", "Cabinet Pull", 50, "CMP-LVR-CP", 1],
+        ["HER-DH-101", "Heritage Door Handle", "UID-DH-001", "FAC-DH-101",
+         "Cast Brass", "Door Handle", "Pair", "Heritage", '6"', "Antique Brass",
+         420, "96mm", "M6",
+         "PKG-HMBAG-S", "PKG-LDPB-M", "PKG-INBOX-DH", 1,
+         "PKG-CTN-20", 20, 9.5, 10.2,
+         "CMP-PLT-DH", 1],
+        ["HER-DH-101", "Heritage Door Handle", "", "", "", "", "",
+         "", "", "", "", "", "", "", "", "", "", "", "", "", "",
+         "CMP-LVR-CP", 2],
+        ["HER-CP-204", "Heritage Cabinet Pull", "UID-CP-204", "FAC-CP-204",
+         "Cast Brass", "Cabinet Pull", "Piece", "Heritage", '4"', "Antique Brass",
+         180, "128mm", "M4",
+         "PKG-HMBAG-S", "", "PKG-INBOX-DH", 4,
+         "PKG-CTN-20", 50, 11.0, 12.4,
+         "CMP-LVR-CP", 1],
     ]
     for r in sample_rows:
         ws.append(r)
-    for i, w in enumerate([16, 26, 16, 10, 18, 18, 18, 14, 16, 12], start=1):
-        ws.column_dimensions[chr(64 + i)].width = w
+    widths = [16, 26, 18, 16, 18, 18, 12, 16, 10, 18, 13, 12, 12, 16, 16, 16, 14, 16, 14, 18, 20, 16, 12]
+    for i, w in enumerate(widths, start=1):
+        col_letter = openpyxl.utils.get_column_letter(i)
+        ws.column_dimensions[col_letter].width = w
 
     # Sheet 2: Assembly Items
     asy = wb.create_sheet("Assembly Items")
@@ -322,25 +387,29 @@ def build_sku_sample_template() -> bytes:
     for i, w in enumerate([16, 22, 14], start=1):
         asy.column_dimensions[chr(64 + i)].width = w
 
-    # Sheet 3: Packaging Items
+    # Sheet 3: Packaging Items (extras not covered by the primary packaging fields above)
     pkg = wb.create_sheet("Packaging Items")
     pkg.append(["SKU Code", "Packaging Code", "Qty per SKU"])
-    pkg.append(["HER-DH-101", "PKG-HMBAG-S", 1])
-    pkg.append(["HER-DH-101", "PKG-INBOX-DH", 1])
-    pkg.append(["HER-DH-101", "PKG-CTN-20", 0.05])
-    pkg.append(["HER-CP-204", "PKG-LDPB-S", 1])
+    pkg.append(["HER-DH-101", "PKG-BWRAP", 0.2])
+    pkg.append(["HER-CP-204", "PKG-BWRAP", 0.1])
     for i, w in enumerate([16, 22, 14], start=1):
         pkg.column_dimensions[chr(64 + i)].width = w
 
     # Instructions
     note_ws = wb.create_sheet("Instructions")
-    note_ws.append(["SHEET 1 — SKU Master: One row = one Hardware BOM line. Repeat the SKU Code for each hardware component."])
-    note_ws.append(["SHEET 2 — Assembly Items: assembly screws, washers, springs etc. — one row per (SKU, Component)."])
-    note_ws.append(["SHEET 3 — Packaging Items: HM Bag, LD Polybag, Inner Box, Carton — references the Packaging Master (not Components)."])
-    note_ws.append(["Component Codes MUST already exist in Component Master. Packaging Codes MUST already exist in Packaging Master."])
-    note_ws.append(["MERGE BEHAVIOUR: For existing SKU Codes, each section is MERGED — duplicate item rows are replaced with the new qty; existing items not referenced in the file are PRESERVED."])
-    note_ws.append(["Units per Carton: enter once on the first row for each SKU (used for shipping/packing plans)."])
-    note_ws.column_dimensions["A"].width = 110
+    instructions = [
+        ["SHEET 1 — SKU Master: One row = one Hardware BOM line. Repeat the SKU Code for each hardware component. Fill SKU-level fields (Assigned Unique Code, Factory Code, Net Weight, CTC, Threading, packaging codes etc.) on the FIRST row of each SKU — subsequent rows for the same SKU can leave them blank."],
+        ["SHEET 2 — Assembly Items: assembly screws, washers, springs — one row per (SKU, Component)."],
+        ["SHEET 3 — Packaging Items: ADDITIONAL packaging (e.g. bubble wrap, tape, labels). The PRIMARY packaging — HM Bag / LD Polybag / Inner Box / Carton — is set via the SKU Master sheet columns directly."],
+        ["Component Codes MUST already exist in Component Master. Packaging Codes (including HM Bag / LD Polybag / Inner Box / Carton) MUST already exist in Packaging Master."],
+        ["Product Unit must be one of: Piece · Pair · Set"],
+        ["Inner Box Quantity = pieces per inner box. Units per Carton = pieces per master carton."],
+        ["Net Weight is per single piece in grams. Carton Net/Gross Weight are per full master carton in kilograms."],
+        ["MERGE BEHAVIOUR: For existing SKU Codes, each section is MERGED — duplicate item rows are replaced; existing items not in the file are PRESERVED. Empty SKU-level cells will not overwrite existing values."],
+    ]
+    for row in instructions:
+        note_ws.append(row)
+    note_ws.column_dimensions["A"].width = 120
 
     buf = io.BytesIO()
     wb.save(buf)
