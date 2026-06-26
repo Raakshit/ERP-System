@@ -5,7 +5,6 @@ import {
   LayoutDashboard,
   FileSpreadsheet,
   Package,
-  PackageOpen,
   Wrench,
   Building2,
   Palette,
@@ -30,9 +29,8 @@ const NAV_SECTIONS = [
     label: "Master Data",
     items: [
       { to: "/clients", label: "Clients", icon: Building2, roles: ["admin", "supervisor", "manager"] },
-      { to: "/skus", label: "SKU Master", icon: Package, roles: ["admin", "supervisor", "manager"] },
+      { to: "/skus", label: "SKU Attributes", icon: Package, roles: ["admin", "supervisor", "manager"] },
       { to: "/components", label: "Components", icon: Wrench, roles: ["admin", "supervisor", "manager"] },
-      { to: "/packagings", label: "Packaging", icon: PackageOpen, roles: ["admin", "supervisor", "manager"] },
       { to: "/finishes", label: "Finishes", icon: Palette, roles: ["admin", "supervisor", "manager"] },
     ],
   },

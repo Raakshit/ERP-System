@@ -8,49 +8,92 @@ import { Card } from "@/components/ui/card";
 import {
   Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger, DialogFooter,
 } from "@/components/ui/dialog";
-import { Plus, Trash2, Pencil, Upload, Image as ImageIcon, Download, Loader2 } from "lucide-react";
+import { Plus, Trash2, Pencil, Upload, Image as ImageIcon, Download, Loader2, Settings } from "lucide-react";
 import { toast } from "sonner";
 import { useAuth } from "@/context/AuthContext";
 import AuthImage from "@/components/AuthImage";
 import { COMPONENT_CATEGORIES } from "@/lib/constants";
 
-const empty = { code: "", name: "", description: "", category: "Hardware Items" };
+const emptyForm = {
+  code: "", name: "", description: "",
+  category: "Hardware", subtype: "",
+  material: "", weight_kg: 0, length_mm: 0, width_mm: 0, height_mm: 0,
+  attributes: {},
+};
 
 export default function Components() {
   const { user } = useAuth();
   const canEdit = ["admin", "supervisor"].includes(user?.role);
   const [items, setItems] = useState([]);
+  const [subtypes, setSubtypes] = useState([]);
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState(null);
-  const [form, setForm] = useState(empty);
+  const [form, setForm] = useState(emptyForm);
+  const [step, setStep] = useState(1); // 1 = category, 2 = subtype (if needed), 3 = full form
   const fileInputs = useRef({});
   const [uploadOpen, setUploadOpen] = useState(false);
   const [uploadFile, setUploadFile] = useState(null);
   const [uploading, setUploading] = useState(false);
   const [uploadResult, setUploadResult] = useState(null);
   const [filter, setFilter] = useState("All");
+  const [subtypesOpen, setSubtypesOpen] = useState(false);
 
   const load = async () => {
-    const { data } = await api.get("/components");
-    setItems(data);
+    const [c, s] = await Promise.all([
+      api.get("/components"),
+      api.get("/component-subtypes"),
+    ]);
+    setItems(c.data);
+    setSubtypes(s.data);
   };
   useEffect(() => { load(); }, []);
 
-  const startCreate = () => { setEditing(null); setForm({ ...empty, category: filter !== "All" ? filter : "Hardware Items" }); setOpen(true); };
-  const startEdit = (c) => {
-    setEditing(c);
-    setForm({ code: c.code, name: c.name, description: c.description || "", category: c.category || "Hardware Items" });
+  const startCreate = () => {
+    setEditing(null);
+    setForm({ ...emptyForm, category: filter !== "All" ? filter : "Hardware" });
+    setStep(1);
     setOpen(true);
   };
+  const startEdit = (c) => {
+    setEditing(c);
+    setForm({
+      code: c.code, name: c.name, description: c.description || "",
+      category: c.category || "Hardware",
+      subtype: c.subtype || "",
+      material: c.material || "",
+      weight_kg: c.weight_kg || 0,
+      length_mm: c.length_mm || 0,
+      width_mm: c.width_mm || 0,
+      height_mm: c.height_mm || 0,
+      attributes: c.attributes || {},
+    });
+    setStep(3);
+    setOpen(true);
+  };
+
+  // Subtype helpers
+  const subtypesForCategory = (cat) => subtypes.filter((s) => s.category === cat);
+  const subtypeFields = (() => {
+    if (form.category === "Hardware") return [];
+    const found = subtypes.find((s) => s.category === form.category && s.name === form.subtype);
+    return found?.fields || [];
+  })();
 
   const save = async () => {
     try {
       if (!form.code || !form.name) { toast.error("Code and name required"); return; }
+      const payload = {
+        ...form,
+        weight_kg: parseFloat(form.weight_kg) || 0,
+        length_mm: parseFloat(form.length_mm) || 0,
+        width_mm: parseFloat(form.width_mm) || 0,
+        height_mm: parseFloat(form.height_mm) || 0,
+      };
       if (editing) {
-        await api.put(`/components/${editing.id}`, form);
+        await api.put(`/components/${editing.id}`, payload);
         toast.success("Component updated");
       } else {
-        await api.post("/components", form);
+        await api.post("/components", payload);
         toast.success("Component created");
       }
       setOpen(false);
@@ -251,44 +294,190 @@ export default function Components() {
       </div>
 
       <Dialog open={open} onOpenChange={setOpen}>
-        <DialogContent className="rounded-none max-w-md">
+        <DialogContent className="rounded-none max-w-lg max-h-[92vh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle className="display font-bold tracking-tight">
-              {editing ? "Edit Component" : "New Component"}
+              {editing ? "Edit Component" : `New Component${step > 1 ? ` — ${form.category}` : ""}${form.subtype && step > 2 ? ` · ${form.subtype}` : ""}`}
             </DialogTitle>
           </DialogHeader>
-          <div className="space-y-3">
-            <div>
-              <Label className="mono text-[10px] uppercase tracking-widest">Code *</Label>
-              <Input data-testid="comp-form-code" value={form.code} onChange={(e) => setForm({ ...form, code: e.target.value })} className="mt-1 rounded-none" />
+
+          {/* STEP 1 — Pick category */}
+          {step === 1 && (
+            <div className="space-y-3">
+              <div className="mono text-[10px] uppercase tracking-widest text-slate-500">Step 1 of {form.category === "Hardware" ? "2" : "3"} — Component Type</div>
+              <div className="grid grid-cols-2 gap-3">
+                {COMPONENT_CATEGORIES.map((cat) => (
+                  <button
+                    key={cat}
+                    data-testid={`comp-cat-${cat.toLowerCase()}`}
+                    onClick={() => setForm({ ...form, category: cat, subtype: "", attributes: {} })}
+                    className={`border p-4 text-left transition-colors ${
+                      form.category === cat
+                        ? "border-[#0052CC] bg-blue-50 ring-2 ring-[#0052CC]/20"
+                        : "border-slate-300 hover:bg-slate-50"
+                    }`}
+                  >
+                    <div className="display font-bold text-slate-900">{cat}</div>
+                    <div className="text-xs text-slate-500 mt-1">
+                      {cat === "Hardware" && "Cast/forged/machined parts"}
+                      {cat === "Assembly" && "Washers, springs, circlips, pins…"}
+                      {cat === "Fasteners" && "Screws, bolts, nuts"}
+                      {cat === "Packaging" && "HM Bag, polybag, inner box, carton…"}
+                    </div>
+                  </button>
+                ))}
+              </div>
+              <DialogFooter>
+                <Button onClick={() => setStep(form.category === "Hardware" ? 3 : 2)} data-testid="comp-step1-next" className="rounded-none bg-[#0052CC] hover:bg-[#0043A6] w-full h-11">
+                  Continue →
+                </Button>
+              </DialogFooter>
             </div>
-            <div>
-              <Label className="mono text-[10px] uppercase tracking-widest">Name *</Label>
-              <Input data-testid="comp-form-name" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} className="mt-1 rounded-none" />
+          )}
+
+          {/* STEP 2 — Pick subtype (Assembly / Fasteners / Packaging only) */}
+          {step === 2 && (
+            <div className="space-y-3">
+              <div className="flex items-center justify-between">
+                <div className="mono text-[10px] uppercase tracking-widest text-slate-500">Step 2 of 3 — {form.category} Type</div>
+                <button
+                  data-testid="comp-manage-subtypes"
+                  onClick={() => setSubtypesOpen(true)}
+                  className="mono text-[10px] uppercase tracking-widest text-slate-500 hover:text-[#0052CC] inline-flex items-center gap-1"
+                >
+                  <Settings className="h-3 w-3" /> Manage Subtypes
+                </button>
+              </div>
+              <div className="grid grid-cols-2 gap-2 max-h-96 overflow-y-auto">
+                {subtypesForCategory(form.category).map((s) => (
+                  <button
+                    key={s.id}
+                    data-testid={`comp-subtype-${s.name.replace(/\s+/g, "-").toLowerCase()}`}
+                    onClick={() => setForm({ ...form, subtype: s.name })}
+                    className={`border p-3 text-left transition-colors ${
+                      form.subtype === s.name
+                        ? "border-[#0052CC] bg-blue-50 ring-2 ring-[#0052CC]/20"
+                        : "border-slate-300 hover:bg-slate-50"
+                    }`}
+                  >
+                    <div className="display font-bold text-sm text-slate-900">{s.name}</div>
+                    <div className="text-[10px] text-slate-500 mt-1 mono">
+                      {s.fields.length} field{s.fields.length !== 1 ? "s" : ""}
+                    </div>
+                  </button>
+                ))}
+                {subtypesForCategory(form.category).length === 0 && (
+                  <div className="col-span-2 text-sm text-slate-500 text-center py-6 mono">
+                    No subtypes yet. Click &quot;Manage Subtypes&quot; to add one.
+                  </div>
+                )}
+              </div>
+              <DialogFooter className="gap-2">
+                <Button onClick={() => setStep(1)} variant="outline" className="rounded-none flex-1 h-11">← Back</Button>
+                <Button
+                  onClick={() => setStep(3)}
+                  disabled={!form.subtype}
+                  data-testid="comp-step2-next"
+                  className="rounded-none bg-[#0052CC] hover:bg-[#0043A6] flex-1 h-11"
+                >
+                  Continue →
+                </Button>
+              </DialogFooter>
             </div>
-            <div>
-              <Label className="mono text-[10px] uppercase tracking-widest">Category *</Label>
-              <select
-                data-testid="comp-form-category"
-                value={form.category}
-                onChange={(e) => setForm({ ...form, category: e.target.value })}
-                className="mt-1 w-full h-10 border border-slate-300 rounded-none bg-white px-2 text-sm font-mono"
-              >
-                {COMPONENT_CATEGORIES.map((c) => <option key={c} value={c}>{c}</option>)}
-              </select>
+          )}
+
+          {/* STEP 3 — Fill details */}
+          {step === 3 && (
+            <div className="space-y-3">
+              <div className="mono text-[10px] uppercase tracking-widest text-slate-500">
+                {editing ? "Edit Details" : `Step ${form.category === "Hardware" ? "2 of 2" : "3 of 3"} — Details`}
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <Label className="mono text-[10px] uppercase tracking-widest">Code *</Label>
+                  <Input data-testid="comp-form-code" value={form.code} onChange={(e) => setForm({ ...form, code: e.target.value })} className="mt-1 rounded-none" />
+                </div>
+                <div>
+                  <Label className="mono text-[10px] uppercase tracking-widest">Name *</Label>
+                  <Input data-testid="comp-form-name" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} className="mt-1 rounded-none" />
+                </div>
+                {form.category === "Hardware" ? (
+                  <>
+                    <div>
+                      <Label className="mono text-[10px] uppercase tracking-widest">Material</Label>
+                      <Input value={form.material} onChange={(e) => setForm({ ...form, material: e.target.value })} className="mt-1 rounded-none" placeholder="e.g. Brass / Steel" />
+                    </div>
+                    <div>
+                      <Label className="mono text-[10px] uppercase tracking-widest">Weight (kg)</Label>
+                      <Input type="number" step="0.001" value={form.weight_kg} onChange={(e) => setForm({ ...form, weight_kg: e.target.value })} className="mt-1 rounded-none" />
+                    </div>
+                    <div>
+                      <Label className="mono text-[10px] uppercase tracking-widest">Length (mm)</Label>
+                      <Input type="number" step="0.1" value={form.length_mm} onChange={(e) => setForm({ ...form, length_mm: e.target.value })} className="mt-1 rounded-none" />
+                    </div>
+                    <div>
+                      <Label className="mono text-[10px] uppercase tracking-widest">Width (mm)</Label>
+                      <Input type="number" step="0.1" value={form.width_mm} onChange={(e) => setForm({ ...form, width_mm: e.target.value })} className="mt-1 rounded-none" />
+                    </div>
+                    <div className="col-span-2">
+                      <Label className="mono text-[10px] uppercase tracking-widest">Height (mm)</Label>
+                      <Input type="number" step="0.1" value={form.height_mm} onChange={(e) => setForm({ ...form, height_mm: e.target.value })} className="mt-1 rounded-none" />
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    {/* Weight field — useful for Packaging gross weight calculation */}
+                    {form.category === "Packaging" && (
+                      <div className="col-span-2">
+                        <Label className="mono text-[10px] uppercase tracking-widest">Weight per Unit (kg)</Label>
+                        <Input data-testid="comp-form-weight" type="number" step="0.001" value={form.weight_kg} onChange={(e) => setForm({ ...form, weight_kg: e.target.value })} className="mt-1 rounded-none" placeholder="used for carton gross weight auto-calc" />
+                      </div>
+                    )}
+                    {/* Dynamic fields from subtype schema */}
+                    {subtypeFields.map((f) => (
+                      <div key={f.key} className={subtypeFields.length === 1 ? "col-span-2" : ""}>
+                        <Label className="mono text-[10px] uppercase tracking-widest">{f.label}</Label>
+                        <Input
+                          data-testid={`comp-form-attr-${f.key}`}
+                          type={f.type === "number" ? "number" : "text"}
+                          step={f.type === "number" ? "any" : undefined}
+                          value={form.attributes[f.key] ?? ""}
+                          onChange={(e) => setForm({ ...form, attributes: { ...form.attributes, [f.key]: e.target.value } })}
+                          className="mt-1 rounded-none"
+                        />
+                      </div>
+                    ))}
+                  </>
+                )}
+                <div className="col-span-2">
+                  <Label className="mono text-[10px] uppercase tracking-widest">Description</Label>
+                  <Textarea value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} className="mt-1 rounded-none" rows={2} />
+                </div>
+              </div>
+              <DialogFooter className="gap-2">
+                {!editing && (
+                  <Button onClick={() => setStep(form.category === "Hardware" ? 1 : 2)} variant="outline" className="rounded-none flex-1 h-11">← Back</Button>
+                )}
+                <Button onClick={save} data-testid="comp-form-save" className="rounded-none bg-[#0052CC] hover:bg-[#0043A6] flex-1 h-11">
+                  {editing ? "Save Changes" : "Create Component"}
+                </Button>
+              </DialogFooter>
             </div>
-            <div>
-              <Label className="mono text-[10px] uppercase tracking-widest">Description</Label>
-              <Textarea value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} className="mt-1 rounded-none" rows={3} />
-            </div>
-          </div>
-          <DialogFooter>
-            <Button onClick={save} data-testid="comp-form-save" className="rounded-none bg-[#0052CC] hover:bg-[#0043A6] w-full h-11">
-              {editing ? "Save Changes" : "Create"}
-            </Button>
-          </DialogFooter>
+          )}
         </DialogContent>
       </Dialog>
+
+      <SubtypesDialog
+        open={subtypesOpen}
+        onOpenChange={setSubtypesOpen}
+        category={form.category}
+        subtypes={subtypes}
+        onChange={async () => {
+          const { data } = await api.get("/component-subtypes");
+          setSubtypes(data);
+        }}
+        canEdit={canEdit}
+      />
 
       <Dialog open={uploadOpen} onOpenChange={setUploadOpen}>
         <DialogContent className="rounded-none max-w-lg">
@@ -341,5 +530,158 @@ export default function Components() {
         </DialogContent>
       </Dialog>
     </div>
+  );
+}
+
+// ─────────────────────────────────────────────────────────────
+// SubtypesDialog: manage subtypes (add/delete) for a category
+// ─────────────────────────────────────────────────────────────
+function SubtypesDialog({ open, onOpenChange, category, subtypes, onChange, canEdit }) {
+  const [newName, setNewName] = useState("");
+  const [newFields, setNewFields] = useState([{ key: "", label: "", type: "text" }]);
+
+  const cleanFields = () => newFields
+    .map((f) => ({ key: (f.key || "").trim(), label: (f.label || "").trim(), type: f.type || "text" }))
+    .filter((f) => f.key && f.label);
+
+  const create = async () => {
+    if (!newName.trim()) { toast.error("Name required"); return; }
+    try {
+      await api.post("/component-subtypes", {
+        category, name: newName.trim(), fields: cleanFields(),
+      });
+      toast.success(`Created ${category} subtype "${newName}"`);
+      setNewName("");
+      setNewFields([{ key: "", label: "", type: "text" }]);
+      onChange();
+    } catch (e) {
+      toast.error(e.response?.data?.detail || "Failed to create subtype");
+    }
+  };
+
+  const remove = async (id, name) => {
+    if (!confirm(`Delete subtype "${name}"? Components using it will keep their data.`)) return;
+    try {
+      await api.delete(`/component-subtypes/${id}`);
+      toast.success("Subtype deleted");
+      onChange();
+    } catch (e) {
+      toast.error(e.response?.data?.detail || "Delete failed");
+    }
+  };
+
+  const list = subtypes.filter((s) => s.category === category);
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="rounded-none max-w-2xl max-h-[92vh] overflow-y-auto">
+        <DialogHeader>
+          <DialogTitle className="display font-bold tracking-tight">
+            Manage {category} Subtypes
+          </DialogTitle>
+        </DialogHeader>
+        <div className="space-y-5">
+          <div>
+            <div className="mono text-[10px] uppercase tracking-widest text-slate-500 mb-2">Existing</div>
+            {list.length === 0 ? (
+              <div className="text-sm text-slate-500 mono py-3">No subtypes yet.</div>
+            ) : (
+              <div className="space-y-1">
+                {list.map((s) => (
+                  <div key={s.id} className="flex items-center justify-between border border-slate-200 px-3 py-2" data-testid={`subtype-row-${s.name.replace(/\s+/g, "-").toLowerCase()}`}>
+                    <div>
+                      <div className="font-bold text-slate-900 text-sm">{s.name}</div>
+                      <div className="text-[10px] text-slate-500 mono">{s.fields.map((f) => f.label).join(" · ") || "no fields"}</div>
+                    </div>
+                    {canEdit && (
+                      <button data-testid={`subtype-delete-${s.name.replace(/\s+/g, "-").toLowerCase()}`} onClick={() => remove(s.id, s.name)} className="p-1.5 text-slate-400 hover:text-red-600">
+                        <Trash2 className="h-4 w-4" />
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {canEdit && (
+            <div className="border-t border-slate-200 pt-4">
+              <div className="mono text-[10px] uppercase tracking-widest text-slate-700 font-bold mb-2">Add new subtype</div>
+              <div className="space-y-3">
+                <div>
+                  <Label className="mono text-[10px] uppercase tracking-widest">Name</Label>
+                  <Input
+                    data-testid="new-subtype-name"
+                    value={newName}
+                    onChange={(e) => setNewName(e.target.value)}
+                    className="mt-1 rounded-none"
+                    placeholder={category === "Packaging" ? "e.g. Cellophane Sleeve" : category === "Fasteners" ? "e.g. Self-tapping Screw" : "e.g. Lock Washer"}
+                  />
+                </div>
+                <div>
+                  <Label className="mono text-[10px] uppercase tracking-widest mb-1 block">Fields</Label>
+                  <div className="space-y-2">
+                    {newFields.map((f, i) => (
+                      <div key={i} className="grid grid-cols-12 gap-2 items-center">
+                        <Input
+                          placeholder="key (snake_case)"
+                          value={f.key}
+                          onChange={(e) => {
+                            const arr = [...newFields];
+                            arr[i].key = e.target.value;
+                            setNewFields(arr);
+                          }}
+                          className="col-span-4 rounded-none mono text-xs"
+                        />
+                        <Input
+                          placeholder="Label (display name)"
+                          value={f.label}
+                          onChange={(e) => {
+                            const arr = [...newFields];
+                            arr[i].label = e.target.value;
+                            setNewFields(arr);
+                          }}
+                          className="col-span-5 rounded-none text-xs"
+                        />
+                        <select
+                          value={f.type}
+                          onChange={(e) => {
+                            const arr = [...newFields];
+                            arr[i].type = e.target.value;
+                            setNewFields(arr);
+                          }}
+                          className="col-span-2 h-10 border border-slate-300 rounded-none bg-white px-2 text-xs font-mono"
+                        >
+                          <option value="text">text</option>
+                          <option value="number">number</option>
+                        </select>
+                        <button
+                          onClick={() => setNewFields(newFields.filter((_, idx) => idx !== i))}
+                          className="col-span-1 p-1 text-slate-400 hover:text-red-600"
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </button>
+                      </div>
+                    ))}
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => setNewFields([...newFields, { key: "", label: "", type: "text" }])}
+                      className="rounded-none"
+                    >
+                      <Plus className="h-3 w-3 mr-1" /> Add Field
+                    </Button>
+                  </div>
+                </div>
+                <Button onClick={create} data-testid="create-subtype-btn" className="rounded-none bg-[#0052CC] hover:bg-[#0043A6] w-full h-10">
+                  Create Subtype
+                </Button>
+              </div>
+            </div>
+          )}
+        </div>
+      </DialogContent>
+    </Dialog>
   );
 }

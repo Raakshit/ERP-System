@@ -40,12 +40,24 @@ class UserPublic(UserBase):
     created_at: str
 
 
+COMPONENT_CATEGORIES = ["Hardware", "Assembly", "Fasteners", "Packaging"]
+
+
 # ---------------- COMPONENT ----------------
 class ComponentBase(BaseModel):
     code: str
     name: str
     description: Optional[str] = ""
-    category: Optional[str] = ""
+    category: Optional[str] = "Hardware"        # Hardware | Assembly | Fasteners | Packaging
+    subtype: Optional[str] = ""                 # e.g. "Washer", "Wood Screw", "HM Bag"
+    # Common dimensional / weight fields (mainly Hardware but reusable)
+    material: Optional[str] = ""
+    weight_kg: Optional[float] = 0
+    length_mm: Optional[float] = 0
+    width_mm: Optional[float] = 0
+    height_mm: Optional[float] = 0
+    # Free-form subtype-specific fields (used for Assembly/Fasteners/Packaging)
+    attributes: dict = Field(default_factory=dict)
 
 
 class ComponentCreate(ComponentBase):
@@ -57,6 +69,24 @@ class Component(ComponentBase):
     id: str = Field(default_factory=new_id)
     primary_photo: Optional[str] = None
     training_photos: List[str] = Field(default_factory=list)
+    created_at: str = Field(default_factory=now_iso)
+
+
+# ---------------- COMPONENT SUBTYPE (registry) ----------------
+class ComponentSubtypeBase(BaseModel):
+    category: str        # Assembly | Fasteners | Packaging (Hardware uses no subtype)
+    name: str            # e.g. "Washer"
+    fields: List[dict] = Field(default_factory=list)
+    # fields[*] = {"key":"size","label":"Size","type":"text"|"number"}
+
+
+class ComponentSubtypeCreate(ComponentSubtypeBase):
+    pass
+
+
+class ComponentSubtype(ComponentSubtypeBase):
+    model_config = ConfigDict(extra="ignore")
+    id: str = Field(default_factory=new_id)
     created_at: str = Field(default_factory=now_iso)
 
 
@@ -90,13 +120,6 @@ class BOMItem(BaseModel):
     qty_per_sku: float
 
 
-class PackagingBOMItem(BaseModel):
-    packaging_id: str
-    packaging_code: str
-    packaging_name: str
-    qty_per_sku: float
-
-
 class SKUBase(BaseModel):
     code: str
     name: str
@@ -127,7 +150,8 @@ class SKUBase(BaseModel):
 class SKUCreate(SKUBase):
     bom: List[BOMItem] = Field(default_factory=list)
     assembly_items: List[BOMItem] = Field(default_factory=list)
-    packaging_items: List[PackagingBOMItem] = Field(default_factory=list)
+    fasteners_items: List[BOMItem] = Field(default_factory=list)
+    packaging_items: List[BOMItem] = Field(default_factory=list)
 
 
 class SKU(SKUBase):
@@ -135,7 +159,8 @@ class SKU(SKUBase):
     id: str = Field(default_factory=new_id)
     bom: List[BOMItem] = Field(default_factory=list)
     assembly_items: List[BOMItem] = Field(default_factory=list)
-    packaging_items: List[PackagingBOMItem] = Field(default_factory=list)
+    fasteners_items: List[BOMItem] = Field(default_factory=list)
+    packaging_items: List[BOMItem] = Field(default_factory=list)
     created_at: str = Field(default_factory=now_iso)
 
 

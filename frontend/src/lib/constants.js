@@ -1,7 +1,7 @@
-// Shared constants
-
+// Shared frontend constants
 export const COMPONENT_CATEGORIES = [
-  "Hardware Items",
-  "Assembly Items",
-  "Packing Items",
+  "Hardware",
+  "Assembly",
+  "Fasteners",
+  "Packaging",
 ];

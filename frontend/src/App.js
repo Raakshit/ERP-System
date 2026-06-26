@@ -14,7 +14,6 @@ import SKUs from "@/pages/SKUs";
 import Components from "@/pages/Components";
 import Clients from "@/pages/Clients";
 import Finishes from "@/pages/Finishes";
-import Packagings from "@/pages/Packagings";
 import Users from "@/pages/Users";
 import Scanner from "@/pages/Scanner";
 
@@ -52,7 +51,6 @@ function App() {
             <Route path="components" element={<Components />} />
             <Route path="clients" element={<Clients />} />
             <Route path="finishes" element={<Finishes />} />
-            <Route path="packagings" element={<Packagings />} />
             <Route
               path="users"
               element={

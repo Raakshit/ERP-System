@@ -172,8 +172,9 @@ def parse_sku_excel(file_bytes: bytes) -> dict:
 
     attrs_ws = find_sheet("sku attributes", "attributes", "sku attrs", "sku info", "metadata")
     hardware_ws = find_sheet("hardware bom", "hardware", "bom")
-    assembly_ws = find_sheet("assembly items", "assembly", "assembly_items")
-    packaging_ws = find_sheet("packaging items", "packaging", "packing items", "packing", "packaging_items")
+    assembly_ws = find_sheet("assembly bom", "assembly items", "assembly", "assembly_items")
+    fasteners_ws = find_sheet("fasteners bom", "fasteners items", "fasteners", "fasteners_items")
+    packaging_ws = find_sheet("packaging bom", "packaging items", "packaging", "packing items", "packing", "packaging_items")
 
     if attrs_ws is not None:
         # NEW FORMAT
@@ -188,6 +189,9 @@ def parse_sku_excel(file_bytes: bytes) -> dict:
 
     if assembly_ws is not None:
         _parse_extra_sku_sheet(assembly_ws, grouped, target_key="assembly_rows",
+                               item_alias_set=_COMPONENT_CODE_ALIASES, item_key="component_code")
+    if fasteners_ws is not None:
+        _parse_extra_sku_sheet(fasteners_ws, grouped, target_key="fasteners_rows",
                                item_alias_set=_COMPONENT_CODE_ALIASES, item_key="component_code")
     if packaging_ws is not None:
         _parse_extra_sku_sheet(packaging_ws, grouped, target_key="packaging_rows",
@@ -275,6 +279,7 @@ def _parse_main_sku_sheet(ws) -> dict:
                 "carton_net_weight_kg": _safe_float(get("carton_net_weight_kg")),
                 "bom_rows": [],
                 "assembly_rows": [],
+                "fasteners_rows": [],
                 "packaging_rows": [],
             }
 
@@ -349,6 +354,7 @@ def _parse_attributes_sheet(ws, grouped: dict):
                 "carton_net_weight_kg": _safe_float(get("carton_net_weight_kg")),
                 "bom_rows": [],
                 "assembly_rows": [],
+                "fasteners_rows": [],
                 "packaging_rows": [],
             }
 
@@ -401,6 +407,7 @@ def _parse_extra_sku_sheet(ws, grouped: dict, target_key: str, item_alias_set: l
                 "units_per_carton": 0,
                 "bom_rows": [],
                 "assembly_rows": [],
+                "fasteners_rows": [],
                 "packaging_rows": [],
             }
         grouped[sku_code][target_key].append({
@@ -418,29 +425,36 @@ def build_sku_sample_template() -> bytes:
     ws1.append(["SKU Code", "Component Code", "Qty per SKU"])
     ws1.append(["HER-DH-101", "CMP-PLT-DH", 1])
     ws1.append(["HER-DH-101", "CMP-LVR-CP", 2])
-    ws1.append(["HER-DH-101", "CMP-BLT-M12", 4])
     ws1.append(["HER-CP-204", "CMP-LVR-CP", 1])
     for i, w in enumerate([16, 22, 14], start=1):
         ws1.column_dimensions[chr(64 + i)].width = w
 
-    # ─── Tab 2: Assembly Items ───
-    asy = wb.create_sheet("Assembly Items")
+    # ─── Tab 2: Assembly BOM ───
+    asy = wb.create_sheet("Assembly BOM")
     asy.append(["SKU Code", "Component Code", "Qty per SKU"])
-    asy.append(["HER-DH-101", "CMP-SCR-PH-4x20", 4])
     asy.append(["HER-DH-101", "CMP-WSR-12", 4])
-    asy.append(["HER-CP-204", "CMP-SCR-PH-4x20", 2])
+    asy.append(["HER-DH-101", "CMP-SPRG-S", 2])
+    asy.append(["HER-CP-204", "CMP-CLIP-M", 1])
     for i, w in enumerate([16, 22, 14], start=1):
         asy.column_dimensions[chr(64 + i)].width = w
 
-    # ─── Tab 3: Packaging Items ───
-    pkg = wb.create_sheet("Packaging Items")
+    # ─── Tab 3: Fasteners BOM ───
+    fas = wb.create_sheet("Fasteners BOM")
+    fas.append(["SKU Code", "Component Code", "Qty per SKU"])
+    fas.append(["HER-DH-101", "CMP-SCR-PH-4x20", 4])
+    fas.append(["HER-CP-204", "CMP-BOLT-M6-25", 2])
+    for i, w in enumerate([16, 22, 14], start=1):
+        fas.column_dimensions[chr(64 + i)].width = w
+
+    # ─── Tab 4: Packaging BOM ───
+    pkg = wb.create_sheet("Packaging BOM")
     pkg.append(["SKU Code", "Packaging Code", "Qty per SKU"])
     pkg.append(["HER-DH-101", "PKG-BWRAP", 0.2])
     pkg.append(["HER-CP-204", "PKG-BWRAP", 0.1])
     for i, w in enumerate([16, 22, 14], start=1):
         pkg.column_dimensions[chr(64 + i)].width = w
 
-    # ─── Tab 4: SKU Attributes ───
+    # ─── Tab 5: SKU Attributes ───
     attr = wb.create_sheet("SKU Attributes")
     attr_headers = [
         "SKU Code", "SKU Name", "Assigned Unique Code", "Factory Code",
@@ -478,18 +492,20 @@ def build_sku_sample_template() -> bytes:
     # ─── Instructions ───
     note_ws = wb.create_sheet("Instructions")
     instructions = [
-        ["This workbook has 4 tabs. Each tab has ONE responsibility — no more cramming everything into a single sheet."],
+        ["This workbook has 5 tabs. Each tab has ONE responsibility."],
         [""],
-        ["TAB 1 — Hardware BOM:   one row per (SKU, Hardware Component, Qty/SKU). Components MUST already exist in Component Master."],
-        ["TAB 2 — Assembly Items: one row per (SKU, Assembly Component, Qty/SKU). Components MUST already exist in Component Master."],
-        ["TAB 3 — Packaging Items:one row per (SKU, Packaging item, Qty/SKU). Packaging codes MUST already exist in Packaging Master. (HM Bag / LD Polybag / Inner Box / Master Carton are set on TAB 4, this tab is for any EXTRAS — bubble wrap, tape, labels, inserts, etc.)"],
-        ["TAB 4 — SKU Attributes: one row per SKU — all SKU-level metadata (name, weight, CTC, threading, primary packaging codes, units per carton, carton net weight, etc.)."],
+        ["TAB 1 — Hardware BOM:    one row per (SKU, Hardware Component, Qty/SKU)."],
+        ["TAB 2 — Assembly BOM:    one row per (SKU, Assembly Component, Qty/SKU)."],
+        ["TAB 3 — Fasteners BOM:   one row per (SKU, Fasteners Component, Qty/SKU)."],
+        ["TAB 4 — Packaging BOM:   one row per (SKU, Packaging Component, Qty/SKU). For EXTRA packaging — bubble wrap, tape, labels, inserts. (HM Bag / LD Polybag / Bubble Bag / Inner Box / Master Carton are set on Tab 5.)"],
+        ["TAB 5 — SKU Attributes:  one row per SKU — all SKU-level metadata (name, weight, CTC, threading, primary packaging codes, units per carton, carton net weight, etc.)."],
         [""],
+        ["Component Codes (for Tabs 1-4) MUST already exist in Component Master with the matching category."],
         ["Product Unit must be one of: Piece · Pair · Set"],
         ["Net Weight is per single piece in kilograms. Carton Net Weight is per full master carton in kilograms."],
         ["Carton Gross Weight is AUTO-CALCULATED on the server (net weight × units_per_carton + all packaging weights) — do not enter it manually."],
         [""],
-        ["MERGE BEHAVIOUR: For existing SKU Codes, each section is MERGED independently — duplicate item rows are replaced; existing items not in the file are PRESERVED. Empty attribute cells on TAB 4 do NOT overwrite existing values."],
+        ["MERGE BEHAVIOUR: For existing SKU Codes, each tab is MERGED independently — duplicate rows are replaced; existing items not in the file are PRESERVED. Empty attribute cells on Tab 5 do NOT overwrite existing values."],
     ]
     for row in instructions:
         note_ws.append(row)

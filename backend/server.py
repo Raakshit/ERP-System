@@ -40,18 +40,17 @@ from auth import (
 )
 from excel_parser import (
     build_component_sample_template,
-    build_packaging_sample_template,
     build_sample_template,
     build_sku_sample_template,
     parse_component_excel,
-    parse_packaging_excel,
     parse_po_excel,
     parse_sku_excel,
 )
 from models import (
     BOMItem,
+    COMPONENT_CATEGORIES,
     ComponentCreate,
-    PackagingCreate,
+    ComponentSubtypeCreate,
     PRODUCTION_STAGES,
     STAGE_LABELS,
     ProductionEntryCreate,
@@ -88,13 +87,15 @@ async def on_startup():
     await db.production_entries.create_index([("created_at", -1)])
     await db.clients.create_index("code", unique=True)
     await db.finishes.create_index("code", unique=True)
-    await db.packagings.create_index("code", unique=True)
 
     # storage
     init_storage()
 
     # One-time data migration: rename weight_grams → weight_kg (÷1000), net_weight_grams → net_weight_kg (÷1000)
     await _migrate_weight_units(db)
+
+    # Seed default component subtypes (idempotent)
+    await _seed_component_subtypes(db)
 
     # seed
     await seed_admin_user(db)
@@ -124,32 +125,153 @@ async def on_shutdown():
 
 
 async def _migrate_weight_units(db):
-    """Convert legacy weight_grams → weight_kg and net_weight_grams → net_weight_kg (÷1000).
-    Runs idempotently on every startup; only touches docs that still have the old field.
+    """Idempotent startup migrations:
+       1. weight_grams → weight_kg (÷1000) on packagings + skus (legacy field name)
+       2. Normalize component categories: 'Hardware Items'→'Hardware', 'Assembly Items'→'Assembly',
+          'Packing Items'/'Packaging Items'→'Packaging'
+       3. Fold legacy `packagings` collection into `components` (category='Packaging') — preserving ids
+       4. SKU.packaging_items: rename packaging_id/code/name → component_id/code/name; add empty fasteners_items
     """
-    # packagings
+    # 1a. Legacy packagings collection: convert weight_grams → weight_kg
     n = 0
     async for p in db.packagings.find({"weight_grams": {"$exists": True}}, {"_id": 0, "id": 1, "weight_grams": 1}):
-        new_kg = round((p.get("weight_grams") or 0) / 1000.0, 6)
         await db.packagings.update_one(
             {"id": p["id"]},
-            {"$set": {"weight_kg": new_kg}, "$unset": {"weight_grams": ""}},
+            {"$set": {"weight_kg": round((p.get("weight_grams") or 0) / 1000.0, 6)}, "$unset": {"weight_grams": ""}},
         )
         n += 1
     if n:
         logger.info(f"Migrated weight_grams → weight_kg on {n} packagings")
 
-    # skus
+    # 1b. SKU net_weight_grams → net_weight_kg
     n = 0
     async for s in db.skus.find({"net_weight_grams": {"$exists": True}}, {"_id": 0, "id": 1, "net_weight_grams": 1}):
-        new_kg = round((s.get("net_weight_grams") or 0) / 1000.0, 6)
         await db.skus.update_one(
             {"id": s["id"]},
-            {"$set": {"net_weight_kg": new_kg}, "$unset": {"net_weight_grams": ""}},
+            {"$set": {"net_weight_kg": round((s.get("net_weight_grams") or 0) / 1000.0, 6)}, "$unset": {"net_weight_grams": ""}},
         )
         n += 1
     if n:
         logger.info(f"Migrated net_weight_grams → net_weight_kg on {n} SKUs")
+
+    # 2. Normalize component categories
+    cat_map = {
+        "Hardware Items": "Hardware",
+        "Assembly Items": "Assembly",
+        "Packing Items": "Packaging",
+        "Packaging Items": "Packaging",
+    }
+    for old, new in cat_map.items():
+        res = await db.components.update_many({"category": old}, {"$set": {"category": new}})
+        if res.modified_count:
+            logger.info(f"Renamed {res.modified_count} components: '{old}' → '{new}'")
+
+    # 3. Fold packagings collection into components with category='Packaging' (preserving id)
+    n_migrated = 0
+    async for p in db.packagings.find({}, {"_id": 0}):
+        existing = await db.components.find_one({"id": p["id"]})
+        if existing:
+            # If id collision (unlikely), ensure category is set to Packaging
+            await db.components.update_one(
+                {"id": p["id"]},
+                {"$set": {"category": "Packaging"}},
+            )
+        else:
+            attrs = {}
+            if p.get("dimensions"):
+                attrs["dimensions"] = p["dimensions"]
+            if p.get("size"):
+                attrs["size"] = p["size"]
+            await db.components.insert_one({
+                "id": p["id"],  # preserve id
+                "code": p["code"],
+                "name": p["name"],
+                "description": p.get("description", ""),
+                "category": "Packaging",
+                "subtype": p.get("type", ""),
+                "material": p.get("material", ""),
+                "weight_kg": p.get("weight_kg", 0),
+                "length_mm": 0,
+                "width_mm": 0,
+                "height_mm": 0,
+                "attributes": attrs,
+                "primary_photo": None,
+                "training_photos": [],
+                "created_at": p.get("created_at", now_iso()),
+            })
+            n_migrated += 1
+    if n_migrated:
+        logger.info(f"Folded {n_migrated} packagings into components")
+
+    # 4. SKU packaging_items: packaging_* → component_*  +  ensure fasteners_items default
+    n = 0
+    async for s in db.skus.find({}, {"_id": 0, "id": 1, "packaging_items": 1, "fasteners_items": 1}):
+        update = {}
+        pkg_items = s.get("packaging_items") or []
+        needs_pkg_rewrite = any("packaging_id" in it for it in pkg_items)
+        if needs_pkg_rewrite:
+            new_items = [{
+                "component_id": it.get("packaging_id") or it.get("component_id", ""),
+                "component_code": it.get("packaging_code") or it.get("component_code", ""),
+                "component_name": it.get("packaging_name") or it.get("component_name", ""),
+                "qty_per_sku": it.get("qty_per_sku", 0),
+            } for it in pkg_items]
+            update["packaging_items"] = new_items
+        if "fasteners_items" not in s:
+            update["fasteners_items"] = []
+        if update:
+            await db.skus.update_one({"id": s["id"]}, {"$set": update})
+            n += 1
+    if n:
+        logger.info(f"Migrated SKU packaging_items + added fasteners_items on {n} SKUs")
+
+
+# ============================================================
+# DEFAULT COMPONENT SUBTYPES (seed on startup; idempotent)
+# ============================================================
+DEFAULT_SUBTYPES = {
+    "Assembly": [
+        {"name": "Washer",     "fields": [{"key": "size", "label": "Size", "type": "text"}, {"key": "material", "label": "Material", "type": "text"}, {"key": "thickness_mm", "label": "Thickness (mm)", "type": "number"}]},
+        {"name": "Spring",     "fields": [{"key": "size", "label": "Size", "type": "text"}, {"key": "material", "label": "Material", "type": "text"}, {"key": "wire_diameter_mm", "label": "Wire Dia (mm)", "type": "number"}]},
+        {"name": "Circlip",    "fields": [{"key": "size", "label": "Size", "type": "text"}, {"key": "material", "label": "Material", "type": "text"}]},
+        {"name": "Grub Screw", "fields": [{"key": "thread", "label": "Thread", "type": "text"}, {"key": "length_mm", "label": "Length (mm)", "type": "number"}, {"key": "material", "label": "Material", "type": "text"}]},
+        {"name": "Brass Pin",  "fields": [{"key": "length_mm", "label": "Length (mm)", "type": "number"}, {"key": "diameter_mm", "label": "Diameter (mm)", "type": "number"}]},
+    ],
+    "Fasteners": [
+        {"name": "Wood Screw",    "fields": [{"key": "material", "label": "Material", "type": "text"}, {"key": "thread", "label": "Thread", "type": "text"}, {"key": "size", "label": "Size", "type": "text"}, {"key": "head_type", "label": "Head Type", "type": "text"}, {"key": "finish", "label": "Finish", "type": "text"}, {"key": "length_mm", "label": "Length (mm)", "type": "number"}]},
+        {"name": "Machine Screw", "fields": [{"key": "material", "label": "Material", "type": "text"}, {"key": "thread", "label": "Thread", "type": "text"}, {"key": "size", "label": "Size", "type": "text"}, {"key": "head_type", "label": "Head Type", "type": "text"}, {"key": "finish", "label": "Finish", "type": "text"}, {"key": "length_mm", "label": "Length (mm)", "type": "number"}]},
+        {"name": "Bolt",          "fields": [{"key": "material", "label": "Material", "type": "text"}, {"key": "thread", "label": "Thread", "type": "text"}, {"key": "size", "label": "Size", "type": "text"}, {"key": "length_mm", "label": "Length (mm)", "type": "number"}]},
+        {"name": "Nut",           "fields": [{"key": "material", "label": "Material", "type": "text"}, {"key": "thread", "label": "Thread", "type": "text"}, {"key": "size", "label": "Size", "type": "text"}]},
+    ],
+    "Packaging": [
+        {"name": "HM Bag",      "fields": [{"key": "length_mm", "label": "Length (mm)", "type": "number"}, {"key": "width_mm", "label": "Width (mm)", "type": "number"}, {"key": "gsm", "label": "GSM", "type": "number"}]},
+        {"name": "LD Polybag",  "fields": [{"key": "length_mm", "label": "Length (mm)", "type": "number"}, {"key": "width_mm", "label": "Width (mm)", "type": "number"}, {"key": "gsm", "label": "GSM", "type": "number"}]},
+        {"name": "Bubble Bag",  "fields": [{"key": "length_mm", "label": "Length (mm)", "type": "number"}, {"key": "width_mm", "label": "Width (mm)", "type": "number"}]},
+        {"name": "Dibbi",       "fields": [{"key": "length_mm", "label": "Length (mm)", "type": "number"}, {"key": "width_mm", "label": "Width (mm)", "type": "number"}, {"key": "height_mm", "label": "Height (mm)", "type": "number"}, {"key": "outer_gsm", "label": "Outer GSM", "type": "number"}, {"key": "inner_gsm", "label": "Inner GSM", "type": "number"}, {"key": "fluting_strength", "label": "Fluting Strength", "type": "text"}]},
+        {"name": "Inner Box",   "fields": [{"key": "length_mm", "label": "Length (mm)", "type": "number"}, {"key": "width_mm", "label": "Width (mm)", "type": "number"}, {"key": "height_mm", "label": "Height (mm)", "type": "number"}, {"key": "outer_gsm", "label": "Outer GSM", "type": "number"}, {"key": "inner_gsm", "label": "Inner GSM", "type": "number"}, {"key": "fluting_strength", "label": "Fluting Strength", "type": "text"}]},
+        {"name": "Carton",      "fields": [{"key": "length_mm", "label": "Length (mm)", "type": "number"}, {"key": "width_mm", "label": "Width (mm)", "type": "number"}, {"key": "height_mm", "label": "Height (mm)", "type": "number"}, {"key": "outer_gsm", "label": "Outer GSM", "type": "number"}, {"key": "inner_gsm", "label": "Inner GSM", "type": "number"}, {"key": "fluting_strength", "label": "Fluting Strength", "type": "text"}]},
+        {"name": "Bubble Wrap", "fields": [{"key": "size", "label": "Size", "type": "text"}]},
+        {"name": "Tape",        "fields": [{"key": "size", "label": "Size", "type": "text"}, {"key": "material", "label": "Material", "type": "text"}]},
+        {"name": "Label",       "fields": [{"key": "size", "label": "Size", "type": "text"}]},
+    ],
+}
+
+
+async def _seed_component_subtypes(db):
+    inserted = 0
+    for category, subtypes in DEFAULT_SUBTYPES.items():
+        for s in subtypes:
+            if not await db.component_subtypes.find_one({"category": category, "name": s["name"]}):
+                await db.component_subtypes.insert_one({
+                    "id": new_id(),
+                    "category": category,
+                    "name": s["name"],
+                    "fields": s["fields"],
+                    "created_at": now_iso(),
+                })
+                inserted += 1
+    if inserted:
+        logger.info(f"Seeded {inserted} default component subtypes")
 
 
 # ---------- helpers ----------
@@ -391,167 +513,6 @@ async def delete_finish(finish_id: str, _user=Depends(require_role("admin"))):
 
 
 # ============================================================
-# PACKAGINGS (master)
-# ============================================================
-PACKAGING_TYPES = ["HM Bag", "LD Polybag", "Bubble Bag", "Inner Box", "Carton", "Bubble Wrap", "Tape", "Label", "Other"]
-
-
-@api.get("/packagings")
-async def list_packagings(_user=Depends(auth_dependency)):
-    return await list_docs(db.packagings, sort=[("name", 1)], limit=100000)
-
-
-@api.get("/packagings/types")
-async def packaging_types(_user=Depends(auth_dependency)):
-    return PACKAGING_TYPES
-
-
-@api.post("/packagings")
-async def create_packaging(payload: PackagingCreate, _user=Depends(require_role("admin", "supervisor"))):
-    code = payload.code.strip().upper()
-    if not code or not payload.name.strip():
-        raise HTTPException(status_code=400, detail="Code and name required")
-    if await db.packagings.find_one({"code": code}):
-        raise HTTPException(status_code=409, detail="Packaging code already exists")
-    doc = {
-        "id": new_id(),
-        "code": code,
-        "name": payload.name.strip(),
-        "type": payload.type or "",
-        "size": payload.size or "",
-        "material": payload.material or "",
-        "weight_kg": payload.weight_kg or 0,
-        "dimensions": payload.dimensions or "",
-        "description": payload.description or "",
-        "created_at": now_iso(),
-    }
-    await db.packagings.insert_one(doc)
-    return strip_id(doc)
-
-
-@api.put("/packagings/{packaging_id}")
-async def update_packaging(packaging_id: str, payload: PackagingCreate, _user=Depends(require_role("admin", "supervisor"))):
-    code = payload.code.strip().upper()
-    existing = await db.packagings.find_one({"code": code})
-    if existing and existing["id"] != packaging_id:
-        raise HTTPException(status_code=409, detail="Packaging code already exists")
-    res = await db.packagings.update_one(
-        {"id": packaging_id},
-        {"$set": {
-            "code": code,
-            "name": payload.name.strip(),
-            "type": payload.type or "",
-            "size": payload.size or "",
-            "material": payload.material or "",
-            "weight_kg": payload.weight_kg or 0,
-            "dimensions": payload.dimensions or "",
-            "description": payload.description or "",
-        }},
-    )
-    if res.matched_count == 0:
-        raise HTTPException(status_code=404, detail="Packaging not found")
-    return strip_id(await db.packagings.find_one({"id": packaging_id}))
-
-
-@api.delete("/packagings")
-async def delete_all_packagings(_user=Depends(require_role("admin"))):
-    res = await db.packagings.delete_many({})
-    return {"deleted": res.deleted_count}
-
-
-@api.delete("/packagings/{packaging_id}")
-async def delete_packaging(packaging_id: str, _user=Depends(require_role("admin"))):
-    res = await db.packagings.delete_one({"id": packaging_id})
-    if res.deleted_count == 0:
-        raise HTTPException(status_code=404, detail="Packaging not found")
-    return {"ok": True}
-
-
-@api.get("/packagings/sample-template")
-async def download_packaging_template(_user=Depends(auth_dependency)):
-    data = build_packaging_sample_template()
-    return StreamingResponse(
-        io.BytesIO(data),
-        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        headers={"Content-Disposition": 'attachment; filename="packaging_master_template.xlsx"'},
-    )
-
-
-@api.post("/packagings/upload")
-async def upload_packaging_excel(
-    file: UploadFile = File(...),
-    _user=Depends(require_role("admin", "supervisor")),
-):
-    if not (file.filename or "").lower().endswith((".xlsx", ".xls")):
-        raise HTTPException(status_code=400, detail="Only .xlsx files supported")
-    content = await file.read()
-    try:
-        rows = parse_packaging_excel(content)
-    except ValueError as e:
-        raise HTTPException(status_code=400, detail=str(e))
-
-    if not rows:
-        raise HTTPException(status_code=400, detail="No valid rows found in Excel")
-
-    created, updated = 0, 0
-    duplicates_in_file: list[str] = []
-    skipped_missing_name: list[str] = []
-    seen: set[str] = set()
-    for r in rows:
-        code = r["code"]
-        if code in seen:
-            duplicates_in_file.append(code)
-            continue
-        seen.add(code)
-        existing = await db.packagings.find_one({"code": code})
-        if existing:
-            # MERGE — only $set fields with non-empty values; blanks preserve existing
-            update_fields = {}
-            if r["name"]:
-                update_fields["name"] = r["name"]
-            if r["type"]:
-                update_fields["type"] = r["type"]
-            if r["size"]:
-                update_fields["size"] = r["size"]
-            if r["material"]:
-                update_fields["material"] = r["material"]
-            if r["weight_kg"]:
-                update_fields["weight_kg"] = r["weight_kg"]
-            if r["dimensions"]:
-                update_fields["dimensions"] = r["dimensions"]
-            if r["description"]:
-                update_fields["description"] = r["description"]
-            if update_fields:
-                await db.packagings.update_one({"id": existing["id"]}, {"$set": update_fields})
-            updated += 1
-        else:
-            # New packaging requires a name
-            if not r["name"]:
-                skipped_missing_name.append(code)
-                continue
-            await db.packagings.insert_one({
-                "id": new_id(),
-                "code": code,
-                "name": r["name"],
-                "type": r["type"],
-                "size": r["size"],
-                "material": r["material"],
-                "weight_kg": r["weight_kg"],
-                "dimensions": r["dimensions"],
-                "description": r["description"],
-                "created_at": now_iso(),
-            })
-            created += 1
-
-    return {
-        "created": created,
-        "updated": updated,
-        "duplicates_in_file": duplicates_in_file,
-        "skipped_missing_name": skipped_missing_name,
-    }
-
-
-# ============================================================
 # COMPONENTS
 # ============================================================
 @api.get("/components")
@@ -568,7 +529,14 @@ async def create_component(payload: ComponentCreate, _user: dict = Depends(requi
         "code": payload.code.strip(),
         "name": payload.name.strip(),
         "description": payload.description or "",
-        "category": payload.category or "",
+        "category": payload.category or "Hardware",
+        "subtype": payload.subtype or "",
+        "material": payload.material or "",
+        "weight_kg": float(payload.weight_kg or 0),
+        "length_mm": float(payload.length_mm or 0),
+        "width_mm": float(payload.width_mm or 0),
+        "height_mm": float(payload.height_mm or 0),
+        "attributes": payload.attributes or {},
         "primary_photo": None,
         "training_photos": [],
         "created_at": now_iso(),
@@ -585,12 +553,69 @@ async def update_component(component_id: str, payload: ComponentCreate, _user=De
             "code": payload.code.strip(),
             "name": payload.name.strip(),
             "description": payload.description or "",
-            "category": payload.category or "",
+            "category": payload.category or "Hardware",
+            "subtype": payload.subtype or "",
+            "material": payload.material or "",
+            "weight_kg": float(payload.weight_kg or 0),
+            "length_mm": float(payload.length_mm or 0),
+            "width_mm": float(payload.width_mm or 0),
+            "height_mm": float(payload.height_mm or 0),
+            "attributes": payload.attributes or {},
         }},
     )
     if res.matched_count == 0:
         raise HTTPException(status_code=404, detail="Component not found")
     return strip_id(await db.components.find_one({"id": component_id}))
+
+
+# Component Subtype Registry
+@api.get("/component-subtypes")
+async def list_component_subtypes(_user=Depends(auth_dependency)):
+    return await list_docs(db.component_subtypes, sort=[("category", 1), ("name", 1)], limit=10000)
+
+
+@api.post("/component-subtypes")
+async def create_component_subtype(payload: ComponentSubtypeCreate, _user=Depends(require_role("admin", "supervisor"))):
+    name = payload.name.strip()
+    if not name or not payload.category:
+        raise HTTPException(status_code=400, detail="Category and name required")
+    if payload.category not in COMPONENT_CATEGORIES:
+        raise HTTPException(status_code=400, detail="Invalid category")
+    existing = await db.component_subtypes.find_one({"category": payload.category, "name": name})
+    if existing:
+        raise HTTPException(status_code=409, detail="Subtype already exists for this category")
+    doc = {
+        "id": new_id(),
+        "category": payload.category,
+        "name": name,
+        "fields": payload.fields or [],
+        "created_at": now_iso(),
+    }
+    await db.component_subtypes.insert_one(doc)
+    return strip_id(doc)
+
+
+@api.put("/component-subtypes/{subtype_id}")
+async def update_component_subtype(subtype_id: str, payload: ComponentSubtypeCreate, _user=Depends(require_role("admin", "supervisor"))):
+    res = await db.component_subtypes.update_one(
+        {"id": subtype_id},
+        {"$set": {
+            "category": payload.category,
+            "name": payload.name.strip(),
+            "fields": payload.fields or [],
+        }},
+    )
+    if res.matched_count == 0:
+        raise HTTPException(status_code=404, detail="Subtype not found")
+    return strip_id(await db.component_subtypes.find_one({"id": subtype_id}))
+
+
+@api.delete("/component-subtypes/{subtype_id}")
+async def delete_component_subtype(subtype_id: str, _user=Depends(require_role("admin"))):
+    res = await db.component_subtypes.delete_one({"id": subtype_id})
+    if res.deleted_count == 0:
+        raise HTTPException(status_code=404, detail="Subtype not found")
+    return {"ok": True}
 
 
 @api.delete("/components")
@@ -714,6 +739,7 @@ async def list_skus(_user=Depends(auth_dependency)):
     defaults = {
         "units_per_carton": 0,
         "assembly_items": [],
+        "fasteners_items": [],
         "packaging_items": [],
         "production_category": "",
         "product_type": "",
@@ -797,6 +823,7 @@ def _sku_doc_from_payload(payload: SKUCreate) -> dict:
         # Lists
         "bom": [b.model_dump() for b in payload.bom],
         "assembly_items": [b.model_dump() for b in payload.assembly_items],
+        "fasteners_items": [b.model_dump() for b in payload.fasteners_items],
         "packaging_items": [b.model_dump() for b in payload.packaging_items],
     }
 
@@ -850,10 +877,10 @@ def _compute_carton_gross_weight(sku: dict, pkg_by_code: dict) -> float:
 
 
 async def _packaging_lookup(db) -> dict:
-    """Return {code: packaging_doc} for fast weight lookup."""
+    """Return {code: component_doc} for fast weight lookup of packaging components."""
     out = {}
-    async for p in db.packagings.find({}, {"_id": 0, "code": 1, "weight_kg": 1}):
-        out[p["code"]] = p
+    async for c in db.components.find({"category": "Packaging"}, {"_id": 0, "code": 1, "weight_kg": 1}):
+        out[c["code"]] = c
     return out
 
 
@@ -903,14 +930,12 @@ async def upload_sku_excel(
         if not client_doc:
             raise HTTPException(status_code=400, detail="Client not found")
 
-    # Build component lookup
+    # Build component lookup (used for all 4 BOM categories — packaging is now also in Components)
     code_to_comp = {}
     async for c in db.components.find({}, {"_id": 0}):
         code_to_comp[c["code"]] = c
-    # Build packaging lookup
-    code_to_pack = {}
-    async for p in db.packagings.find({}, {"_id": 0}):
-        code_to_pack[p["code"]] = p
+    # Packaging weight lookup (Components filtered to category='Packaging')
+    code_to_pack = {c["code"]: c for c in code_to_comp.values() if c.get("category") == "Packaging"}
 
     created, updated, missing_components, missing_packagings = 0, 0, [], []
     errors = []
@@ -942,17 +967,30 @@ async def upload_sku_excel(
                 "component_name": comp["name"],
                 "qty_per_sku": row["qty_per_sku"],
             })
-        # Packaging items
+        # Fasteners items
+        file_fasteners = []
+        for row in payload.get("fasteners_rows", []):
+            comp = code_to_comp.get(row["component_code"])
+            if not comp:
+                missing_components.append(f"{sku_code} → {row['component_code']} (fasteners)")
+                continue
+            file_fasteners.append({
+                "component_id": comp["id"],
+                "component_code": comp["code"],
+                "component_name": comp["name"],
+                "qty_per_sku": row["qty_per_sku"],
+            })
+        # Packaging items (now references Components with category=Packaging)
         file_packaging = []
         for row in payload.get("packaging_rows", []):
-            pack = code_to_pack.get(row["packaging_code"])
-            if not pack:
+            comp = code_to_comp.get(row["packaging_code"])
+            if not comp:
                 missing_packagings.append(f"{sku_code} → {row['packaging_code']}")
                 continue
             file_packaging.append({
-                "packaging_id": pack["id"],
-                "packaging_code": pack["code"],
-                "packaging_name": pack["name"],
+                "component_id": comp["id"],
+                "component_code": comp["code"],
+                "component_name": comp["name"],
                 "qty_per_sku": row["qty_per_sku"],
             })
 
@@ -980,8 +1018,7 @@ async def upload_sku_excel(
                 pass
 
         # Only error out if this is a BRAND-NEW SKU with no metadata AND no items
-        # (existing SKUs may legitimately receive attribute-only updates)
-        if not existing and not file_bom and not file_assembly and not file_packaging and not payload.get("name"):
+        if not existing and not file_bom and not file_assembly and not file_fasteners and not file_packaging and not payload.get("name"):
             errors.append(f"{sku_code}: new SKU has no name and no items — skipped")
             continue
 
@@ -1005,7 +1042,8 @@ async def upload_sku_excel(
                 "units_per_carton": int(payload.get("units_per_carton") or existing.get("units_per_carton", 0) or 0),
                 "bom": merge_list(existing.get("bom"), file_bom, "component_id"),
                 "assembly_items": merge_list(existing.get("assembly_items"), file_assembly, "component_id"),
-                "packaging_items": merge_list(existing.get("packaging_items"), file_packaging, "packaging_id"),
+                "fasteners_items": merge_list(existing.get("fasteners_items"), file_fasteners, "component_id"),
+                "packaging_items": merge_list(existing.get("packaging_items"), file_packaging, "component_id"),
                 **extra_fields,
             }
             if client_doc:
@@ -1030,6 +1068,7 @@ async def upload_sku_excel(
                 "units_per_carton": int(payload.get("units_per_carton") or 0),
                 "bom": file_bom,
                 "assembly_items": file_assembly,
+                "fasteners_items": file_fasteners,
                 "packaging_items": file_packaging,
                 "client_id": client_doc["id"] if client_doc else None,
                 "client_code": client_doc["code"] if client_doc else "",
