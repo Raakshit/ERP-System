@@ -13,6 +13,7 @@ import PODetail from "@/pages/PODetail";
 import SKUs from "@/pages/SKUs";
 import Components from "@/pages/Components";
 import Clients from "@/pages/Clients";
+import Finishes from "@/pages/Finishes";
 import Users from "@/pages/Users";
 import Scanner from "@/pages/Scanner";
 
@@ -49,6 +50,7 @@ function App() {
             <Route path="skus" element={<SKUs />} />
             <Route path="components" element={<Components />} />
             <Route path="clients" element={<Clients />} />
+            <Route path="finishes" element={<Finishes />} />
             <Route
               path="users"
               element={

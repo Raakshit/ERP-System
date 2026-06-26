@@ -294,6 +294,65 @@ async def delete_client(client_id: str, _user=Depends(require_role("admin"))):
 
 
 # ============================================================
+# FINISHES
+# ============================================================
+class FinishCreate(BaseModel):
+    code: str
+    name: str
+    description: Optional[str] = ""
+
+
+@api.get("/finishes")
+async def list_finishes(_user=Depends(auth_dependency)):
+    return await list_docs(db.finishes, sort=[("name", 1)])
+
+
+@api.post("/finishes")
+async def create_finish(payload: FinishCreate, _user=Depends(require_role("admin", "supervisor"))):
+    code = payload.code.strip().upper()
+    if not code or not payload.name.strip():
+        raise HTTPException(status_code=400, detail="Code and name required")
+    if await db.finishes.find_one({"code": code}):
+        raise HTTPException(status_code=409, detail="Finish code already exists")
+    doc = {
+        "id": new_id(),
+        "code": code,
+        "name": payload.name.strip(),
+        "description": payload.description or "",
+        "created_at": now_iso(),
+    }
+    await db.finishes.insert_one(doc)
+    return strip_id(doc)
+
+
+@api.put("/finishes/{finish_id}")
+async def update_finish(finish_id: str, payload: FinishCreate, _user=Depends(require_role("admin", "supervisor"))):
+    code = payload.code.strip().upper()
+    existing = await db.finishes.find_one({"code": code})
+    if existing and existing["id"] != finish_id:
+        raise HTTPException(status_code=409, detail="Finish code already exists")
+    res = await db.finishes.update_one(
+        {"id": finish_id},
+        {"$set": {
+            "code": code,
+            "name": payload.name.strip(),
+            "description": payload.description or "",
+        }},
+    )
+    if res.matched_count == 0:
+        raise HTTPException(status_code=404, detail="Finish not found")
+    return strip_id(await db.finishes.find_one({"id": finish_id}))
+
+
+@api.delete("/finishes/{finish_id}")
+async def delete_finish(finish_id: str, _user=Depends(require_role("admin"))):
+    res = await db.finishes.delete_one({"id": finish_id})
+    if res.deleted_count == 0:
+        raise HTTPException(status_code=404, detail="Finish not found")
+    return {"ok": True}
+
+
+# ============================================================
 # COMPONENTS
 # ============================================================
 @api.get("/components")

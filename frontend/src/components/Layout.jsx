@@ -6,6 +6,7 @@ import {
   Package,
   Wrench,
   Building2,
+  Palette,
   Users as UsersIcon,
   Camera,
   LogOut,
@@ -19,6 +20,7 @@ const NAV = [
   { to: "/clients", label: "Clients", icon: Building2, roles: ["admin", "supervisor", "manager"] },
   { to: "/skus", label: "SKU Master", icon: Package, roles: ["admin", "supervisor", "manager"] },
   { to: "/components", label: "Components", icon: Wrench, roles: ["admin", "supervisor", "manager"] },
+  { to: "/finishes", label: "Finishes", icon: Palette, roles: ["admin", "supervisor", "manager"] },
   { to: "/users", label: "Users", icon: UsersIcon, roles: ["admin"] },
 ];
 
