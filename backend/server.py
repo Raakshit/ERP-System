@@ -590,14 +590,14 @@ async def upload_sku_excel(
     errors = []
 
     for sku_code, payload in grouped.items():
-        bom = []
+        file_bom = []
         sku_missing = []
         for row in payload["bom_rows"]:
             comp = code_to_comp.get(row["component_code"])
             if not comp:
                 sku_missing.append(row["component_code"])
                 continue
-            bom.append({
+            file_bom.append({
                 "component_id": comp["id"],
                 "component_code": comp["code"],
                 "component_name": comp["name"],
@@ -605,34 +605,42 @@ async def upload_sku_excel(
             })
         if sku_missing:
             missing_components.extend([f"{sku_code} → {c}" for c in sku_missing])
-        if not bom:
+        if not file_bom:
             errors.append(f"{sku_code}: no valid components found")
             continue
 
         existing = await db.skus.find_one({"code": sku_code})
-        update_fields = {
-            "name": payload["name"] or (existing["name"] if existing else ""),
-            "collection": payload["collection"] or (existing.get("collection", "") if existing else ""),
-            "size": payload["size"] or (existing.get("size", "") if existing else ""),
-            "finish": payload["finish"] or (existing.get("finish", "") if existing else ""),
-            "bom": bom,
-        }
-        if client_doc:
-            update_fields["client_id"] = client_doc["id"]
-            update_fields["client_code"] = client_doc["code"]
-            update_fields["client_name"] = client_doc["name"]
-
         if existing:
+            # MERGE BOM: keep all existing rows; replace any whose component_id is in the file; add new ones
+            file_ids = {b["component_id"] for b in file_bom}
+            merged_bom = [b for b in existing.get("bom", []) if b["component_id"] not in file_ids]
+            merged_bom.extend(file_bom)
+
+            update_fields = {
+                "name": payload["name"] or existing["name"],
+                "collection": payload["collection"] or existing.get("collection", ""),
+                "size": payload["size"] or existing.get("size", ""),
+                "finish": payload["finish"] or existing.get("finish", ""),
+                "bom": merged_bom,
+            }
+            if client_doc:
+                update_fields["client_id"] = client_doc["id"]
+                update_fields["client_code"] = client_doc["code"]
+                update_fields["client_name"] = client_doc["name"]
             await db.skus.update_one({"id": existing["id"]}, {"$set": update_fields})
             updated += 1
         else:
             await db.skus.insert_one({
                 "id": new_id(),
                 "code": sku_code,
+                "name": payload["name"],
+                "collection": payload["collection"],
+                "size": payload["size"],
+                "finish": payload["finish"],
+                "bom": file_bom,
                 "client_id": client_doc["id"] if client_doc else None,
                 "client_code": client_doc["code"] if client_doc else "",
                 "client_name": client_doc["name"] if client_doc else "",
-                **update_fields,
                 "created_at": now_iso(),
             })
             created += 1

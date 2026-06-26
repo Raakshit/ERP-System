@@ -341,8 +341,7 @@ export default function SKUs() {
           <div className="space-y-3">
             <div className="bg-slate-50 border border-slate-200 p-3 text-xs text-slate-700 mono leading-relaxed">
               Columns: <span className="font-bold">SKU Code · SKU Name · Collection · Size · Finish · Component Code · Qty per SKU</span><br />
-              Repeat the same SKU Code for each BOM component. Component Codes must already exist in Component Master.
-              Existing SKU Codes will be REPLACED with the uploaded BOM.
+              <span className="text-emerald-700 font-bold">MERGE MODE:</span> New SKUs are added · For existing SKU codes, BOM lines are merged — duplicate component rows are replaced with the new qty, other existing BOM lines are preserved.
             </div>
             <div>
               <Label className="mono text-[10px] uppercase tracking-widest">Tag SKUs to Client (optional)</Label>

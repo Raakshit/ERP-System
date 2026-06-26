@@ -209,7 +209,7 @@ def build_sku_sample_template() -> bytes:
     note_ws = wb.create_sheet("Instructions")
     note_ws.append(["One row = one BOM line. Repeat the same SKU Code for each component in its BOM."])
     note_ws.append(["Component Codes MUST already exist in the Component Master."])
-    note_ws.append(["If an SKU Code already exists, its BOM and details will be REPLACED with the values from this file."])
+    note_ws.append(["MERGE BEHAVIOUR: For existing SKU Codes, BOM lines are MERGED — duplicate component rows are replaced with the new qty, other existing BOM lines are preserved. New SKU Codes are added fresh."])
     note_ws.column_dimensions["A"].width = 100
     buf = io.BytesIO()
     wb.save(buf)
