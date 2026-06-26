@@ -74,6 +74,8 @@ class SKUBase(BaseModel):
     collection: Optional[str] = ""
     size: Optional[str] = ""
     finish: Optional[str] = ""
+    production_category: Optional[str] = ""
+    product_type: Optional[str] = ""
 
 
 class SKUCreate(SKUBase):

@@ -510,6 +510,8 @@ async def create_sku(payload: SKUCreate, _user=Depends(require_role("admin", "su
         "collection": payload.collection or "",
         "size": payload.size or "",
         "finish": payload.finish or "",
+        "production_category": payload.production_category or "",
+        "product_type": payload.product_type or "",
         "bom": [b.model_dump() for b in payload.bom],
         "created_at": now_iso(),
     }
@@ -527,6 +529,8 @@ async def update_sku(sku_id: str, payload: SKUCreate, _user=Depends(require_role
             "collection": payload.collection or "",
             "size": payload.size or "",
             "finish": payload.finish or "",
+            "production_category": payload.production_category or "",
+            "product_type": payload.product_type or "",
             "bom": [b.model_dump() for b in payload.bom],
         }},
     )
@@ -621,6 +625,8 @@ async def upload_sku_excel(
                 "collection": payload["collection"] or existing.get("collection", ""),
                 "size": payload["size"] or existing.get("size", ""),
                 "finish": payload["finish"] or existing.get("finish", ""),
+                "production_category": payload.get("production_category") or existing.get("production_category", ""),
+                "product_type": payload.get("product_type") or existing.get("product_type", ""),
                 "bom": merged_bom,
             }
             if client_doc:
@@ -637,6 +643,8 @@ async def upload_sku_excel(
                 "collection": payload["collection"],
                 "size": payload["size"],
                 "finish": payload["finish"],
+                "production_category": payload.get("production_category", ""),
+                "product_type": payload.get("product_type", ""),
                 "bom": file_bom,
                 "client_id": client_doc["id"] if client_doc else None,
                 "client_code": client_doc["code"] if client_doc else "",

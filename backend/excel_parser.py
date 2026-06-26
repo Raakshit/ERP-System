@@ -114,6 +114,8 @@ SKU_COLUMN_ALIASES = {
     "collection": ["collection name", "collection"],
     "size": ["size"],
     "finish": ["finish", "finishing"],
+    "production_category": ["production category", "prod category", "production_category", "prod_category"],
+    "product_type": ["product type", "type", "product_type"],
     "component_code": ["component code", "component", "comp code", "comp_code", "component_code"],
     "qty_per_sku": ["qty per sku", "qty/sku", "qty_per_sku", "qty per unit", "quantity per sku", "component qty", "qty"],
 }
@@ -178,6 +180,8 @@ def parse_sku_excel(file_bytes: bytes) -> dict:
                 "collection": str(get("collection")).strip(),
                 "size": str(get("size")).strip(),
                 "finish": str(get("finish")).strip(),
+                "production_category": str(get("production_category")).strip(),
+                "product_type": str(get("product_type")).strip(),
                 "bom_rows": [],
             }
         grouped[sku_code]["bom_rows"].append({
@@ -191,19 +195,19 @@ def build_sku_sample_template() -> bytes:
     wb = openpyxl.Workbook()
     ws = wb.active
     ws.title = "SKU Master"
-    headers = ["SKU Code", "SKU Name", "Collection", "Size", "Finish", "Component Code", "Qty per SKU"]
+    headers = ["SKU Code", "SKU Name", "Collection", "Size", "Finish", "Production Category", "Product Type", "Component Code", "Qty per SKU"]
     ws.append(headers)
     sample_rows = [
-        ["HER-DH-101", "Heritage Door Handle", "Heritage", '6"', "Antique Brass", "CMP-PLT-DH", 1],
-        ["HER-DH-101", "Heritage Door Handle", "Heritage", '6"', "Antique Brass", "CMP-LVR-CP", 2],
-        ["HER-DH-101", "Heritage Door Handle", "Heritage", '6"', "Antique Brass", "CMP-BLT-M12", 4],
-        ["HER-DH-101", "Heritage Door Handle", "Heritage", '6"', "Antique Brass", "CMP-NUT-M12", 4],
-        ["HER-CP-204", "Heritage Cabinet Pull", "Heritage", '4"', "Antique Brass", "CMP-LVR-CP", 1],
-        ["HER-CP-204", "Heritage Cabinet Pull", "Heritage", '4"', "Antique Brass", "CMP-SCR-PH", 2],
+        ["HER-DH-101", "Heritage Door Handle", "Heritage", '6"', "Antique Brass", "Cast Brass", "Door Handle", "CMP-PLT-DH", 1],
+        ["HER-DH-101", "Heritage Door Handle", "Heritage", '6"', "Antique Brass", "Cast Brass", "Door Handle", "CMP-LVR-CP", 2],
+        ["HER-DH-101", "Heritage Door Handle", "Heritage", '6"', "Antique Brass", "Cast Brass", "Door Handle", "CMP-BLT-M12", 4],
+        ["HER-DH-101", "Heritage Door Handle", "Heritage", '6"', "Antique Brass", "Cast Brass", "Door Handle", "CMP-NUT-M12", 4],
+        ["HER-CP-204", "Heritage Cabinet Pull", "Heritage", '4"', "Antique Brass", "Cast Brass", "Cabinet Pull", "CMP-LVR-CP", 1],
+        ["HER-CP-204", "Heritage Cabinet Pull", "Heritage", '4"', "Antique Brass", "Cast Brass", "Cabinet Pull", "CMP-SCR-PH", 2],
     ]
     for r in sample_rows:
         ws.append(r)
-    for i, w in enumerate([16, 26, 16, 10, 18, 16, 12], start=1):
+    for i, w in enumerate([16, 26, 16, 10, 18, 18, 18, 16, 12], start=1):
         ws.column_dimensions[chr(64 + i)].width = w
     # Add helpful note row
     note_ws = wb.create_sheet("Instructions")

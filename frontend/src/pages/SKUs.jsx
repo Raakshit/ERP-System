@@ -12,7 +12,7 @@ import { toast } from "sonner";
 import { useAuth } from "@/context/AuthContext";
 import { COMPONENT_CATEGORIES } from "@/lib/constants";
 
-const empty = { code: "", name: "", collection: "", size: "", finish: "", bom: [] };
+const empty = { code: "", name: "", collection: "", size: "", finish: "", production_category: "", product_type: "", bom: [] };
 
 export default function SKUs() {
   const { user } = useAuth();
@@ -52,6 +52,8 @@ export default function SKUs() {
     setEditing(s);
     setForm({
       code: s.code, name: s.name, collection: s.collection, size: s.size, finish: s.finish,
+      production_category: s.production_category || "",
+      product_type: s.product_type || "",
       bom: s.bom.map((b) => {
         const comp = components.find((c) => c.id === b.component_id);
         return { ...b, _category: comp?.category || "Hardware Items" };
@@ -126,7 +128,7 @@ export default function SKUs() {
   const filteredSkus = (() => {
     const q = search.trim().toLowerCase();
     const filtered = !q ? skus : skus.filter((s) =>
-      [s.code, s.name, s.collection, s.size, s.finish, s.client_code, s.client_name]
+      [s.code, s.name, s.collection, s.size, s.finish, s.client_code, s.client_name, s.production_category, s.product_type]
         .filter(Boolean)
         .some((v) => String(v).toLowerCase().includes(q))
     );
@@ -273,10 +275,12 @@ export default function SKUs() {
                   { key: "client_code", label: "Client" },
                   { key: "code", label: "Code" },
                   { key: "name", label: "Name" },
+                  { key: "product_type", label: "Product Type" },
+                  { key: "production_category", label: "Prod. Category" },
                   { key: "collection", label: "Collection" },
                   { key: "size", label: "Size" },
                   { key: "finish", label: "Finish" },
-                  { key: "components", label: "Components", align: "right" },
+                  { key: "components", label: "BOM", align: "right" },
                 ].map((col) => (
                   <th
                     key={col.key}
@@ -295,7 +299,7 @@ export default function SKUs() {
             <tbody>
               {filteredSkus.length === 0 ? (
                 <tr>
-                  <td colSpan={8} className="px-4 py-10 text-center text-sm text-slate-500 mono">
+                  <td colSpan={10} className="px-4 py-10 text-center text-sm text-slate-500 mono">
                     {skus.length === 0 ? "No SKUs yet — upload an Excel or click New SKU" : "No SKUs match your search"}
                   </td>
                 </tr>
@@ -308,6 +312,8 @@ export default function SKUs() {
                   </td>
                   <td className="px-4 py-3 mono font-bold text-slate-900">{s.code}</td>
                   <td className="px-4 py-3 text-slate-800">{s.name}</td>
+                  <td className="px-4 py-3 mono text-xs">{s.product_type || "—"}</td>
+                  <td className="px-4 py-3 mono text-xs">{s.production_category || "—"}</td>
                   <td className="px-4 py-3 mono text-xs">{s.collection || "—"}</td>
                   <td className="px-4 py-3 mono text-xs">{s.size || "—"}</td>
                   <td className="px-4 py-3 mono text-xs">{s.finish || "—"}</td>
@@ -340,7 +346,7 @@ export default function SKUs() {
           </DialogHeader>
           <div className="space-y-3">
             <div className="bg-slate-50 border border-slate-200 p-3 text-xs text-slate-700 mono leading-relaxed">
-              Columns: <span className="font-bold">SKU Code · SKU Name · Collection · Size · Finish · Component Code · Qty per SKU</span><br />
+              Columns: <span className="font-bold">SKU Code · SKU Name · Collection · Size · Finish · Production Category · Product Type · Component Code · Qty per SKU</span><br />
               <span className="text-emerald-700 font-bold">MERGE MODE:</span> New SKUs are added · For existing SKU codes, BOM lines are merged — duplicate component rows are replaced with the new qty, other existing BOM lines are preserved.
             </div>
             <div>
@@ -437,6 +443,26 @@ export default function SKUs() {
               <div className="col-span-2">
                 <Label className="mono text-[10px] uppercase tracking-widest">Finish</Label>
                 <Input value={form.finish} onChange={(e) => setForm({ ...form, finish: e.target.value })} className="mt-1 rounded-none" />
+              </div>
+              <div>
+                <Label className="mono text-[10px] uppercase tracking-widest">Production Category</Label>
+                <Input
+                  data-testid="sku-form-prod-cat"
+                  value={form.production_category}
+                  onChange={(e) => setForm({ ...form, production_category: e.target.value })}
+                  className="mt-1 rounded-none"
+                  placeholder="e.g. Cast Brass · Stamped Steel"
+                />
+              </div>
+              <div>
+                <Label className="mono text-[10px] uppercase tracking-widest">Product Type</Label>
+                <Input
+                  data-testid="sku-form-prod-type"
+                  value={form.product_type}
+                  onChange={(e) => setForm({ ...form, product_type: e.target.value })}
+                  className="mt-1 rounded-none"
+                  placeholder="e.g. Door Handle · Cabinet Pull · Knob"
+                />
               </div>
             </div>
 
