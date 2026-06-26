@@ -192,49 +192,34 @@ export default function POs() {
       <div className="p-6 lg:p-10">
         {/* Client filter */}
         {clients.length > 0 && (
-          <div className="flex items-center gap-2 mb-5 flex-wrap">
-            <span className="mono text-[10px] uppercase tracking-[0.2em] text-slate-500 mr-1">Client:</span>
-            <button
-              data-testid="filter-client-all"
-              onClick={() => setFilterClientId("all")}
-              className={`mono text-[11px] uppercase tracking-widest px-3 py-2 border transition-colors ${
-                filterClientId === "all"
-                  ? "bg-[#0052CC] border-[#0052CC] text-white"
-                  : "bg-white border-slate-300 text-slate-700 hover:bg-slate-50"
-              }`}
+          <div className="flex items-center gap-3 mb-5 flex-wrap">
+            <label className="mono text-[10px] uppercase tracking-[0.2em] text-slate-500">
+              Filter by Client:
+            </label>
+            <select
+              data-testid="po-client-filter"
+              value={filterClientId}
+              onChange={(e) => setFilterClientId(e.target.value)}
+              className="h-10 border border-slate-300 rounded-none bg-white px-3 text-sm font-mono min-w-[280px]"
             >
-              All <span className="ml-1 tabular-nums opacity-75">{pos.length}</span>
-            </button>
-            {clients.map((c) => {
-              const count = pos.filter((p) => p.client_id === c.id).length;
-              if (count === 0) return null;
-              const active = filterClientId === c.id;
-              return (
-                <button
-                  key={c.id}
-                  data-testid={`filter-client-${c.code}`}
-                  onClick={() => setFilterClientId(c.id)}
-                  className={`mono text-[11px] uppercase tracking-widest px-3 py-2 border transition-colors ${
-                    active
-                      ? "bg-[#0052CC] border-[#0052CC] text-white"
-                      : "bg-white border-slate-300 text-slate-700 hover:bg-slate-50"
-                  }`}
-                >
-                  {c.code} · {c.name} <span className="ml-1 tabular-nums opacity-75">{count}</span>
-                </button>
-              );
-            })}
-            {pos.some((p) => !p.client_id) && (
+              <option value="all">All clients ({pos.length})</option>
+              {clients.map((c) => {
+                const count = pos.filter((p) => p.client_id === c.id).length;
+                return (
+                  <option key={c.id} value={c.id}>{c.code} · {c.name} ({count})</option>
+                );
+              })}
+              {pos.some((p) => !p.client_id) && (
+                <option value="none">— No client linked ({pos.filter((p) => !p.client_id).length})</option>
+              )}
+            </select>
+            {filterClientId !== "all" && (
               <button
-                data-testid="filter-client-none"
-                onClick={() => setFilterClientId("none")}
-                className={`mono text-[11px] uppercase tracking-widest px-3 py-2 border transition-colors ${
-                  filterClientId === "none"
-                    ? "bg-slate-700 border-slate-700 text-white"
-                    : "bg-white border-slate-300 text-slate-700 hover:bg-slate-50"
-                }`}
+                data-testid="po-filter-clear"
+                onClick={() => setFilterClientId("all")}
+                className="mono text-[10px] uppercase tracking-widest text-slate-500 hover:text-[#0052CC]"
               >
-                No Client <span className="ml-1 tabular-nums opacity-75">{pos.filter((p) => !p.client_id).length}</span>
+                ✕ Clear
               </button>
             )}
           </div>
