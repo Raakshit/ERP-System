@@ -133,7 +133,6 @@ SKU_COLUMN_ALIASES = {
     "inner_box_quantity": ["inner box quantity", "inner box qty", "pcs per inner box", "inner_box_quantity"],
     "carton_code": ["carton code", "master carton code", "carton_code"],
     "carton_net_weight_kg": ["carton net weight", "carton net wt", "carton net weight (kg)", "carton_net_weight_kg"],
-    "carton_gross_weight_kg": ["carton gross weight", "carton gross wt", "carton gross weight (kg)", "carton_gross_weight_kg"],
 }
 
 
@@ -260,7 +259,6 @@ def _parse_main_sku_sheet(ws) -> dict:
                 "inner_box_quantity": _safe_int(get("inner_box_quantity")),
                 "carton_code": str(get("carton_code")).strip(),
                 "carton_net_weight_kg": _safe_float(get("carton_net_weight_kg")),
-                "carton_gross_weight_kg": _safe_float(get("carton_gross_weight_kg")),
                 "bom_rows": [],
                 "assembly_rows": [],
                 "packaging_rows": [],
@@ -350,7 +348,7 @@ def build_sku_sample_template() -> bytes:
         "Net Weight (kg)", "Actual CTC", "Threading",
         "HM Bag Code", "LD Polybag Code",
         "Inner Box Code", "Inner Box Quantity",
-        "Carton Code", "Units per Carton", "Carton Net Weight (kg)", "Carton Gross Weight (kg)",
+        "Carton Code", "Units per Carton", "Carton Net Weight (kg)",
         "Component Code", "Qty per SKU",
     ]
     ws.append(headers)
@@ -359,21 +357,21 @@ def build_sku_sample_template() -> bytes:
          "Cast Brass", "Door Handle", "Pair", "Heritage", '6"', "Antique Brass",
          0.42, "96mm", "M6",
          "PKG-HMBAG-S", "PKG-LDPB-M", "PKG-INBOX-DH", 1,
-         "PKG-CTN-20", 20, 9.5, 10.2,
+         "PKG-CTN-20", 20, 9.5,
          "CMP-PLT-DH", 1],
         ["HER-DH-101", "Heritage Door Handle", "", "", "", "", "",
-         "", "", "", "", "", "", "", "", "", "", "", "", "", "",
+         "", "", "", "", "", "", "", "", "", "", "", "", "",
          "CMP-LVR-CP", 2],
         ["HER-CP-204", "Heritage Cabinet Pull", "UID-CP-204", "FAC-CP-204",
          "Cast Brass", "Cabinet Pull", "Piece", "Heritage", '4"', "Antique Brass",
          0.18, "128mm", "M4",
          "PKG-HMBAG-S", "", "PKG-INBOX-DH", 4,
-         "PKG-CTN-20", 50, 11.0, 12.4,
+         "PKG-CTN-20", 50, 11.0,
          "CMP-LVR-CP", 1],
     ]
     for r in sample_rows:
         ws.append(r)
-    widths = [16, 26, 18, 16, 18, 18, 12, 16, 10, 18, 13, 12, 12, 16, 16, 16, 14, 16, 14, 18, 20, 16, 12]
+    widths = [16, 26, 18, 16, 18, 18, 12, 16, 10, 18, 13, 12, 12, 16, 16, 16, 14, 16, 14, 18, 16, 12]
     for i, w in enumerate(widths, start=1):
         col_letter = openpyxl.utils.get_column_letter(i)
         ws.column_dimensions[col_letter].width = w

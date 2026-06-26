@@ -150,11 +150,12 @@ export default function SKUs() {
         net_weight_kg: parseFloat(form.net_weight_kg) || 0,
         inner_box_quantity: parseInt(form.inner_box_quantity, 10) || 0,
         carton_net_weight_kg: parseFloat(form.carton_net_weight_kg) || 0,
-        carton_gross_weight_kg: parseFloat(form.carton_gross_weight_kg) || 0,
         bom: validBom,
         assembly_items: validAssembly,
         packaging_items: validPackaging,
       };
+      // carton_gross_weight_kg is auto-computed server-side; strip if present
+      delete payload.carton_gross_weight_kg;
       if (editing) {
         await api.put(`/skus/${editing.id}`, payload);
         toast.success("SKU updated");
@@ -630,13 +631,13 @@ export default function SKUs() {
                     className="rounded-none"
                   />
                 </Field>
-                <Field label="Carton Gross Weight (kg)">
+                <Field label="Carton Gross Weight (kg) — auto">
                   <Input
                     data-testid="sku-form-cgwt"
-                    type="number" min="0" step="0.01"
-                    value={form.carton_gross_weight_kg}
-                    onChange={(e) => setForm({ ...form, carton_gross_weight_kg: e.target.value })}
-                    className="rounded-none"
+                    type="text"
+                    readOnly
+                    value={form.carton_gross_weight_kg ? Number(form.carton_gross_weight_kg).toFixed(3) : "computed on save"}
+                    className="rounded-none bg-slate-100 text-slate-600 cursor-not-allowed"
                   />
                 </Field>
               </div>

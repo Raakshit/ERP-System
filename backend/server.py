@@ -6,6 +6,7 @@ ROOT_DIR = Path(__file__).parent
 load_dotenv(ROOT_DIR / ".env")
 
 import logging
+import math
 import os
 import uuid
 from datetime import datetime, timezone
@@ -733,6 +734,10 @@ async def list_skus(_user=Depends(auth_dependency)):
     for s in skus:
         for k, v in defaults.items():
             s.setdefault(k, v)
+    # Recompute carton_gross_weight_kg from current packaging master weights
+    pkg_lookup = await _packaging_lookup(db)
+    for s in skus:
+        s["carton_gross_weight_kg"] = _compute_carton_gross_weight(s, pkg_lookup)
     return skus
 
 
@@ -743,6 +748,7 @@ async def create_sku(payload: SKUCreate, _user=Depends(require_role("admin", "su
     doc = _sku_doc_from_payload(payload)
     doc["id"] = new_id()
     doc["created_at"] = now_iso()
+    doc["carton_gross_weight_kg"] = _compute_carton_gross_weight(doc, await _packaging_lookup(db))
     await db.skus.insert_one(doc)
     return strip_id(doc)
 
@@ -750,6 +756,7 @@ async def create_sku(payload: SKUCreate, _user=Depends(require_role("admin", "su
 @api.put("/skus/{sku_id}")
 async def update_sku(sku_id: str, payload: SKUCreate, _user=Depends(require_role("admin", "supervisor"))):
     update_fields = _sku_doc_from_payload(payload)
+    update_fields["carton_gross_weight_kg"] = _compute_carton_gross_weight(update_fields, await _packaging_lookup(db))
     res = await db.skus.update_one({"id": sku_id}, {"$set": update_fields})
     if res.matched_count == 0:
         raise HTTPException(status_code=404, detail="SKU not found")
@@ -757,7 +764,11 @@ async def update_sku(sku_id: str, payload: SKUCreate, _user=Depends(require_role
 
 
 def _sku_doc_from_payload(payload: SKUCreate) -> dict:
-    """Build a Mongo-ready dict from an SKUCreate payload (used by create + update)."""
+    """Build a Mongo-ready dict from an SKUCreate payload (used by create + update).
+
+    Note: `carton_gross_weight_kg` is NOT taken from the payload — it is auto-computed elsewhere
+    from net weight + packaging master weights × per-carton usage.
+    """
     return {
         "code": payload.code.strip(),
         "name": payload.name.strip(),
@@ -781,12 +792,66 @@ def _sku_doc_from_payload(payload: SKUCreate) -> dict:
         "inner_box_quantity": int(payload.inner_box_quantity or 0),
         "carton_code": (payload.carton_code or "").strip().upper(),
         "carton_net_weight_kg": float(payload.carton_net_weight_kg or 0),
-        "carton_gross_weight_kg": float(payload.carton_gross_weight_kg or 0),
         # Lists
         "bom": [b.model_dump() for b in payload.bom],
         "assembly_items": [b.model_dump() for b in payload.assembly_items],
         "packaging_items": [b.model_dump() for b in payload.packaging_items],
     }
+
+
+def _compute_carton_gross_weight(sku: dict, pkg_by_code: dict) -> float:
+    """Compute carton gross weight (kg) = product weight in carton + all packaging consumed for one carton.
+
+    Inputs from SKU:
+      • net_weight_kg          — per single piece
+      • units_per_carton       — pieces per master carton
+      • inner_box_quantity     — pieces per inner box
+      • hm_bag_code, ld_polybag_code, inner_box_code, carton_code (codes → Packaging Master)
+      • packaging_items        — additional packaging (each: packaging_code + qty_per_sku)
+
+    Per-carton packaging usage:
+      • HM Bag     → 1 per piece × units_per_carton
+      • LD Polybag → 1 per piece × units_per_carton
+      • Inner Box  → ceil(units_per_carton / inner_box_quantity)  (if inner_box_quantity > 0)
+      • Master Carton → 1 (counts the empty carton's own weight)
+      • additional packaging_items → qty_per_sku × units_per_carton
+    """
+    upc = int(sku.get("units_per_carton") or 0)
+    net_per_piece = float(sku.get("net_weight_kg") or 0)
+    inner_qty = int(sku.get("inner_box_quantity") or 0)
+
+    if upc <= 0:
+        return 0.0
+
+    product_kg = upc * net_per_piece
+    pkg_kg = 0.0
+
+    def w(code: str) -> float:
+        if not code:
+            return 0.0
+        p = pkg_by_code.get(code.upper())
+        return float(p.get("weight_kg") or 0) if p else 0.0
+
+    pkg_kg += w(sku.get("hm_bag_code")) * upc
+    pkg_kg += w(sku.get("ld_polybag_code")) * upc
+    if inner_qty > 0:
+        pkg_kg += w(sku.get("inner_box_code")) * math.ceil(upc / inner_qty)
+    pkg_kg += w(sku.get("carton_code"))  # 1 master carton
+
+    for item in (sku.get("packaging_items") or []):
+        code = item.get("packaging_code", "")
+        qty = float(item.get("qty_per_sku") or 0)
+        pkg_kg += w(code) * qty * upc
+
+    return round(product_kg + pkg_kg, 4)
+
+
+async def _packaging_lookup(db) -> dict:
+    """Return {code: packaging_doc} for fast weight lookup."""
+    out = {}
+    async for p in db.packagings.find({}, {"_id": 0, "code": 1, "weight_kg": 1}):
+        out[p["code"]] = p
+    return out
 
 
 @api.delete("/skus")
@@ -902,7 +967,7 @@ async def upload_sku_excel(
             v = (payload.get(k) or "").strip() if isinstance(payload.get(k), str) else payload.get(k)
             if v:
                 extra_fields[k] = v
-        for k in ["net_weight_kg", "carton_net_weight_kg", "carton_gross_weight_kg"]:
+        for k in ["net_weight_kg", "carton_net_weight_kg"]:
             v = payload.get(k)
             if v not in (None, "", 0, 0.0):
                 try:
@@ -942,10 +1007,13 @@ async def upload_sku_excel(
                 update_fields["client_id"] = client_doc["id"]
                 update_fields["client_code"] = client_doc["code"]
                 update_fields["client_name"] = client_doc["name"]
+            # Recompute carton_gross_weight_kg from the merged values
+            merged_view = {**existing, **update_fields}
+            update_fields["carton_gross_weight_kg"] = _compute_carton_gross_weight(merged_view, code_to_pack)
             await db.skus.update_one({"id": existing["id"]}, {"$set": update_fields})
             updated += 1
         else:
-            await db.skus.insert_one({
+            new_doc = {
                 "id": new_id(),
                 "code": sku_code,
                 "name": payload["name"],
@@ -963,7 +1031,9 @@ async def upload_sku_excel(
                 "client_name": client_doc["name"] if client_doc else "",
                 "created_at": now_iso(),
                 **extra_fields,
-            })
+            }
+            new_doc["carton_gross_weight_kg"] = _compute_carton_gross_weight(new_doc, code_to_pack)
+            await db.skus.insert_one(new_doc)
             created += 1
 
     return {
