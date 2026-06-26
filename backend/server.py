@@ -462,6 +462,7 @@ async def upload_packaging_excel(
 
     created, updated = 0, 0
     duplicates_in_file: list[str] = []
+    skipped_missing_name: list[str] = []
     seen: set[str] = set()
     for r in rows:
         code = r["code"]
@@ -471,20 +472,30 @@ async def upload_packaging_excel(
         seen.add(code)
         existing = await db.packagings.find_one({"code": code})
         if existing:
-            await db.packagings.update_one(
-                {"id": existing["id"]},
-                {"$set": {
-                    "name": r["name"],
-                    "type": r["type"],
-                    "size": r["size"],
-                    "material": r["material"],
-                    "weight_grams": r["weight_grams"],
-                    "dimensions": r["dimensions"],
-                    "description": r["description"],
-                }},
-            )
+            # MERGE — only $set fields with non-empty values; blanks preserve existing
+            update_fields = {}
+            if r["name"]:
+                update_fields["name"] = r["name"]
+            if r["type"]:
+                update_fields["type"] = r["type"]
+            if r["size"]:
+                update_fields["size"] = r["size"]
+            if r["material"]:
+                update_fields["material"] = r["material"]
+            if r["weight_grams"]:
+                update_fields["weight_grams"] = r["weight_grams"]
+            if r["dimensions"]:
+                update_fields["dimensions"] = r["dimensions"]
+            if r["description"]:
+                update_fields["description"] = r["description"]
+            if update_fields:
+                await db.packagings.update_one({"id": existing["id"]}, {"$set": update_fields})
             updated += 1
         else:
+            # New packaging requires a name
+            if not r["name"]:
+                skipped_missing_name.append(code)
+                continue
             await db.packagings.insert_one({
                 "id": new_id(),
                 "code": code,
@@ -499,7 +510,12 @@ async def upload_packaging_excel(
             })
             created += 1
 
-    return {"created": created, "updated": updated, "duplicates_in_file": duplicates_in_file}
+    return {
+        "created": created,
+        "updated": updated,
+        "duplicates_in_file": duplicates_in_file,
+        "skipped_missing_name": skipped_missing_name,
+    }
 
 
 # ============================================================
@@ -584,6 +600,7 @@ async def upload_component_excel(
 
     created, updated = 0, 0
     duplicates_in_file: list[str] = []
+    skipped_missing_name: list[str] = []
     seen: set[str] = set()
     for r in rows:
         code = r["code"]
@@ -594,16 +611,22 @@ async def upload_component_excel(
 
         existing = await db.components.find_one({"code": code})
         if existing:
-            await db.components.update_one(
-                {"id": existing["id"]},
-                {"$set": {
-                    "name": r["name"],
-                    "category": r["category"],
-                    "description": r["description"],
-                }},
-            )
+            # MERGE — only $set fields whose new value is non-empty; preserves existing values when cell is blank
+            update_fields = {}
+            if r["name"]:
+                update_fields["name"] = r["name"]
+            if r["category"]:
+                update_fields["category"] = r["category"]
+            if r["description"]:
+                update_fields["description"] = r["description"]
+            if update_fields:
+                await db.components.update_one({"id": existing["id"]}, {"$set": update_fields})
             updated += 1
         else:
+            # New component requires a name
+            if not r["name"]:
+                skipped_missing_name.append(code)
+                continue
             await db.components.insert_one({
                 "id": new_id(),
                 "code": code,
@@ -620,6 +643,7 @@ async def upload_component_excel(
         "created": created,
         "updated": updated,
         "duplicates_in_file": duplicates_in_file,
+        "skipped_missing_name": skipped_missing_name,
     }
 
 

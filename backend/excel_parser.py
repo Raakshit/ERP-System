@@ -470,7 +470,7 @@ def parse_component_excel(file_bytes: bytes) -> List[dict]:
 
         code = str(get("code")).strip()
         name = str(get("name")).strip()
-        if not code or not name:
+        if not code:
             continue
         out.append({
             "code": code,
@@ -498,7 +498,7 @@ def build_component_sample_template() -> bytes:
     for i, w in enumerate([18, 28, 16, 50], start=1):
         ws.column_dimensions[chr(64 + i)].width = w
     note_ws = wb.create_sheet("Instructions")
-    note_ws.append(["One row per component. Existing components (matched by Code) will be UPDATED with the new Name/Category/Description; new codes are created."])
+    note_ws.append(["One row per component. New codes are CREATED; existing codes are MERGED — only non-empty cells overwrite the existing values, blanks are PRESERVED."])
     note_ws.append(["Code and Name are required. Category should be one of: Hardware Items, Assembly Items, Packing Items"])
     note_ws.append(["Photos cannot be uploaded via Excel — add training photos individually from the Components page after import."])
     note_ws.column_dimensions["A"].width = 110
@@ -565,7 +565,7 @@ def parse_packaging_excel(file_bytes: bytes) -> List[dict]:
 
         code = str(get("code")).strip().upper()
         name = str(get("name")).strip()
-        if not code or not name:
+        if not code:
             continue
         try:
             wt = float(get("weight_grams") or 0)
@@ -603,7 +603,7 @@ def build_packaging_sample_template() -> bytes:
     note_ws = wb.create_sheet("Instructions")
     note_ws.append(["One row per packaging material. Code is the unique reference (e.g. PKG-HMBAG-S)."])
     note_ws.append(["Type should be one of: HM Bag, LD Polybag, Inner Box, Carton, Bubble Wrap, Tape, Label, Other"])
-    note_ws.append(["Existing codes are UPDATED; new codes are created."])
+    note_ws.append(["MERGE BEHAVIOUR: New codes are CREATED; existing codes are MERGED — only non-empty cells overwrite existing values, blanks are PRESERVED."])
     note_ws.column_dimensions["A"].width = 110
     buf = io.BytesIO()
     wb.save(buf)

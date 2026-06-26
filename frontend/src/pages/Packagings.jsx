@@ -252,7 +252,7 @@ export default function Packagings() {
           <div className="space-y-3">
             <div className="bg-slate-50 border border-slate-200 p-3 text-xs text-slate-700 mono leading-relaxed">
               Columns: <span className="font-bold">Code · Name · Type · Size · Material · Weight (g) · Dimensions · Description</span><br />
-              Existing codes are UPDATED; new codes are created.
+              <span className="text-emerald-700 font-bold">MERGE MODE:</span> New codes are added · For existing codes, only non-empty cells overwrite — blanks preserve existing data.
             </div>
             <Input
               data-testid="pkg-upload-input"

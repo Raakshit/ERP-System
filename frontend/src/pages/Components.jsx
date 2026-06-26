@@ -298,7 +298,7 @@ export default function Components() {
           <div className="space-y-3">
             <div className="bg-slate-50 border border-slate-200 p-3 text-xs text-slate-700 mono leading-relaxed">
               Columns: <span className="font-bold">Code · Name · Category · Description</span><br />
-              Existing component codes are UPDATED; new codes are created. Training photos must be uploaded individually after import.
+              <span className="text-emerald-700 font-bold">MERGE MODE:</span> New codes are added · For existing codes, only non-empty cells overwrite — blanks preserve existing data. Training photos must be uploaded individually after import.
             </div>
             <div>
               <Label className="mono text-[10px] uppercase tracking-widest">Excel File (.xlsx)</Label>
