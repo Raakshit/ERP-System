@@ -81,6 +81,18 @@ export default function Packagings() {
     }
   };
 
+  const removeAll = async () => {
+    if (!confirm(`Delete ALL ${items.length} packaging items? This cannot be undone.\n\nSKUs that reference these will keep their packaging history but may show "missing packaging" warnings.`)) return;
+    if (!confirm("Are you absolutely sure? This will wipe the entire Packaging Master.")) return;
+    try {
+      const { data } = await api.delete("/packagings");
+      toast.success(`Deleted ${data.deleted} packagings`);
+      load();
+    } catch (e) {
+      toast.error(e.response?.data?.detail || "Delete failed");
+    }
+  };
+
   const downloadTemplate = async () => {
     try {
       const res = await api.get("/packagings/sample-template", { responseType: "blob" });
@@ -145,6 +157,16 @@ export default function Packagings() {
           {canEdit && (
             <Button onClick={startCreate} data-testid="add-pkg-btn" className="rounded-none bg-[#0052CC] hover:bg-[#0043A6]">
               <Plus className="h-4 w-4 mr-2" /> New Packaging
+            </Button>
+          )}
+          {user?.role === "admin" && items.length > 0 && (
+            <Button
+              data-testid="pkg-delete-all-btn"
+              onClick={removeAll}
+              variant="outline"
+              className="rounded-none border-red-300 text-red-700 hover:bg-red-50"
+            >
+              <Trash2 className="h-4 w-4 mr-2" /> Delete All
             </Button>
           )}
         </div>

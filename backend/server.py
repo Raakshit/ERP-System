@@ -420,6 +420,12 @@ async def update_packaging(packaging_id: str, payload: PackagingCreate, _user=De
     return strip_id(await db.packagings.find_one({"id": packaging_id}))
 
 
+@api.delete("/packagings")
+async def delete_all_packagings(_user=Depends(require_role("admin"))):
+    res = await db.packagings.delete_many({})
+    return {"deleted": res.deleted_count}
+
+
 @api.delete("/packagings/{packaging_id}")
 async def delete_packaging(packaging_id: str, _user=Depends(require_role("admin"))):
     res = await db.packagings.delete_one({"id": packaging_id})
@@ -536,6 +542,12 @@ async def update_component(component_id: str, payload: ComponentCreate, _user=De
     if res.matched_count == 0:
         raise HTTPException(status_code=404, detail="Component not found")
     return strip_id(await db.components.find_one({"id": component_id}))
+
+
+@api.delete("/components")
+async def delete_all_components(_user=Depends(require_role("admin"))):
+    res = await db.components.delete_many({})
+    return {"deleted": res.deleted_count}
 
 
 @api.delete("/components/{component_id}")

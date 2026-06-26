@@ -66,6 +66,18 @@ export default function Components() {
     load();
   };
 
+  const removeAll = async () => {
+    if (!confirm(`Delete ALL ${items.length} components? This cannot be undone.\n\nSKUs that reference these components will keep their BOM history but may show "missing component" warnings.`)) return;
+    if (!confirm("Are you absolutely sure? This will wipe the entire Component Master.")) return;
+    try {
+      const { data } = await api.delete("/components");
+      toast.success(`Deleted ${data.deleted} components`);
+      load();
+    } catch (e) {
+      toast.error(e.response?.data?.detail || "Delete failed");
+    }
+  };
+
   const uploadPhoto = async (id, file, isPrimary = false) => {
     if (!file) return;
     const form = new FormData();
@@ -144,6 +156,16 @@ export default function Components() {
           {canEdit && (
             <Button onClick={startCreate} data-testid="add-component-btn" className="rounded-none bg-[#0052CC] hover:bg-[#0043A6]">
               <Plus className="h-4 w-4 mr-2" /> New Component
+            </Button>
+          )}
+          {user?.role === "admin" && items.length > 0 && (
+            <Button
+              data-testid="comp-delete-all-btn"
+              onClick={removeAll}
+              variant="outline"
+              className="rounded-none border-red-300 text-red-700 hover:bg-red-50"
+            >
+              <Trash2 className="h-4 w-4 mr-2" /> Delete All
             </Button>
           )}
         </div>
