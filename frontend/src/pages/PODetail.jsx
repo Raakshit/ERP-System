@@ -369,7 +369,7 @@ export default function PODetail() {
 
                 {/* ============ RIGHT: Components (Forging → Finishing) ============ */}
                 <div className="xl:col-span-7 space-y-6">
-                  {[...COMPONENT_CATEGORIES, "Uncategorized"].map((category) => {
+                  {[...COMPONENT_CATEGORIES, "Uncategorized"].filter((c) => c !== "Packing Items").map((category) => {
                     const rows = breakdown.filter((b) => (b.component_category || "Uncategorized") === category);
                     if (rows.length === 0) return null;
                     const groups = groupByComponent(rows, skuFinish);
