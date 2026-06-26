@@ -623,7 +623,7 @@ export default function SKUs() {
                 </Field>
                 <Field label="Carton Net Weight (kg)">
                   <Input
-                    data-testid="sku-form-cartnet"
+                    data-testid="sku-form-cnwt"
                     type="number" min="0" step="0.01"
                     value={form.carton_net_weight_kg}
                     onChange={(e) => setForm({ ...form, carton_net_weight_kg: e.target.value })}
@@ -632,7 +632,7 @@ export default function SKUs() {
                 </Field>
                 <Field label="Carton Gross Weight (kg)">
                   <Input
-                    data-testid="sku-form-cartgross"
+                    data-testid="sku-form-cgwt"
                     type="number" min="0" step="0.01"
                     value={form.carton_gross_weight_kg}
                     onChange={(e) => setForm({ ...form, carton_gross_weight_kg: e.target.value })}
