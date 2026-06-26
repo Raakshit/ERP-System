@@ -228,40 +228,248 @@ async def _migrate_weight_units(db):
 
 # ============================================================
 # DEFAULT COMPONENT SUBTYPES (seed on startup; idempotent)
+# These attribute fields are UNIQUE to the subtype — they do NOT duplicate the
+# standard form fields (Material, Weight (kg), Length/Width/Height (mm))
+# which now live on every Component regardless of category.
 # ============================================================
 DEFAULT_SUBTYPES = {
     "Assembly": [
-        {"name": "Washer",     "fields": [{"key": "size", "label": "Size", "type": "text"}, {"key": "material", "label": "Material", "type": "text"}, {"key": "thickness_mm", "label": "Thickness (mm)", "type": "number"}]},
-        {"name": "Spring",     "fields": [{"key": "size", "label": "Size", "type": "text"}, {"key": "material", "label": "Material", "type": "text"}, {"key": "wire_diameter_mm", "label": "Wire Dia (mm)", "type": "number"}]},
-        {"name": "Circlip",    "fields": [{"key": "size", "label": "Size", "type": "text"}, {"key": "material", "label": "Material", "type": "text"}]},
-        {"name": "Grub Screw", "fields": [{"key": "thread", "label": "Thread", "type": "text"}, {"key": "length_mm", "label": "Length (mm)", "type": "number"}, {"key": "material", "label": "Material", "type": "text"}]},
-        {"name": "Brass Pin",  "fields": [{"key": "length_mm", "label": "Length (mm)", "type": "number"}, {"key": "diameter_mm", "label": "Diameter (mm)", "type": "number"}]},
+        {"name": "Washer",       "fields": [
+            {"key": "inner_diameter_mm", "label": "Inner Dia (mm)", "type": "number"},
+            {"key": "outer_diameter_mm", "label": "Outer Dia (mm)", "type": "number"},
+            {"key": "thickness_mm", "label": "Thickness (mm)", "type": "number"},
+            {"key": "type", "label": "Type (Flat / Spring / Lock / Star)", "type": "text"},
+            {"key": "finish", "label": "Finish", "type": "text"},
+        ]},
+        {"name": "Spring",       "fields": [
+            {"key": "type", "label": "Type (Compression / Extension / Torsion)", "type": "text"},
+            {"key": "wire_diameter_mm", "label": "Wire Dia (mm)", "type": "number"},
+            {"key": "outer_diameter_mm", "label": "Outer Dia (mm)", "type": "number"},
+            {"key": "free_length_mm", "label": "Free Length (mm)", "type": "number"},
+            {"key": "active_coils", "label": "Active Coils", "type": "number"},
+            {"key": "spring_rate", "label": "Spring Rate (N/mm)", "type": "number"},
+        ]},
+        {"name": "Circlip",      "fields": [
+            {"key": "type", "label": "Type (Internal / External)", "type": "text"},
+            {"key": "shaft_bore_mm", "label": "Shaft / Bore Dia (mm)", "type": "number"},
+            {"key": "thickness_mm", "label": "Thickness (mm)", "type": "number"},
+            {"key": "standard", "label": "Standard (DIN 471 / 472 / etc.)", "type": "text"},
+        ]},
+        {"name": "Grub Screw",   "fields": [
+            {"key": "thread", "label": "Thread (M3 / M4 / M5 / …)", "type": "text"},
+            {"key": "drive_type", "label": "Drive (Hex / Slot / Phillips)", "type": "text"},
+            {"key": "point_type", "label": "Point (Cup / Cone / Flat / Dog)", "type": "text"},
+            {"key": "finish", "label": "Finish", "type": "text"},
+        ]},
+        {"name": "Brass Pin",    "fields": [
+            {"key": "type", "label": "Type (Solid / Hollow / Spring / Roll)", "type": "text"},
+            {"key": "diameter_mm", "label": "Diameter (mm)", "type": "number"},
+            {"key": "tolerance", "label": "Tolerance (m6 / h7 / ±0.05 …)", "type": "text"},
+            {"key": "finish", "label": "Finish", "type": "text"},
+        ]},
+        {"name": "Dowel Pin",    "fields": [
+            {"key": "diameter_mm", "label": "Diameter (mm)", "type": "number"},
+            {"key": "tolerance", "label": "Tolerance (m6 / h7 / …)", "type": "text"},
+            {"key": "hardness_hrc", "label": "Hardness (HRC)", "type": "number"},
+        ]},
+        {"name": "O-Ring",       "fields": [
+            {"key": "inner_diameter_mm", "label": "Inner Dia (mm)", "type": "number"},
+            {"key": "cross_section_mm", "label": "Cross-section (mm)", "type": "number"},
+            {"key": "compound", "label": "Compound (NBR / EPDM / Silicone / Viton)", "type": "text"},
+            {"key": "hardness_shore_a", "label": "Hardness (Shore A)", "type": "number"},
+        ]},
+        {"name": "Bush",         "fields": [
+            {"key": "type", "label": "Type (Plain / Flanged / Self-lubricating)", "type": "text"},
+            {"key": "inner_diameter_mm", "label": "Bore (mm)", "type": "number"},
+            {"key": "outer_diameter_mm", "label": "Outer Dia (mm)", "type": "number"},
+        ]},
+        {"name": "Magnet",       "fields": [
+            {"key": "type", "label": "Type (Neodymium / Ferrite / SmCo)", "type": "text"},
+            {"key": "grade", "label": "Grade (N35 / N42 / Y30 / …)", "type": "text"},
+            {"key": "shape", "label": "Shape (Disc / Block / Ring / Cylinder)", "type": "text"},
+            {"key": "pull_force_kg", "label": "Pull Force (kg)", "type": "number"},
+        ]},
+        {"name": "Bearing",      "fields": [
+            {"key": "type", "label": "Type (Ball / Roller / Needle / Thrust)", "type": "text"},
+            {"key": "bore_mm", "label": "Bore (mm)", "type": "number"},
+            {"key": "outer_diameter_mm", "label": "Outer Dia (mm)", "type": "number"},
+            {"key": "standard", "label": "Designation (6201 / 608ZZ / …)", "type": "text"},
+        ]},
     ],
     "Fasteners": [
-        {"name": "Wood Screw",    "fields": [{"key": "material", "label": "Material", "type": "text"}, {"key": "thread", "label": "Thread", "type": "text"}, {"key": "size", "label": "Size", "type": "text"}, {"key": "head_type", "label": "Head Type", "type": "text"}, {"key": "finish", "label": "Finish", "type": "text"}, {"key": "length_mm", "label": "Length (mm)", "type": "number"}]},
-        {"name": "Machine Screw", "fields": [{"key": "material", "label": "Material", "type": "text"}, {"key": "thread", "label": "Thread", "type": "text"}, {"key": "size", "label": "Size", "type": "text"}, {"key": "head_type", "label": "Head Type", "type": "text"}, {"key": "finish", "label": "Finish", "type": "text"}, {"key": "length_mm", "label": "Length (mm)", "type": "number"}]},
-        {"name": "Bolt",          "fields": [{"key": "material", "label": "Material", "type": "text"}, {"key": "thread", "label": "Thread", "type": "text"}, {"key": "size", "label": "Size", "type": "text"}, {"key": "length_mm", "label": "Length (mm)", "type": "number"}]},
-        {"name": "Nut",           "fields": [{"key": "material", "label": "Material", "type": "text"}, {"key": "thread", "label": "Thread", "type": "text"}, {"key": "size", "label": "Size", "type": "text"}]},
+        {"name": "Wood Screw",          "fields": [
+            {"key": "thread", "label": "Thread / Gauge (e.g. #6 / 4mm)", "type": "text"},
+            {"key": "head_type", "label": "Head Type (Pan / Flat / Csk / Round)", "type": "text"},
+            {"key": "drive_type", "label": "Drive (Phillips / Pozi / Slot / Hex)", "type": "text"},
+            {"key": "point_type", "label": "Point (Sharp / Self-drilling)", "type": "text"},
+            {"key": "finish", "label": "Finish (Brass / Zinc / Black Oxide)", "type": "text"},
+        ]},
+        {"name": "Machine Screw",       "fields": [
+            {"key": "thread", "label": "Thread (M3 / M4 / M5 / M6 / …)", "type": "text"},
+            {"key": "head_type", "label": "Head Type (Pan / Csk / Round / Cheese)", "type": "text"},
+            {"key": "drive_type", "label": "Drive (Phillips / Slot / Pozi)", "type": "text"},
+            {"key": "grade", "label": "Grade (4.8 / 8.8 / A2 / A4)", "type": "text"},
+            {"key": "finish", "label": "Finish", "type": "text"},
+            {"key": "standard", "label": "Standard (DIN 84 / ISO 7045 / …)", "type": "text"},
+        ]},
+        {"name": "Self-Tapping Screw",  "fields": [
+            {"key": "thread", "label": "Thread / Gauge", "type": "text"},
+            {"key": "head_type", "label": "Head Type", "type": "text"},
+            {"key": "drive_type", "label": "Drive", "type": "text"},
+            {"key": "point_type", "label": "Point (Type A / B / AB / 17)", "type": "text"},
+            {"key": "finish", "label": "Finish", "type": "text"},
+        ]},
+        {"name": "Hex Bolt",            "fields": [
+            {"key": "thread", "label": "Thread (M5 / M6 / M8 / …)", "type": "text"},
+            {"key": "grade", "label": "Grade (4.8 / 8.8 / 10.9 / 12.9 / A2 / A4)", "type": "text"},
+            {"key": "head_type", "label": "Head Type (Hex / Flange / Square)", "type": "text"},
+            {"key": "finish", "label": "Finish (Zinc / Black / HDG)", "type": "text"},
+            {"key": "standard", "label": "Standard (DIN 933 / 931 / …)", "type": "text"},
+        ]},
+        {"name": "Allen Bolt",          "fields": [
+            {"key": "thread", "label": "Thread", "type": "text"},
+            {"key": "head_type", "label": "Head Type (SHCS / BHCS / FHCS / Low-Head)", "type": "text"},
+            {"key": "grade", "label": "Grade (8.8 / 10.9 / 12.9 / A2)", "type": "text"},
+            {"key": "finish", "label": "Finish", "type": "text"},
+        ]},
+        {"name": "Carriage Bolt",       "fields": [
+            {"key": "thread", "label": "Thread", "type": "text"},
+            {"key": "grade", "label": "Grade", "type": "text"},
+            {"key": "finish", "label": "Finish", "type": "text"},
+        ]},
+        {"name": "Anchor Bolt",         "fields": [
+            {"key": "thread", "label": "Thread", "type": "text"},
+            {"key": "type", "label": "Type (Wedge / Sleeve / Drop-in / Chemical)", "type": "text"},
+            {"key": "finish", "label": "Finish", "type": "text"},
+        ]},
+        {"name": "Hex Nut",             "fields": [
+            {"key": "thread", "label": "Thread", "type": "text"},
+            {"key": "type", "label": "Type (Standard / Thin / Heavy / Castle / Wing / Cap)", "type": "text"},
+            {"key": "grade", "label": "Grade (4 / 6 / 8 / A2 / A4)", "type": "text"},
+            {"key": "finish", "label": "Finish", "type": "text"},
+        ]},
+        {"name": "Lock Nut",            "fields": [
+            {"key": "thread", "label": "Thread", "type": "text"},
+            {"key": "type", "label": "Type (Nylock / Stover / Castle / Flange)", "type": "text"},
+            {"key": "grade", "label": "Grade", "type": "text"},
+            {"key": "finish", "label": "Finish", "type": "text"},
+        ]},
+        {"name": "Rivet",               "fields": [
+            {"key": "type", "label": "Type (Solid / Pop / Blind / Tubular / Semi-tubular)", "type": "text"},
+            {"key": "diameter_mm", "label": "Diameter (mm)", "type": "number"},
+            {"key": "grip_range_mm", "label": "Grip Range (mm)", "type": "text"},
+            {"key": "finish", "label": "Finish", "type": "text"},
+        ]},
+        {"name": "Threaded Insert",     "fields": [
+            {"key": "thread", "label": "Internal Thread", "type": "text"},
+            {"key": "outer_diameter_mm", "label": "Outer Dia (mm)", "type": "number"},
+            {"key": "type", "label": "Type (Heat-set / Press-fit / Self-tapping / Helicoil)", "type": "text"},
+        ]},
     ],
     "Packaging": [
-        {"name": "HM Bag",      "fields": [{"key": "length_mm", "label": "Length (mm)", "type": "number"}, {"key": "width_mm", "label": "Width (mm)", "type": "number"}, {"key": "gsm", "label": "GSM", "type": "number"}]},
-        {"name": "LD Polybag",  "fields": [{"key": "length_mm", "label": "Length (mm)", "type": "number"}, {"key": "width_mm", "label": "Width (mm)", "type": "number"}, {"key": "gsm", "label": "GSM", "type": "number"}]},
-        {"name": "Bubble Bag",  "fields": [{"key": "length_mm", "label": "Length (mm)", "type": "number"}, {"key": "width_mm", "label": "Width (mm)", "type": "number"}]},
-        {"name": "Dibbi",       "fields": [{"key": "length_mm", "label": "Length (mm)", "type": "number"}, {"key": "width_mm", "label": "Width (mm)", "type": "number"}, {"key": "height_mm", "label": "Height (mm)", "type": "number"}, {"key": "outer_gsm", "label": "Outer GSM", "type": "number"}, {"key": "inner_gsm", "label": "Inner GSM", "type": "number"}, {"key": "fluting_strength", "label": "Fluting Strength", "type": "text"}]},
-        {"name": "Inner Box",   "fields": [{"key": "length_mm", "label": "Length (mm)", "type": "number"}, {"key": "width_mm", "label": "Width (mm)", "type": "number"}, {"key": "height_mm", "label": "Height (mm)", "type": "number"}, {"key": "outer_gsm", "label": "Outer GSM", "type": "number"}, {"key": "inner_gsm", "label": "Inner GSM", "type": "number"}, {"key": "fluting_strength", "label": "Fluting Strength", "type": "text"}]},
-        {"name": "Carton",      "fields": [{"key": "length_mm", "label": "Length (mm)", "type": "number"}, {"key": "width_mm", "label": "Width (mm)", "type": "number"}, {"key": "height_mm", "label": "Height (mm)", "type": "number"}, {"key": "outer_gsm", "label": "Outer GSM", "type": "number"}, {"key": "inner_gsm", "label": "Inner GSM", "type": "number"}, {"key": "fluting_strength", "label": "Fluting Strength", "type": "text"}]},
-        {"name": "Bubble Wrap", "fields": [{"key": "size", "label": "Size", "type": "text"}]},
-        {"name": "Tape",        "fields": [{"key": "size", "label": "Size", "type": "text"}, {"key": "material", "label": "Material", "type": "text"}]},
-        {"name": "Label",       "fields": [{"key": "size", "label": "Size", "type": "text"}]},
+        {"name": "HM Bag",       "fields": [
+            {"key": "gsm", "label": "GSM (microns × density)", "type": "number"},
+            {"key": "sealing_type", "label": "Sealing (Heat-seal / Self-seal / Open-top)", "type": "text"},
+            {"key": "print", "label": "Print (Plain / 1-colour / Multi-colour)", "type": "text"},
+            {"key": "transparency", "label": "Transparency (Clear / Translucent / Opaque)", "type": "text"},
+        ]},
+        {"name": "LD Polybag",   "fields": [
+            {"key": "gsm", "label": "GSM (microns × density)", "type": "number"},
+            {"key": "self_adhesive_flap", "label": "Self-adhesive Flap? (Yes / No)", "type": "text"},
+            {"key": "print", "label": "Print", "type": "text"},
+            {"key": "transparency", "label": "Transparency", "type": "text"},
+        ]},
+        {"name": "Bubble Bag",   "fields": [
+            {"key": "bubble_size_mm", "label": "Bubble Size (mm)", "type": "number"},
+            {"key": "layers", "label": "Layers (Single / Double)", "type": "text"},
+            {"key": "sealing_type", "label": "Sealing (Self-seal / Open)", "type": "text"},
+        ]},
+        {"name": "Bubble Wrap",  "fields": [
+            {"key": "bubble_size_mm", "label": "Bubble Size (mm)", "type": "number"},
+            {"key": "roll_width_mm", "label": "Roll Width (mm)", "type": "number"},
+            {"key": "roll_length_m", "label": "Roll Length (m)", "type": "number"},
+        ]},
+        {"name": "Dibbi",        "fields": [
+            {"key": "ply", "label": "Ply (3-ply / 5-ply / 7-ply)", "type": "text"},
+            {"key": "outer_gsm", "label": "Outer GSM", "type": "number"},
+            {"key": "inner_gsm", "label": "Inner GSM", "type": "number"},
+            {"key": "fluting_grade", "label": "Fluting Grade (A / B / C / E / F)", "type": "text"},
+            {"key": "bursting_strength", "label": "Bursting Strength (kgf/cm²)", "type": "number"},
+            {"key": "print_type", "label": "Print (None / 1-col / CMYK / Pantone)", "type": "text"},
+            {"key": "lamination", "label": "Lamination (Matte / Gloss / None)", "type": "text"},
+        ]},
+        {"name": "Inner Box",    "fields": [
+            {"key": "ply", "label": "Ply (3-ply / 5-ply)", "type": "text"},
+            {"key": "outer_gsm", "label": "Outer GSM", "type": "number"},
+            {"key": "inner_gsm", "label": "Inner GSM", "type": "number"},
+            {"key": "fluting_grade", "label": "Fluting Grade", "type": "text"},
+            {"key": "bursting_strength", "label": "Bursting Strength (kgf/cm²)", "type": "number"},
+            {"key": "print_type", "label": "Print", "type": "text"},
+        ]},
+        {"name": "Carton",       "fields": [
+            {"key": "ply", "label": "Ply (3 / 5 / 7-ply)", "type": "text"},
+            {"key": "outer_gsm", "label": "Outer GSM", "type": "number"},
+            {"key": "inner_gsm", "label": "Inner GSM", "type": "number"},
+            {"key": "fluting_grade", "label": "Fluting Grade (A / B / C / E)", "type": "text"},
+            {"key": "bursting_strength", "label": "Bursting Strength (kgf/cm²)", "type": "number"},
+            {"key": "edge_crush_test", "label": "ECT (lb/in)", "type": "number"},
+        ]},
+        {"name": "Tape",         "fields": [
+            {"key": "length_m", "label": "Length (m)", "type": "number"},
+            {"key": "adhesive_type", "label": "Adhesive (Acrylic / Hot-melt / Rubber)", "type": "text"},
+            {"key": "colour", "label": "Colour (Clear / Brown / Printed)", "type": "text"},
+        ]},
+        {"name": "Label",        "fields": [
+            {"key": "substrate", "label": "Substrate (Paper / Polyester / Vinyl / Synthetic)", "type": "text"},
+            {"key": "adhesive_type", "label": "Adhesive (Permanent / Removable / Freezer)", "type": "text"},
+            {"key": "print_type", "label": "Print (Thermal / Direct / Pre-printed)", "type": "text"},
+            {"key": "finish", "label": "Finish (Matte / Gloss / Lamination)", "type": "text"},
+        ]},
+        {"name": "Foam Insert",  "fields": [
+            {"key": "type", "label": "Type (EPE / EVA / PU / PE)", "type": "text"},
+            {"key": "density_kgm3", "label": "Density (kg/m³)", "type": "number"},
+            {"key": "colour", "label": "Colour", "type": "text"},
+        ]},
+        {"name": "Strapping",    "fields": [
+            {"key": "strap_material", "label": "Material (PP / PET / Steel)", "type": "text"},
+            {"key": "tensile_strength_kg", "label": "Tensile Strength (kg)", "type": "number"},
+        ]},
+        {"name": "Shrink Wrap",  "fields": [
+            {"key": "thickness_microns", "label": "Thickness (microns)", "type": "number"},
+            {"key": "roll_width_mm", "label": "Roll Width (mm)", "type": "number"},
+            {"key": "shrink_ratio", "label": "Shrink Ratio (%)", "type": "number"},
+        ]},
+        {"name": "Silica Gel",   "fields": [
+            {"key": "weight_grams", "label": "Sachet Weight (g)", "type": "number"},
+            {"key": "indicating", "label": "Indicating? (Yes / No)", "type": "text"},
+        ]},
     ],
+}
+
+# Reserved standard form keys — these MUST NOT appear in any subtype's fields list
+# (the form already renders them as core fields on every category).
+_RESERVED_SUBTYPE_KEYS = {"material", "weight", "weight_kg", "length_mm", "width_mm", "height_mm"}
+
+# Legacy seed keys (from the original sparse default fields) — when an existing subtype's
+# fields are entirely composed of these we know it was auto-seeded, never user-customised,
+# and can be safely upgraded to the new comprehensive defaults.
+_LEGACY_SEED_KEYS = _RESERVED_SUBTYPE_KEYS | {
+    "size", "thread", "head_type", "finish", "thickness_mm", "wire_diameter_mm",
+    "diameter_mm", "outer_gsm", "inner_gsm", "fluting_strength", "gsm",
 }
 
 
 async def _seed_component_subtypes(db):
-    inserted = 0
+    inserted, upgraded, cleaned = 0, 0, 0
+    # First pass: insert / upgrade defined defaults
     for category, subtypes in DEFAULT_SUBTYPES.items():
         for s in subtypes:
-            if not await db.component_subtypes.find_one({"category": category, "name": s["name"]}):
+            existing = await db.component_subtypes.find_one(
+                {"category": category, "name": s["name"]}, {"_id": 0}
+            )
+            new_field_keys = {f.get("key") for f in s["fields"] if isinstance(f, dict)}
+            safe_upgrade_keys = _LEGACY_SEED_KEYS | new_field_keys
+            if not existing:
                 await db.component_subtypes.insert_one({
                     "id": new_id(),
                     "category": category,
@@ -270,8 +478,28 @@ async def _seed_component_subtypes(db):
                     "created_at": now_iso(),
                 })
                 inserted += 1
-    if inserted:
-        logger.info(f"Seeded {inserted} default component subtypes")
+                continue
+            current_fields = existing.get("fields") or []
+            current_keys = {f.get("key") for f in current_fields if isinstance(f, dict)}
+            if current_keys.issubset(safe_upgrade_keys) and current_keys != new_field_keys:
+                await db.component_subtypes.update_one(
+                    {"id": existing["id"]}, {"$set": {"fields": s["fields"]}}
+                )
+                upgraded += 1
+
+    # Second pass: strip reserved keys from ALL subtypes (covers legacy entries
+    # not present in DEFAULT_SUBTYPES, e.g. legacy "Bolt", "Nut" rows).
+    async for st in db.component_subtypes.find({}, {"_id": 0, "id": 1, "fields": 1}):
+        fields = st.get("fields") or []
+        pruned = [f for f in fields if isinstance(f, dict) and f.get("key") not in _RESERVED_SUBTYPE_KEYS]
+        if len(pruned) != len(fields):
+            await db.component_subtypes.update_one(
+                {"id": st["id"]}, {"$set": {"fields": pruned}}
+            )
+            cleaned += 1
+
+    if inserted or upgraded or cleaned:
+        logger.info(f"Component subtypes — inserted: {inserted}, upgraded to defaults: {upgraded}, cleaned reserved keys: {cleaned}")
 
 
 # ---------- helpers ----------

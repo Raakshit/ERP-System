@@ -51,6 +51,11 @@ Build a full-stack production tracking app for a factory. After receiving a Purc
 - **SKU list table mirrors the SKU Attributes template** — columns: Client (first) · SKU Code · SKU Name · Unique Code · Factory Code · Prod. Category · Product Type · Unit · Collection · Size · Finish · Net Wt (kg) · CTC + Actions.
 - **Client field on SKU**: `SKUCreate.client_id` accepted by `/api/skus` POST + PUT; backend resolves it into `client_code` / `client_name` automatically.
 - **Component "New / Edit" form matches the Component Excel template** — Code · Name · Description · Material · Weight (kg) · Length / Width / Height (mm) are now shown for ALL categories (Hardware, Assembly, Fasteners, Packaging). Subtype-specific extra attributes are still rendered below the standard fields for non-Hardware categories.
+- **36 default Component subtypes** auto-seeded on startup with comprehensive, domain-relevant attribute schemas (no duplicates of the standard form fields):
+  - **Assembly (10)**: Washer · Spring · Circlip · Grub Screw · Brass Pin · Dowel Pin · O-Ring · Bush · Magnet · Bearing
+  - **Fasteners (13)**: Wood Screw · Machine Screw · Self-Tapping Screw · Hex Bolt · Allen Bolt · Carriage Bolt · Anchor Bolt · Hex Nut · Lock Nut · Rivet · Threaded Insert · (legacy Bolt/Nut preserved)
+  - **Packaging (13)**: HM Bag · LD Polybag · Bubble Bag · Bubble Wrap · Dibbi · Inner Box · Carton · Tape · Label · Foam Insert · Strapping · Shrink Wrap · Silica Gel
+  - Idempotent seed: inserts new ones, upgrades only those that have never been user-customised, and strips any field key colliding with the standard form fields (`material`, `weight_kg`, `length_mm`, `width_mm`, `height_mm`).
 
 ## Backlog (P1/P2)
 - P1: AI Image Recognition Checker flow (Gemini 3 Flash vision + Emergent Object Storage) — checkers upload mobile photos, AI suggests component with confidence (CORE REQUIREMENT still unbuilt)
