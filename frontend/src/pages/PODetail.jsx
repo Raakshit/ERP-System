@@ -50,7 +50,7 @@ export default function PODetail() {
         <div className="flex items-end justify-between mt-3 flex-wrap gap-4">
           <div>
             <div className="mono text-[10px] uppercase tracking-[0.3em] text-slate-500">
-              Client · {po.client_name || "—"} · Delivery {po.delivery_date || "—"}
+              Client · {po.client_code ? `${po.client_code} — ${po.client_name}` : (po.client_name || "—")} · Delivery {po.delivery_date || "—"}
             </div>
             <h1 className="display text-3xl lg:text-4xl font-black tracking-tighter text-slate-900 mt-1">
               {po.po_number}

@@ -75,6 +75,7 @@ async def on_startup():
     await db.pos.create_index("po_number")
     await db.production_entries.create_index("po_id")
     await db.production_entries.create_index([("created_at", -1)])
+    await db.clients.create_index("code", unique=True)
 
     # storage
     init_storage()
@@ -200,6 +201,88 @@ async def delete_user(user_id: str, admin: dict = Depends(require_role("admin"))
     res = await db.users.delete_one({"id": user_id})
     if res.deleted_count == 0:
         raise HTTPException(status_code=404, detail="User not found")
+    return {"ok": True}
+
+
+# ============================================================
+# COMPONENTS
+# ============================================================
+# ============================================================
+# CLIENTS
+# ============================================================
+class ClientCreate(BaseModel):
+    code: str
+    name: str
+    contact_person: Optional[str] = ""
+    email: Optional[str] = ""
+    phone: Optional[str] = ""
+    address: Optional[str] = ""
+    notes: Optional[str] = ""
+
+
+@api.get("/clients")
+async def list_clients(_user=Depends(auth_dependency)):
+    return await list_docs(db.clients, sort=[("name", 1)])
+
+
+@api.post("/clients")
+async def create_client(payload: ClientCreate, _user=Depends(require_role("admin", "supervisor"))):
+    code = payload.code.strip().upper()
+    if not code or not payload.name.strip():
+        raise HTTPException(status_code=400, detail="Code and name required")
+    if await db.clients.find_one({"code": code}):
+        raise HTTPException(status_code=409, detail="Client code already exists")
+    doc = {
+        "id": new_id(),
+        "code": code,
+        "name": payload.name.strip(),
+        "contact_person": payload.contact_person or "",
+        "email": payload.email or "",
+        "phone": payload.phone or "",
+        "address": payload.address or "",
+        "notes": payload.notes or "",
+        "created_at": now_iso(),
+    }
+    await db.clients.insert_one(doc)
+    return strip_id(doc)
+
+
+@api.put("/clients/{client_id}")
+async def update_client(client_id: str, payload: ClientCreate, _user=Depends(require_role("admin", "supervisor"))):
+    code = payload.code.strip().upper()
+    existing = await db.clients.find_one({"code": code})
+    if existing and existing["id"] != client_id:
+        raise HTTPException(status_code=409, detail="Client code already exists")
+    res = await db.clients.update_one(
+        {"id": client_id},
+        {"$set": {
+            "code": code,
+            "name": payload.name.strip(),
+            "contact_person": payload.contact_person or "",
+            "email": payload.email or "",
+            "phone": payload.phone or "",
+            "address": payload.address or "",
+            "notes": payload.notes or "",
+        }},
+    )
+    if res.matched_count == 0:
+        raise HTTPException(status_code=404, detail="Client not found")
+    # Propagate name/code to existing POs
+    await db.pos.update_many(
+        {"client_id": client_id},
+        {"$set": {"client_name": payload.name.strip(), "client_code": code}},
+    )
+    return strip_id(await db.clients.find_one({"id": client_id}))
+
+
+@api.delete("/clients/{client_id}")
+async def delete_client(client_id: str, _user=Depends(require_role("admin"))):
+    in_use = await db.pos.count_documents({"client_id": client_id})
+    if in_use:
+        raise HTTPException(status_code=400, detail=f"Client used by {in_use} PO(s); cannot delete")
+    res = await db.clients.delete_one({"id": client_id})
+    if res.deleted_count == 0:
+        raise HTTPException(status_code=404, detail="Client not found")
     return {"ok": True}
 
 
@@ -347,6 +430,7 @@ async def download_sample_template(_user=Depends(auth_dependency)):
 async def upload_po_excel(
     file: UploadFile = File(...),
     client_name: str = Form(""),
+    client_id: str = Form(""),
     delivery_date: str = Form(""),
     _user=Depends(require_role("admin", "supervisor")),
 ):
@@ -360,6 +444,14 @@ async def upload_po_excel(
 
     if not rows:
         raise HTTPException(status_code=400, detail="No valid rows found in Excel")
+
+    # Resolve client from id (preferred) or name
+    client_code = ""
+    if client_id:
+        cl = await db.clients.find_one({"id": client_id}, {"_id": 0})
+        if cl:
+            client_name = cl["name"]
+            client_code = cl["code"]
 
     # Group by PO Number
     by_po: dict[str, list[dict]] = {}
@@ -386,6 +478,8 @@ async def upload_po_excel(
         doc = {
             "id": new_id(),
             "po_number": po_number,
+            "client_id": client_id or None,
+            "client_code": client_code,
             "client_name": client_name or "",
             "items": po_items,
             "status": "open",

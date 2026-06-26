@@ -5,6 +5,7 @@ import {
   FileSpreadsheet,
   Package,
   Wrench,
+  Building2,
   Users as UsersIcon,
   Camera,
   LogOut,
@@ -15,6 +16,7 @@ import { Button } from "@/components/ui/button";
 const NAV = [
   { to: "/", label: "Dashboard", icon: LayoutDashboard, end: true, roles: ["admin", "supervisor", "manager", "checker"] },
   { to: "/pos", label: "Purchase Orders", icon: FileSpreadsheet, roles: ["admin", "supervisor", "manager", "checker"] },
+  { to: "/clients", label: "Clients", icon: Building2, roles: ["admin", "supervisor", "manager"] },
   { to: "/skus", label: "SKU Master", icon: Package, roles: ["admin", "supervisor", "manager"] },
   { to: "/components", label: "Components", icon: Wrench, roles: ["admin", "supervisor", "manager"] },
   { to: "/users", label: "Users", icon: UsersIcon, roles: ["admin"] },

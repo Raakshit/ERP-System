@@ -69,6 +69,7 @@ SAMPLE_SKUS = [
 
 SAMPLE_PO = {
     "po_number": "PO-2025-DEMO",
+    "client_code": "HHC",
     "client_name": "Heritage Hardware Co.",
     "delivery_date": "2025-04-30",
     "items": [
@@ -77,6 +78,19 @@ SAMPLE_PO = {
         {"sku_code": "MOD-KNB-301", "qty": 150},
     ],
 }
+
+
+SAMPLE_CLIENTS = [
+    {"code": "HHC", "name": "Heritage Hardware Co.", "contact_person": "John Patel",
+     "email": "orders@heritagehw.com", "phone": "+1 555 0142",
+     "address": "120 Industrial Park, Newark NJ"},
+    {"code": "MFL", "name": "Modern Fittings Ltd.", "contact_person": "Sara Khan",
+     "email": "purchase@modernfittings.co", "phone": "+1 555 0177",
+     "address": "Building C, Long Island NY"},
+    {"code": "BRG", "name": "Brass Republic Global", "contact_person": "Ali Rahman",
+     "email": "po@brassrepublic.com", "phone": "+91 22 5550 9988",
+     "address": "Mumbai 400 023, India"},
+]
 
 
 async def seed_admin_user(db):
@@ -159,6 +173,26 @@ async def seed_demo_data(db):
     async for s in db.skus.find({}, {"_id": 0}):
         code_to_sku[s["code"]] = s
 
+    # clients
+    if await db.clients.count_documents({}) == 0:
+        for cl in SAMPLE_CLIENTS:
+            await db.clients.insert_one({
+                "id": new_id(),
+                "code": cl["code"],
+                "name": cl["name"],
+                "contact_person": cl.get("contact_person", ""),
+                "email": cl.get("email", ""),
+                "phone": cl.get("phone", ""),
+                "address": cl.get("address", ""),
+                "notes": "",
+                "created_at": now_iso(),
+            })
+        logger.info(f"Seeded {len(SAMPLE_CLIENTS)} clients")
+
+    code_to_client = {}
+    async for c in db.clients.find({}, {"_id": 0}):
+        code_to_client[c["code"]] = c
+
     # demo PO
     if await db.pos.count_documents({}) == 0:
         items = []
@@ -175,9 +209,12 @@ async def seed_demo_data(db):
                 "finish": sku.get("finish", ""),
                 "qty": it["qty"],
             })
+        cl = code_to_client.get(SAMPLE_PO.get("client_code", ""))
         await db.pos.insert_one({
             "id": new_id(),
             "po_number": SAMPLE_PO["po_number"],
+            "client_id": cl["id"] if cl else None,
+            "client_code": SAMPLE_PO.get("client_code", ""),
             "client_name": SAMPLE_PO["client_name"],
             "items": items,
             "status": "open",

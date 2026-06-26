@@ -16,9 +16,11 @@ import { useAuth } from "@/context/AuthContext";
 export default function POs() {
   const { user } = useAuth();
   const [pos, setPos] = useState([]);
+  const [clients, setClients] = useState([]);
   const [loading, setLoading] = useState(true);
   const [open, setOpen] = useState(false);
   const [file, setFile] = useState(null);
+  const [clientId, setClientId] = useState("");
   const [clientName, setClientName] = useState("");
   const [deliveryDate, setDeliveryDate] = useState("");
   const [uploading, setUploading] = useState(false);
@@ -28,8 +30,9 @@ export default function POs() {
   const load = async () => {
     setLoading(true);
     try {
-      const { data } = await api.get("/pos");
-      setPos(data);
+      const [p, c] = await Promise.all([api.get("/pos"), api.get("/clients")]);
+      setPos(p.data);
+      setClients(c.data);
     } finally {
       setLoading(false);
     }
@@ -43,6 +46,7 @@ export default function POs() {
     try {
       const form = new FormData();
       form.append("file", file);
+      form.append("client_id", clientId);
       form.append("client_name", clientName);
       form.append("delivery_date", deliveryDate);
       const { data } = await api.post("/pos/upload", form, {
@@ -51,6 +55,7 @@ export default function POs() {
       toast.success(`Created ${data.created} PO(s) · ${data.skipped} skipped`);
       setOpen(false);
       setFile(null);
+      setClientId("");
       setClientName("");
       setDeliveryDate("");
       load();
@@ -133,13 +138,27 @@ export default function POs() {
                     </p>
                   </div>
                   <div>
-                    <Label className="mono text-[10px] uppercase tracking-widest">Client Name (optional)</Label>
-                    <Input
-                      data-testid="po-client-input"
-                      value={clientName}
-                      onChange={(e) => setClientName(e.target.value)}
-                      className="mt-1 rounded-none"
-                    />
+                    <Label className="mono text-[10px] uppercase tracking-widest">Client</Label>
+                    <select
+                      data-testid="po-client-select"
+                      value={clientId}
+                      onChange={(e) => { setClientId(e.target.value); setClientName(""); }}
+                      className="mt-1 w-full h-10 border border-slate-300 rounded-none bg-white px-2 text-sm font-mono"
+                    >
+                      <option value="">— Select client (or enter below) —</option>
+                      {clients.map((c) => (
+                        <option key={c.id} value={c.id}>{c.code} · {c.name}</option>
+                      ))}
+                    </select>
+                    {!clientId && (
+                      <Input
+                        data-testid="po-client-input"
+                        value={clientName}
+                        onChange={(e) => setClientName(e.target.value)}
+                        placeholder="Or type a one-off client name"
+                        className="mt-2 rounded-none"
+                      />
+                    )}
                   </div>
                   <div>
                     <Label className="mono text-[10px] uppercase tracking-widest">Delivery Date</Label>
@@ -202,7 +221,14 @@ export default function POs() {
                           {p.po_number}
                         </Link>
                       </td>
-                      <td className="px-4 py-3 text-slate-700">{p.client_name || "—"}</td>
+                      <td className="px-4 py-3 text-slate-700">
+                        {p.client_code ? (
+                          <>
+                            <span className="mono font-bold text-slate-900">{p.client_code}</span>
+                            <span className="text-slate-500 ml-2">{p.client_name}</span>
+                          </>
+                        ) : (p.client_name || "—")}
+                      </td>
                       <td className="px-4 py-3 text-right mono tabular-nums">{p.items.length}</td>
                       <td className="px-4 py-3 text-right mono tabular-nums font-bold">{total.toLocaleString()}</td>
                       <td className="px-4 py-3">{statusBadge(p.status)}</td>
