@@ -2463,10 +2463,30 @@ async def wip_packing_summary(po_id: str, _user=Depends(auth_dependency)):
     Packing summary for a PO. One row per SKU. Input pool per SKU
     (the "Packing Store") = total final-checked OK across ALL POs −
     total packed across ALL POs. Final stage in the flow.
+    Also surfaces Dibbi / Carton info derived from the SKU's Packaging BOM
+    items (where component.subtype = "Dibbi" or "Carton"). qty_per_sku on
+    those BOM lines is "packaging units per SKU piece", so pieces per box =
+    1 / qty_per_sku (e.g. qty_per_sku=0.01 → 100 pieces per carton).
     """
     po = await db.pos.find_one({"id": po_id}, {"_id": 0})
     if not po:
         raise HTTPException(status_code=404, detail="PO not found")
+
+    # Pre-load Packaging components keyed by id → subtype, so we can pick the
+    # Dibbi / Carton out of each SKU's packaging_items BOM.
+    pkg_comps = await db.components.find({"category": "Packaging"}, {"_id": 0}).to_list(20000)
+    pkg_subtype_by_id = {c["id"]: (c.get("subtype") or "") for c in pkg_comps}
+
+    def _packaging_box(sku_doc, target_subtype):
+        """Return (code, pieces_per_box) for the first Packaging BOM line whose
+        component has the requested subtype. pieces_per_box = 1 / qty_per_sku.
+        """
+        for p in (sku_doc.get("packaging_items") or []):
+            if pkg_subtype_by_id.get(p.get("component_id")) == target_subtype:
+                qps = p.get("qty_per_sku") or 0
+                pieces = int(round(1 / qps)) if qps > 0 else 0
+                return p.get("component_code") or "", pieces
+        return "", 0
 
     checked_pipeline = [
         {"$match": {"stage": "final_checking"}},
@@ -2500,6 +2520,8 @@ async def wip_packing_summary(po_id: str, _user=Depends(auth_dependency)):
         produced = checked_map.get(sid, 0)
         consumed = packed_map.get(sid, 0)
         mine = my_by_sku.get(sid, {"ok": 0.0, "rejected": 0.0})
+        dibbi_code, dibbi_qty   = _packaging_box(sku_doc, "Dibbi")
+        carton_code, carton_qty = _packaging_box(sku_doc, "Carton")
         skus_out.append({
             "sku_id": sid,
             "sku_code": sku_doc["code"],
@@ -2511,11 +2533,12 @@ async def wip_packing_summary(po_id: str, _user=Depends(auth_dependency)):
             "available_from_final_check": max(0.0, produced - consumed),
             "checked_total": produced,
             "packed_total": consumed,
-            # Packing spec from SKU master
-            "inner_box_code":     sku_doc.get("inner_box_code") or "",
-            "inner_box_quantity": sku_doc.get("inner_box_quantity") or 0,
-            "carton_code":        sku_doc.get("carton_code") or "",
-            "units_per_carton":   sku_doc.get("units_per_carton") or 0,
+            # Packing spec — Dibbi/Carton derived from the Packaging BOM by component subtype,
+            # with explicit SKU-master fields as fallback when no Packaging BOM entry exists.
+            "inner_box_code":     dibbi_code  or (sku_doc.get("inner_box_code") or ""),
+            "inner_box_quantity": dibbi_qty   or (sku_doc.get("inner_box_quantity") or 0),
+            "carton_code":        carton_code or (sku_doc.get("carton_code") or ""),
+            "units_per_carton":   carton_qty  or (sku_doc.get("units_per_carton") or 0),
         })
     return {"po": po, "skus": skus_out}
 
