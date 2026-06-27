@@ -22,6 +22,7 @@ import WIPFinishing from "@/pages/WIPFinishing";
 import WIPAssembly from "@/pages/WIPAssembly";
 import WIPFinalChecking from "@/pages/WIPFinalChecking";
 import WIPPacking from "@/pages/WIPPacking";
+import ComponentLife from "@/pages/ComponentLife";
 import Users from "@/pages/Users";
 import Scanner from "@/pages/Scanner";
 
@@ -67,6 +68,7 @@ function App() {
             <Route path="wip/finishing" element={<WIPFinishing />} />
             <Route path="wip/assembly" element={<WIPAssembly />} />
             <Route path="wip/packing" element={<WIPPacking />} />
+            <Route path="wip/component-life" element={<ComponentLife />} />
             <Route path="wip/final-checking" element={<WIPFinalChecking />} />
             <Route
               path="users"

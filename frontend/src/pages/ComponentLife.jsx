@@ -1,0 +1,279 @@
+import { useEffect, useMemo, useState } from "react";
+import api from "@/lib/api";
+import { Card } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { Search, Loader2, History, Warehouse, ChevronDown, ChevronRight, RotateCcw } from "lucide-react";
+import { toast } from "sonner";
+
+/**
+ * "Life of each Hardware component" — read-only board showing every component's
+ * full journey across all 7 stages, plus the qty currently sitting in each
+ * inter-stage store (where qty "got lost" between stages).
+ *
+ * Stages and the stores feeding them:
+ *   forged → [Machining Store] → machined → [Polishing Store] → polished →
+ *   [Finishing Store] → finished → [Assembly Store] → assembled →
+ *   [Final-Check Store] → final_checked → [Packing Store] → packed
+ *
+ * Note: store qty between Finishing and Packing eventually re-enters the
+ * Polishing flow when those pieces are reused for future POs (re-polishing).
+ */
+export default function ComponentLife() {
+  const [rows, setRows] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [query, setQuery] = useState("");
+
+  useEffect(() => {
+    (async () => {
+      setLoading(true);
+      try {
+        const { data } = await api.get("/wip/component-life");
+        setRows(data || []);
+      } catch (e) {
+        toast.error(e.response?.data?.detail || "Failed to load");
+      } finally {
+        setLoading(false);
+      }
+    })();
+  }, []);
+
+  const filtered = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return rows;
+    return rows.filter((r) =>
+      [r.component_code, r.component_name, r.subtype, r.category]
+        .some((v) => (v || "").toLowerCase().includes(q))
+    );
+  }, [rows, query]);
+
+  // Aggregate totals across all components for the summary strip
+  const totals = useMemo(() => {
+    const t = { forged: 0, machined: 0, polished: 0, finished: 0, assembled: 0, final_checked: 0, packed: 0,
+                machining_store: 0, polishing_store: 0, finishing_store: 0, assembly_store: 0, final_check_store: 0, packing_store: 0 };
+    for (const r of rows) {
+      for (const k of Object.keys(t)) t[k] += r[k] || 0;
+    }
+    return t;
+  }, [rows]);
+  const totalInStores = totals.machining_store + totals.polishing_store + totals.finishing_store
+                      + totals.assembly_store + totals.final_check_store + totals.packing_store;
+
+  return (
+    <div className="p-6 lg:p-10 space-y-6" data-testid="component-life-page">
+      <div className="flex items-start gap-3">
+        <div className="h-10 w-10 flex items-center justify-center bg-slate-50 border border-slate-300 text-slate-700">
+          <History className="h-5 w-5" strokeWidth={2} />
+        </div>
+        <div>
+          <div className="mono text-[10px] uppercase tracking-[0.2em] text-slate-500">Production WIP · Traceability</div>
+          <h1 className="display font-bold tracking-tight text-2xl text-slate-900">Component Life</h1>
+          <div className="mono text-[11px] text-slate-500 mt-1">
+            Every Hardware component, end to end. Store columns show the qty currently sitting between two stages.
+            <span className="inline-flex items-center gap-1 ml-2 text-amber-700"><RotateCcw className="h-3 w-3" />
+              Finish/Assembly/FinalCheck/Packing store qty eventually re-enters the Polishing flow when reused.
+            </span>
+          </div>
+        </div>
+      </div>
+
+      {/* Roll-up strip */}
+      <Card className="rounded-none border-slate-200" data-testid="component-life-summary">
+        <div className="px-4 py-3 border-b border-slate-200 bg-slate-50">
+          <div className="mono text-[10px] uppercase tracking-[0.2em] text-slate-500">Across all components</div>
+          <div className="display font-bold tracking-tight text-base text-slate-900">Pipeline Roll-up</div>
+        </div>
+        <div className="p-4 grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-3">
+          <SummaryTile label="Forged" value={totals.forged} accent="text-slate-900" />
+          <SummaryTile label="Machined" value={totals.machined} accent="text-slate-900" />
+          <SummaryTile label="Polished" value={totals.polished} accent="text-slate-900" />
+          <SummaryTile label="Finished" value={totals.finished} accent="text-slate-900" />
+          <SummaryTile label="Assembled" value={totals.assembled} accent="text-slate-900" />
+          <SummaryTile label="Final-Checked" value={totals.final_checked} accent="text-slate-900" />
+          <SummaryTile label="Packed" value={totals.packed} accent="text-emerald-700" />
+          <SummaryTile label="In Stores" value={totalInStores} accent="text-amber-700" icon={<Warehouse className="h-3 w-3" />} />
+        </div>
+      </Card>
+
+      {/* Table */}
+      <Card className="rounded-none border-slate-200">
+        <div className="px-4 py-3 border-b border-slate-200 bg-slate-50 flex items-center justify-between flex-wrap gap-3">
+          <div>
+            <div className="mono text-[10px] uppercase tracking-[0.2em] text-slate-500">{filtered.length} component{filtered.length === 1 ? "" : "s"}</div>
+            <div className="display font-bold tracking-tight text-base text-slate-900">Stage-by-Stage Journey</div>
+          </div>
+          <div className="relative w-72">
+            <Search className="h-3.5 w-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400" />
+            <Input
+              data-testid="component-life-search"
+              placeholder="Search code, name, subtype…"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              className="rounded-none pl-8 h-9 text-sm"
+            />
+          </div>
+        </div>
+
+        {loading ? (
+          <div className="p-10 flex items-center justify-center text-slate-400 mono text-xs">
+            <Loader2 className="h-4 w-4 animate-spin mr-2" /> Loading…
+          </div>
+        ) : filtered.length === 0 ? (
+          <div className="p-10 text-center text-sm text-slate-400 mono">No components match.</div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead className="bg-white border-b border-slate-200">
+                <tr className="mono text-[10px] uppercase tracking-widest text-slate-600">
+                  <th className="px-3 py-3 text-left w-8"></th>
+                  <th className="px-3 py-3 text-left">Component</th>
+                  <th className="px-3 py-3 text-right">Forged</th>
+                  <th className="px-2 py-3 text-center bg-amber-50/50">Mach. Store</th>
+                  <th className="px-3 py-3 text-right">Machined</th>
+                  <th className="px-2 py-3 text-center bg-amber-50/50">Pol. Store</th>
+                  <th className="px-3 py-3 text-right">Polished</th>
+                  <th className="px-2 py-3 text-center bg-amber-50/50">Fin. Store</th>
+                  <th className="px-3 py-3 text-right">Finished</th>
+                  <th className="px-2 py-3 text-center bg-amber-50/50">Asm. Store</th>
+                  <th className="px-3 py-3 text-right">Assembled</th>
+                  <th className="px-2 py-3 text-center bg-amber-50/50">FC Store</th>
+                  <th className="px-3 py-3 text-right">Final-Checked</th>
+                  <th className="px-2 py-3 text-center bg-amber-50/50">Pack. Store</th>
+                  <th className="px-3 py-3 text-right">Packed</th>
+                </tr>
+              </thead>
+              <tbody>
+                {filtered.map((r) => <LifeRow key={r.component_id} row={r} />)}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </Card>
+    </div>
+  );
+}
+
+function SummaryTile({ label, value, accent, icon }) {
+  return (
+    <div className="border border-slate-200 px-3 py-2">
+      <div className="mono text-[9px] uppercase tracking-widest text-slate-500 inline-flex items-center gap-1">
+        {icon}{label}
+      </div>
+      <div className={`mono tabular-nums font-bold text-lg ${accent || "text-slate-900"}`}>{value.toLocaleString()}</div>
+    </div>
+  );
+}
+
+function LifeRow({ row }) {
+  const [open, setOpen] = useState(false);
+  const totalInStores = row.machining_store + row.polishing_store + row.finishing_store
+                      + row.assembly_store + row.final_check_store + row.packing_store;
+
+  return (
+    <>
+      <tr className="border-b border-slate-100 hover:bg-slate-50" data-testid={`life-row-${row.component_code}`}>
+        <td className="px-3 py-3 text-center">
+          <button
+            data-testid={`life-expand-${row.component_code}`}
+            onClick={() => setOpen((v) => !v)}
+            className="text-slate-400 hover:text-slate-700"
+            aria-label="Toggle math"
+          >
+            {open ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
+          </button>
+        </td>
+        <td className="px-3 py-3">
+          <div className="mono font-bold text-slate-900">{row.component_code}</div>
+          <div className="text-[11px] text-slate-600">{row.component_name}</div>
+          {row.subtype && (
+            <div className="mono text-[9px] uppercase tracking-widest text-slate-400 mt-0.5">{row.subtype}</div>
+          )}
+        </td>
+        <StageCell qty={row.forged} />
+        <StoreCell qty={row.machining_store} label="Forged − Machined" />
+        <StageCell qty={row.machined} />
+        <StoreCell qty={row.polishing_store} label="Machined − Polished" />
+        <StageCell qty={row.polished} />
+        <StoreCell qty={row.finishing_store} label="Polished − Finished" />
+        <StageCell qty={row.finished} />
+        <StoreCell qty={row.assembly_store} label="Finished − Assembled" />
+        <StageCell qty={row.assembled} />
+        <StoreCell qty={row.final_check_store} label="Assembled − Final-Checked" />
+        <StageCell qty={row.final_checked} />
+        <StoreCell qty={row.packing_store} label="Final-Checked − Packed" />
+        <StageCell qty={row.packed} accent="text-emerald-700" />
+      </tr>
+      {open && (
+        <tr className="bg-slate-50/50 border-b border-slate-100">
+          <td></td>
+          <td colSpan={14} className="px-6 py-3">
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-6">
+              <Math3
+                title="Where qty got 'lost' between stages"
+                rows={[
+                  { label: "Machining Store", math: `${row.forged.toLocaleString()} forged − ${row.machined.toLocaleString()} machined`, qty: row.machining_store },
+                  { label: "Polishing Store", math: `${row.machined.toLocaleString()} machined − ${row.polished.toLocaleString()} polished`, qty: row.polishing_store },
+                  { label: "Finishing Store", math: `${row.polished.toLocaleString()} polished − ${row.finished.toLocaleString()} finished`, qty: row.finishing_store },
+                  { label: "Assembly Store", math: `${row.finished.toLocaleString()} finished − ${row.assembled.toLocaleString()} assembled`, qty: row.assembly_store },
+                  { label: "Final-Check Store", math: `${row.assembled.toLocaleString()} assembled − ${row.final_checked.toLocaleString()} final-checked`, qty: row.final_check_store },
+                  { label: "Packing Store", math: `${row.final_checked.toLocaleString()} final-checked − ${row.packed.toLocaleString()} packed`, qty: row.packing_store },
+                ]}
+              />
+              <div>
+                <div className="mono text-[10px] uppercase tracking-widest text-slate-500 mb-2">Total in stores</div>
+                <div className="inline-flex items-center gap-2 mono tabular-nums font-bold text-2xl text-amber-700">
+                  <Warehouse className="h-5 w-5" /> {totalInStores.toLocaleString()}
+                </div>
+                <div className="mono text-[10px] text-slate-500 mt-2">
+                  These pieces are still inside the factory but not yet shipped. The downstream-store qty re-enters Polishing when reused for a future PO.
+                </div>
+              </div>
+            </div>
+          </td>
+        </tr>
+      )}
+    </>
+  );
+}
+
+function StoreCell({ qty, label }) {
+  return (
+    <td className="px-2 py-3 text-center bg-amber-50/50" title={label}>
+      {qty > 0 ? (
+        <div className="inline-flex items-center gap-1 mono tabular-nums font-bold text-amber-700">
+          <Warehouse className="h-3 w-3" /> {qty.toLocaleString()}
+        </div>
+      ) : (
+        <span className="mono text-slate-300">·</span>
+      )}
+    </td>
+  );
+}
+
+function StageCell({ qty, accent = "text-slate-900" }) {
+  return (
+    <td className="px-3 py-3 text-right">
+      {qty > 0
+        ? <span className={`mono tabular-nums font-bold ${accent}`}>{qty.toLocaleString()}</span>
+        : <span className="mono text-slate-300">·</span>}
+    </td>
+  );
+}
+
+function Math3({ title, rows }) {
+  return (
+    <div className="col-span-2 lg:col-span-3">
+      <div className="mono text-[10px] uppercase tracking-widest text-slate-500 mb-2">{title}</div>
+      <table className="text-xs w-full">
+        <tbody>
+          {rows.map((r, i) => (
+            <tr key={i} className="border-t border-slate-200">
+              <td className="py-1 pr-4 mono font-bold text-slate-800">{r.label}</td>
+              <td className="py-1 pr-4 mono text-slate-500">{r.math}</td>
+              <td className="py-1 text-right mono tabular-nums font-bold text-amber-700">{r.qty.toLocaleString()}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}

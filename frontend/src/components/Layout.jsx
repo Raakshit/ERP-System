@@ -22,6 +22,7 @@ import {
   Boxes,
   Package2,
   ClipboardCheck,
+  History,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 
@@ -53,6 +54,7 @@ const NAV_SECTIONS = [
       { to: "/wip/assembly",        label: "Assembly",          icon: Boxes,         roles: ["admin", "supervisor", "manager", "checker"] },
       { to: "/wip/final-checking",  label: "Final Checking",    icon: ClipboardCheck, roles: ["admin", "supervisor", "manager", "checker"] },
       { to: "/wip/packing",         label: "Packing",           icon: Package2,      roles: ["admin", "supervisor", "manager", "checker"] },
+      { to: "/wip/component-life",  label: "Component Life",    icon: History,       roles: ["admin", "supervisor", "manager"] },
     ],
   },
   {

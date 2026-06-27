@@ -2509,6 +2509,102 @@ async def wip_packing_summary(po_id: str, _user=Depends(auth_dependency)):
     return {"po": po, "skus": skus_out}
 
 
+@api.get("/wip/component-life")
+async def wip_component_life(_user=Depends(auth_dependency)):
+    """
+    "Life of each Hardware component" — one row per component aggregating every
+    stage across all POs. Stores between stages show where qty currently sits:
+
+        forged  ─►  Machining Store  ─►  machined  ─►  Polishing Store  ─►  polished
+              ─►  Finishing Store  ─►  finished  ─►  Assembly Store  ─►  assembled
+              ─►  Final-Check Store  ─►  final_checked  ─►  Packing Store  ─►  packed
+
+    For the SKU-level stages (assembly / final_checking / packing), the "qty per
+    component" = qty_accepted at that SKU × qty_per_sku from its hardware BOM,
+    summed across every SKU that uses this component. This rolls the SKU-level
+    OK qty back into a per-component "how many pieces of this component were
+    consumed" number, so the chain stays component-centric end to end.
+    """
+    # 1) Component-level stage totals (forging / machining / polishing / finishing)
+    pipeline = [
+        {"$match": {"stage": {"$in": ["forging_check", "machining_check", "polishing_check", "finishing_check"]}}},
+        {"$group": {
+            "_id": {"cid": "$component_id", "stage": "$stage"},
+            "qty": {"$sum": "$qty_accepted"},
+        }},
+    ]
+    stage_qty: dict[tuple, float] = {}
+    async for doc in db.production_entries.aggregate(pipeline):
+        cid = doc["_id"].get("cid")
+        stg = doc["_id"].get("stage")
+        if cid and stg:
+            stage_qty[(cid, stg)] = doc["qty"]
+
+    # 2) SKU-level stages → component consumption
+    sku_stage_entries = await db.production_entries.find(
+        {"sku_id": {"$ne": None}, "stage": {"$in": ["assembly", "final_checking", "packing"]}},
+        {"_id": 0},
+    ).to_list(200000)
+
+    sku_cache: dict[str, dict] = {}
+    sku_consume: dict[tuple, float] = {}  # (cid, stage) -> qty
+    for e in sku_stage_entries:
+        sid = e.get("sku_id")
+        if not sid:
+            continue
+        sd = sku_cache.get(sid)
+        if sd is None:
+            sd = await db.skus.find_one({"id": sid}, {"_id": 0}) or {}
+            sku_cache[sid] = sd
+        q = e.get("qty_accepted", 0) or 0
+        for bom in sd.get("bom", []) or []:
+            key = (bom["component_id"], e["stage"])
+            sku_consume[key] = sku_consume.get(key, 0) + q * bom["qty_per_sku"]
+
+    # 3) Collect every component that appears anywhere, build life rows
+    cids: set[str] = set()
+    for (cid, _) in stage_qty:
+        cids.add(cid)
+    for (cid, _) in sku_consume:
+        cids.add(cid)
+    if not cids:
+        return []
+
+    comps = await db.components.find({"id": {"$in": list(cids)}}, {"_id": 0}).to_list(20000)
+    out = []
+    for c in comps:
+        cid = c["id"]
+        forged = stage_qty.get((cid, "forging_check"), 0)
+        machined = stage_qty.get((cid, "machining_check"), 0)
+        polished = stage_qty.get((cid, "polishing_check"), 0)
+        finished = stage_qty.get((cid, "finishing_check"), 0)
+        assembled = sku_consume.get((cid, "assembly"), 0)
+        final_checked = sku_consume.get((cid, "final_checking"), 0)
+        packed = sku_consume.get((cid, "packing"), 0)
+        out.append({
+            "component_id": cid,
+            "component_code": c["code"],
+            "component_name": c["name"],
+            "category": c.get("category", ""),
+            "subtype": c.get("subtype", ""),
+            "forged": forged,
+            "machining_store": max(0.0, forged - machined),
+            "machined": machined,
+            "polishing_store": max(0.0, machined - polished),
+            "polished": polished,
+            "finishing_store": max(0.0, polished - finished),
+            "finished": finished,
+            "assembly_store": max(0.0, finished - assembled),
+            "assembled": assembled,
+            "final_check_store": max(0.0, assembled - final_checked),
+            "final_checked": final_checked,
+            "packing_store": max(0.0, final_checked - packed),
+            "packed": packed,
+        })
+    out.sort(key=lambda r: r["component_code"])
+    return out
+
+
 # ============================================================
 # DASHBOARD
 # ============================================================
