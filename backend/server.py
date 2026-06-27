@@ -873,10 +873,13 @@ async def download_component_template(_user=Depends(auth_dependency)):
 @api.post("/components/upload")
 async def upload_component_excel(
     file: UploadFile = File(...),
+    mode: str = Form("merge"),
     _user=Depends(require_role("admin", "supervisor")),
 ):
     if not (file.filename or "").lower().endswith((".xlsx", ".xls")):
         raise HTTPException(status_code=400, detail="Only .xlsx files supported")
+    if mode not in {"merge", "replace"}:
+        raise HTTPException(status_code=400, detail="mode must be 'merge' or 'replace'")
     content = await file.read()
     try:
         rows = parse_component_excel(content)
@@ -899,34 +902,51 @@ async def upload_component_excel(
 
         existing = await db.components.find_one({"code": code})
         if existing:
-            # MERGE — only $set fields whose new value is non-empty (preserves existing values on blank cells)
-            update_fields: dict = {}
-            if r.get("name"):
-                update_fields["name"] = r["name"]
-            if r.get("category"):
-                update_fields["category"] = r["category"]
-            if r.get("subtype"):
-                update_fields["subtype"] = r["subtype"]
-            if r.get("description"):
-                update_fields["description"] = r["description"]
-            if r.get("material"):
-                update_fields["material"] = r["material"]
-            if r.get("weight_kg"):
-                update_fields["weight_kg"] = r["weight_kg"]
-            if r.get("length_mm"):
-                update_fields["length_mm"] = r["length_mm"]
-            if r.get("width_mm"):
-                update_fields["width_mm"] = r["width_mm"]
-            if r.get("height_mm"):
-                update_fields["height_mm"] = r["height_mm"]
-            # Merge attributes dict — only overwrite individual keys present in the file
-            new_attrs = r.get("attributes") or {}
-            if new_attrs:
-                existing_attrs = existing.get("attributes") or {}
-                merged = {**existing_attrs, **new_attrs}
-                update_fields["attributes"] = merged
-            if update_fields:
+            if mode == "replace":
+                # REPLACE — file content fully overwrites; blank cells wipe existing values.
+                # Attributes dict is REPLACED outright by the file's attributes.
+                update_fields = {
+                    "name": r.get("name") or existing.get("name") or "",  # never wipe name to empty
+                    "category": r.get("category") or existing.get("category") or "Hardware",
+                    "subtype": r.get("subtype") or "",
+                    "description": r.get("description") or "",
+                    "material": r.get("material") or "",
+                    "weight_kg": r.get("weight_kg") or 0,
+                    "length_mm": r.get("length_mm") or 0,
+                    "width_mm": r.get("width_mm") or 0,
+                    "height_mm": r.get("height_mm") or 0,
+                    "attributes": r.get("attributes") or {},
+                }
                 await db.components.update_one({"id": existing["id"]}, {"$set": update_fields})
+            else:
+                # MERGE — only $set fields whose new value is non-empty (preserves existing values on blank cells)
+                update_fields: dict = {}
+                if r.get("name"):
+                    update_fields["name"] = r["name"]
+                if r.get("category"):
+                    update_fields["category"] = r["category"]
+                if r.get("subtype"):
+                    update_fields["subtype"] = r["subtype"]
+                if r.get("description"):
+                    update_fields["description"] = r["description"]
+                if r.get("material"):
+                    update_fields["material"] = r["material"]
+                if r.get("weight_kg"):
+                    update_fields["weight_kg"] = r["weight_kg"]
+                if r.get("length_mm"):
+                    update_fields["length_mm"] = r["length_mm"]
+                if r.get("width_mm"):
+                    update_fields["width_mm"] = r["width_mm"]
+                if r.get("height_mm"):
+                    update_fields["height_mm"] = r["height_mm"]
+                # Merge attributes dict — only overwrite individual keys present in the file
+                new_attrs = r.get("attributes") or {}
+                if new_attrs:
+                    existing_attrs = existing.get("attributes") or {}
+                    merged = {**existing_attrs, **new_attrs}
+                    update_fields["attributes"] = merged
+                if update_fields:
+                    await db.components.update_one({"id": existing["id"]}, {"$set": update_fields})
             updated += 1
         else:
             # New component requires a name
@@ -955,6 +975,7 @@ async def upload_component_excel(
     return {
         "created": created,
         "updated": updated,
+        "mode": mode,
         "duplicates_in_file": duplicates_in_file,
         "skipped_missing_name": skipped_missing_name,
     }

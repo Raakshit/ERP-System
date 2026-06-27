@@ -33,6 +33,7 @@ export default function Components() {
   const fileInputs = useRef({});
   const [uploadOpen, setUploadOpen] = useState(false);
   const [uploadFile, setUploadFile] = useState(null);
+  const [uploadMode, setUploadMode] = useState("merge");
   const [uploading, setUploading] = useState(false);
   const [uploadResult, setUploadResult] = useState(null);
   const [filter, setFilter] = useState("All");
@@ -157,11 +158,13 @@ export default function Components() {
     try {
       const fd = new FormData();
       fd.append("file", uploadFile);
+      fd.append("mode", uploadMode);
       const { data } = await api.post("/components/upload", fd, {
         headers: { "Content-Type": "multipart/form-data" },
       });
       setUploadResult(data);
-      const msg = `${data.created} created · ${data.updated} updated`;
+      const tag = uploadMode === "replace" ? "replaced" : "updated";
+      const msg = `${data.created} created · ${data.updated} ${tag}`;
       if (data.duplicates_in_file?.length) {
         toast.warning(msg + " · duplicates skipped");
       } else {
@@ -190,7 +193,7 @@ export default function Components() {
           {canEdit && (
             <Button
               data-testid="comp-upload-open-btn"
-              onClick={() => { setUploadFile(null); setUploadResult(null); setUploadOpen(true); }}
+              onClick={() => { setUploadFile(null); setUploadResult(null); setUploadMode("merge"); setUploadOpen(true); }}
               variant="outline"
               className="rounded-none"
             >
@@ -565,8 +568,46 @@ export default function Components() {
           </DialogHeader>
           <div className="space-y-3">
             <div className="bg-slate-50 border border-slate-200 p-3 text-xs text-slate-700 mono leading-relaxed">
-              Columns: <span className="font-bold">Code · Name · Category · Description</span><br />
-              <span className="text-emerald-700 font-bold">MERGE MODE:</span> New codes are added · For existing codes, only non-empty cells overwrite — blanks preserve existing data. Training photos must be uploaded individually after import.
+              4-tab workbook: <span className="font-bold">Hardware · Assembly · Fasteners · Packaging</span><br />
+              Subtype required on the non-Hardware tabs. Extra columns become free-form attributes. Training photos must be uploaded individually after import.
+            </div>
+            <div>
+              <Label className="mono text-[10px] uppercase tracking-widest mb-2 block">Upload Mode</Label>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  data-testid="comp-upload-mode-merge"
+                  onClick={() => setUploadMode("merge")}
+                  className={`text-left border p-3 transition-colors ${
+                    uploadMode === "merge"
+                      ? "border-[#0052CC] bg-blue-50 ring-1 ring-[#0052CC]"
+                      : "border-slate-200 hover:bg-slate-50"
+                  }`}
+                >
+                  <div className="font-bold text-sm">Merge</div>
+                  <div className="text-[11px] text-slate-600 mt-1 leading-snug">
+                    Blank cells preserve existing values. Attribute keys merge by key.
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  data-testid="comp-upload-mode-replace"
+                  onClick={() => setUploadMode("replace")}
+                  className={`text-left border p-3 transition-colors ${
+                    uploadMode === "replace"
+                      ? "border-red-500 bg-red-50 ring-1 ring-red-500"
+                      : "border-slate-200 hover:bg-slate-50"
+                  }`}
+                >
+                  <div className="font-bold text-sm">Replace (Complete)</div>
+                  <div className="text-[11px] text-slate-600 mt-1 leading-snug">
+                    File content fully overwrites each matched component. Blank cells wipe values. <span className="text-red-700 font-bold">Attributes are replaced entirely.</span>
+                  </div>
+                </button>
+              </div>
+              <p className="text-[10px] text-slate-500 mt-2 mono leading-snug">
+                Both modes only touch components whose Code appears in the file. Components not in the file are untouched.
+              </p>
             </div>
             <div>
               <Label className="mono text-[10px] uppercase tracking-widest">Excel File (.xlsx)</Label>
@@ -581,8 +622,9 @@ export default function Components() {
             {uploadResult && (
               <div className="border border-slate-200 p-3 space-y-2 text-xs" data-testid="comp-upload-result">
                 <div className="flex items-center gap-4">
+                  <div><span className="mono text-slate-500">Mode:</span> <span className={`font-bold mono text-[10px] uppercase tracking-widest ${uploadResult.mode === "replace" ? "text-red-700" : "text-blue-700"}`}>{uploadResult.mode || "merge"}</span></div>
                   <div><span className="mono text-slate-500">Created:</span> <span className="font-bold text-emerald-700 mono tabular-nums">{uploadResult.created}</span></div>
-                  <div><span className="mono text-slate-500">Updated:</span> <span className="font-bold text-blue-700 mono tabular-nums">{uploadResult.updated}</span></div>
+                  <div><span className="mono text-slate-500">{uploadResult.mode === "replace" ? "Replaced" : "Updated"}:</span> <span className="font-bold text-blue-700 mono tabular-nums">{uploadResult.updated}</span></div>
                 </div>
                 {uploadResult.duplicates_in_file?.length > 0 && (
                   <div>
