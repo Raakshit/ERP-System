@@ -1182,10 +1182,13 @@ async def download_sku_template(_user=Depends(auth_dependency)):
 async def upload_sku_excel(
     file: UploadFile = File(...),
     client_id: str = Form(""),
+    mode: str = Form("merge"),
     _user=Depends(require_role("admin", "supervisor")),
 ):
     if not (file.filename or "").lower().endswith((".xlsx", ".xls")):
         raise HTTPException(status_code=400, detail="Only .xlsx files supported")
+    if mode not in {"merge", "replace"}:
+        raise HTTPException(status_code=400, detail="mode must be 'merge' or 'replace'")
     content = await file.read()
     try:
         grouped = parse_sku_excel(content)
@@ -1267,27 +1270,38 @@ async def upload_sku_excel(
             })
 
         existing = await db.skus.find_one({"code": sku_code})
-        # Extra spec fields (only overwrite if value present in file)
+        # Extra spec fields. In MERGE mode only overwrite when value present in file.
+        # In REPLACE mode always set (blank cells overwrite existing values too).
         extra_fields = {}
-        for k in [
+        STR_EXTRA_KEYS = [
             "assigned_unique_code", "factory_code", "actual_ctc", "threading",
             "product_unit", "hm_bag_code", "ld_polybag_code", "bubble_bag_code", "inner_box_code", "carton_code",
-        ]:
-            v = (payload.get(k) or "").strip() if isinstance(payload.get(k), str) else payload.get(k)
+        ]
+        FLOAT_EXTRA_KEYS = ["net_weight_kg", "carton_net_weight_kg"]
+        for k in STR_EXTRA_KEYS:
+            raw = payload.get(k)
+            v = raw.strip() if isinstance(raw, str) else raw
             if v:
                 extra_fields[k] = v
-        for k in ["net_weight_kg", "carton_net_weight_kg"]:
-            v = payload.get(k)
-            if v not in (None, "", 0, 0.0):
+            elif mode == "replace":
+                extra_fields[k] = ""
+        for k in FLOAT_EXTRA_KEYS:
+            raw = payload.get(k)
+            if raw not in (None, "", 0, 0.0):
                 try:
-                    extra_fields[k] = float(v)
+                    extra_fields[k] = float(raw)
+                    continue
                 except (TypeError, ValueError):
                     pass
+            if mode == "replace":
+                extra_fields[k] = 0
         if payload.get("inner_box_quantity"):
             try:
                 extra_fields["inner_box_quantity"] = int(float(payload["inner_box_quantity"]))
             except (TypeError, ValueError):
                 pass
+        elif mode == "replace":
+            extra_fields["inner_box_quantity"] = 0
 
         # Only error out if this is a BRAND-NEW SKU with no metadata AND no items
         if not existing and not file_bom and not file_assembly and not file_fasteners and not file_packaging and not payload.get("name"):
@@ -1295,34 +1309,51 @@ async def upload_sku_excel(
             continue
 
         if existing:
-            # MERGE — only the sheets present in this file are merged; others kept untouched
-            def merge_list(existing_list, new_list, id_key):
-                if not new_list:
-                    return existing_list or []
-                file_ids = {b[id_key] for b in new_list}
-                merged = [b for b in (existing_list or []) if b.get(id_key) not in file_ids]
-                merged.extend(new_list)
-                return merged
+            if mode == "replace":
+                # REPLACE — file content is the new truth. Blanks overwrite. BOM lists fully replaced.
+                update_fields = {
+                    "name": payload["name"] or existing["name"],  # never wipe name to empty
+                    "collection": payload["collection"] or "",
+                    "size": payload["size"] or "",
+                    "finish": payload["finish"] or "",
+                    "production_category": payload.get("production_category") or "",
+                    "product_type": payload.get("product_type") or "",
+                    "units_per_carton": int(payload.get("units_per_carton") or 0),
+                    "bom": file_bom,
+                    "assembly_items": file_assembly,
+                    "fasteners_items": file_fasteners,
+                    "packaging_items": file_packaging,
+                    **extra_fields,
+                }
+            else:
+                # MERGE — only the sheets present in this file are merged; others kept untouched
+                def merge_list(existing_list, new_list, id_key):
+                    if not new_list:
+                        return existing_list or []
+                    file_ids = {b[id_key] for b in new_list}
+                    merged = [b for b in (existing_list or []) if b.get(id_key) not in file_ids]
+                    merged.extend(new_list)
+                    return merged
 
-            update_fields = {
-                "name": payload["name"] or existing["name"],
-                "collection": payload["collection"] or existing.get("collection", ""),
-                "size": payload["size"] or existing.get("size", ""),
-                "finish": payload["finish"] or existing.get("finish", ""),
-                "production_category": payload.get("production_category") or existing.get("production_category", ""),
-                "product_type": payload.get("product_type") or existing.get("product_type", ""),
-                "units_per_carton": int(payload.get("units_per_carton") or existing.get("units_per_carton", 0) or 0),
-                "bom": merge_list(existing.get("bom"), file_bom, "component_id"),
-                "assembly_items": merge_list(existing.get("assembly_items"), file_assembly, "component_id"),
-                "fasteners_items": merge_list(existing.get("fasteners_items"), file_fasteners, "component_id"),
-                "packaging_items": merge_list(existing.get("packaging_items"), file_packaging, "component_id"),
-                **extra_fields,
-            }
+                update_fields = {
+                    "name": payload["name"] or existing["name"],
+                    "collection": payload["collection"] or existing.get("collection", ""),
+                    "size": payload["size"] or existing.get("size", ""),
+                    "finish": payload["finish"] or existing.get("finish", ""),
+                    "production_category": payload.get("production_category") or existing.get("production_category", ""),
+                    "product_type": payload.get("product_type") or existing.get("product_type", ""),
+                    "units_per_carton": int(payload.get("units_per_carton") or existing.get("units_per_carton", 0) or 0),
+                    "bom": merge_list(existing.get("bom"), file_bom, "component_id"),
+                    "assembly_items": merge_list(existing.get("assembly_items"), file_assembly, "component_id"),
+                    "fasteners_items": merge_list(existing.get("fasteners_items"), file_fasteners, "component_id"),
+                    "packaging_items": merge_list(existing.get("packaging_items"), file_packaging, "component_id"),
+                    **extra_fields,
+                }
             if client_doc:
                 update_fields["client_id"] = client_doc["id"]
                 update_fields["client_code"] = client_doc["code"]
                 update_fields["client_name"] = client_doc["name"]
-            # Recompute carton_gross_weight_kg from the merged values
+            # Recompute carton_gross_weight_kg from the new values
             merged_view = {**existing, **update_fields}
             update_fields["carton_gross_weight_kg"] = _compute_carton_gross_weight(merged_view, code_to_pack)
             await db.skus.update_one({"id": existing["id"]}, {"$set": update_fields})
@@ -1355,6 +1386,7 @@ async def upload_sku_excel(
     return {
         "created": created,
         "updated": updated,
+        "mode": mode,
         "missing_components": missing_components,
         "missing_packagings": missing_packagings,
         "errors": errors,

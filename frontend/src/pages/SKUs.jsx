@@ -34,6 +34,7 @@ export default function SKUs() {
   const [uploadOpen, setUploadOpen] = useState(false);
   const [uploadFile, setUploadFile] = useState(null);
   const [uploadClientId, setUploadClientId] = useState("");
+  const [uploadMode, setUploadMode] = useState("merge");
   const [uploading, setUploading] = useState(false);
   const [uploadResult, setUploadResult] = useState(null);
   const [clients, setClients] = useState([]);
@@ -183,11 +184,13 @@ export default function SKUs() {
       const fd = new FormData();
       fd.append("file", uploadFile);
       if (uploadClientId) fd.append("client_id", uploadClientId);
+      fd.append("mode", uploadMode);
       const { data } = await api.post("/skus/upload", fd, {
         headers: { "Content-Type": "multipart/form-data" },
       });
       setUploadResult(data);
-      const msg = `${data.created} created · ${data.updated} updated`;
+      const tag = uploadMode === "replace" ? "REPLACED" : "MERGED";
+      const msg = `${data.created} created · ${data.updated} ${tag.toLowerCase()}`;
       if (data.missing_components.length || data.errors.length) {
         toast.warning(msg + " · with warnings");
       } else {
@@ -215,7 +218,7 @@ export default function SKUs() {
           {canEdit && (
             <Button
               data-testid="sku-upload-open-btn"
-              onClick={() => { setUploadFile(null); setUploadResult(null); setUploadClientId(""); setUploadOpen(true); }}
+              onClick={() => { setUploadFile(null); setUploadResult(null); setUploadClientId(""); setUploadMode("merge"); setUploadOpen(true); }}
               variant="outline"
               className="rounded-none"
             >
@@ -365,6 +368,44 @@ export default function SKUs() {
               <div className="mt-2"><span className="text-emerald-700 font-bold">MERGE MODE:</span> Each tab is merged independently. Carton Gross Weight is auto-computed.</div>
             </div>
             <div>
+              <Label className="mono text-[10px] uppercase tracking-widest mb-2 block">Upload Mode</Label>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  data-testid="sku-upload-mode-merge"
+                  onClick={() => setUploadMode("merge")}
+                  className={`text-left border p-3 transition-colors ${
+                    uploadMode === "merge"
+                      ? "border-[#0052CC] bg-blue-50 ring-1 ring-[#0052CC]"
+                      : "border-slate-200 hover:bg-slate-50"
+                  }`}
+                >
+                  <div className="font-bold text-sm">Merge</div>
+                  <div className="text-[11px] text-slate-600 mt-1 leading-snug">
+                    Blank cells preserve existing values. Each BOM tab merges by Component Code (no wipe).
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  data-testid="sku-upload-mode-replace"
+                  onClick={() => setUploadMode("replace")}
+                  className={`text-left border p-3 transition-colors ${
+                    uploadMode === "replace"
+                      ? "border-red-500 bg-red-50 ring-1 ring-red-500"
+                      : "border-slate-200 hover:bg-slate-50"
+                  }`}
+                >
+                  <div className="font-bold text-sm">Replace (Complete)</div>
+                  <div className="text-[11px] text-slate-600 mt-1 leading-snug">
+                    File content fully overwrites each matched SKU. Blank cells wipe values. <span className="text-red-700 font-bold">BOM tabs absent in the file will be cleared on the SKU.</span>
+                  </div>
+                </button>
+              </div>
+              <p className="text-[10px] text-slate-500 mt-2 mono leading-snug">
+                Both modes only touch SKUs whose Code appears in the file. SKUs not in the file are untouched.
+              </p>
+            </div>
+            <div>
               <Label className="mono text-[10px] uppercase tracking-widest">Tag SKUs to Client (optional)</Label>
               <select
                 data-testid="sku-upload-client"
@@ -394,8 +435,9 @@ export default function SKUs() {
             {uploadResult && (
               <div className="border border-slate-200 p-3 space-y-2 text-xs" data-testid="sku-upload-result">
                 <div className="flex items-center gap-4">
+                  <div><span className="mono text-slate-500">Mode:</span> <span className={`font-bold mono text-[10px] uppercase tracking-widest ${uploadResult.mode === "replace" ? "text-red-700" : "text-blue-700"}`}>{uploadResult.mode || "merge"}</span></div>
                   <div><span className="mono text-slate-500">Created:</span> <span className="font-bold text-emerald-700 mono tabular-nums">{uploadResult.created}</span></div>
-                  <div><span className="mono text-slate-500">Updated:</span> <span className="font-bold text-blue-700 mono tabular-nums">{uploadResult.updated}</span></div>
+                  <div><span className="mono text-slate-500">{uploadResult.mode === "replace" ? "Replaced" : "Updated"}:</span> <span className="font-bold text-blue-700 mono tabular-nums">{uploadResult.updated}</span></div>
                 </div>
                 {uploadResult.missing_components?.length > 0 && (
                   <div>
