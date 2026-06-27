@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Brush, Loader2, ArrowRight, ChevronDown, ChevronRight, Warehouse, Palette } from "lucide-react";
 import { toast } from "sonner";
+import WIPReportButton from "@/components/WIPReportButton";
 
 /**
  * Finishing WIP entry — fourth hardware stage.
@@ -78,7 +79,8 @@ export default function WIPFinishing() {
 
   return (
     <div className="p-6 lg:p-10 space-y-6" data-testid="wip-finishing-page">
-      <div className="flex items-start gap-3">
+      <div className="flex items-start gap-3 justify-between">
+        <div className="flex items-start gap-3">
         <div className="h-10 w-10 flex items-center justify-center bg-rose-50 border border-rose-300 text-rose-700">
           <Brush className="h-5 w-5" strokeWidth={2} />
         </div>
@@ -90,6 +92,8 @@ export default function WIPFinishing() {
             <span className="font-bold text-slate-700"> per finish</span>; OK qty flows forward to Assembly.
           </div>
         </div>
+        </div>
+        <WIPReportButton stage="finishing_check" accentClass="bg-rose-600 hover:bg-rose-700" />
       </div>
 
       {/* Pickers */}

@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Package, Loader2, Warehouse, CheckCircle2 } from "lucide-react";
 import { toast } from "sonner";
+import WIPReportButton from "@/components/WIPReportButton";
 
 /**
  * Packing WIP entry — seventh / final stage. SKU-level dispatch packing.
@@ -64,7 +65,8 @@ export default function WIPPacking() {
 
   return (
     <div className="p-6 lg:p-10 space-y-6" data-testid="wip-packing-page">
-      <div className="flex items-start gap-3">
+      <div className="flex items-start gap-3 justify-between">
+        <div className="flex items-start gap-3">
         <div className="h-10 w-10 flex items-center justify-center bg-indigo-50 border border-indigo-300 text-indigo-700">
           <Package className="h-5 w-5" strokeWidth={2} />
         </div>
@@ -75,6 +77,8 @@ export default function WIPPacking() {
             Drawn from <span className="font-bold text-slate-700">Packing Store</span> (final-checked − packed, across all POs). Packed OK qty is ready-to-ship.
           </div>
         </div>
+        </div>
+        <WIPReportButton stage="packing" accentClass="bg-indigo-600 hover:bg-indigo-700" />
       </div>
 
       {/* Pickers */}

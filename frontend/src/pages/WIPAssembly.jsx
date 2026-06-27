@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Layers, Loader2, ArrowRight, ChevronDown, ChevronRight, AlertTriangle } from "lucide-react";
 import { toast } from "sonner";
+import WIPReportButton from "@/components/WIPReportButton";
 
 /**
  * Assembly WIP entry — fifth stage. SKU-level (not component-level).
@@ -69,7 +70,8 @@ export default function WIPAssembly() {
 
   return (
     <div className="p-6 lg:p-10 space-y-6" data-testid="wip-assembly-page">
-      <div className="flex items-start gap-3">
+      <div className="flex items-start gap-3 justify-between">
+        <div className="flex items-start gap-3">
         <div className="h-10 w-10 flex items-center justify-center bg-emerald-50 border border-emerald-300 text-emerald-700">
           <Layers className="h-5 w-5" strokeWidth={2} />
         </div>
@@ -80,6 +82,8 @@ export default function WIPAssembly() {
             Pulls finished components in each SKU&apos;s specific finish. <span className="font-bold text-slate-700">Max assemblable = min over BOM</span> (bottleneck shown per row). OK qty flows to Final Checking.
           </div>
         </div>
+        </div>
+        <WIPReportButton stage="assembly" accentClass="bg-emerald-600 hover:bg-emerald-700" />
       </div>
 
       {/* Pickers */}

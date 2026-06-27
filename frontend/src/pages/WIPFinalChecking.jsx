@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { ShieldCheck, Loader2, ArrowRight, Warehouse } from "lucide-react";
 import { toast } from "sonner";
+import WIPReportButton from "@/components/WIPReportButton";
 
 /**
  * Final Checking WIP entry — sixth stage. SKU-level QA on assembled units.
@@ -64,7 +65,8 @@ export default function WIPFinalChecking() {
 
   return (
     <div className="p-6 lg:p-10 space-y-6" data-testid="wip-final-checking-page">
-      <div className="flex items-start gap-3">
+      <div className="flex items-start gap-3 justify-between">
+        <div className="flex items-start gap-3">
         <div className="h-10 w-10 flex items-center justify-center bg-teal-50 border border-teal-300 text-teal-700">
           <ShieldCheck className="h-5 w-5" strokeWidth={2} />
         </div>
@@ -75,6 +77,8 @@ export default function WIPFinalChecking() {
             Drawn from <span className="font-bold text-slate-700">Final-Checking Store</span> (assembled − checked, across all POs). OK qty flows forward to Packing.
           </div>
         </div>
+        </div>
+        <WIPReportButton stage="final_checking" accentClass="bg-teal-600 hover:bg-teal-700" />
       </div>
 
       {/* Pickers */}

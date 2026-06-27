@@ -24,7 +24,7 @@ from fastapi import (
     Response,
     UploadFile,
 )
-from fastapi.responses import StreamingResponse
+from fastapi.responses import StreamingResponse, HTMLResponse
 from motor.motor_asyncio import AsyncIOMotorClient
 from pydantic import BaseModel
 from starlette.middleware.cors import CORSMiddleware
@@ -2810,6 +2810,158 @@ async def component_inventory(client_code: str, _user=Depends(auth_dependency)):
         })
     out.sort(key=lambda r: r["component_code"])
     return out
+
+
+# ============================================================
+# WIP REPORTS (printable HTML → user saves as PDF via browser)
+# ============================================================
+@api.get("/wip/report", response_class=HTMLResponse)
+async def wip_report(
+    stage: str,
+    start: Optional[str] = None,  # ISO date YYYY-MM-DD
+    end: Optional[str] = None,    # ISO date YYYY-MM-DD (inclusive)
+    po_id: Optional[str] = None,
+):
+    """
+    Printable HTML report of all production entries for a stage between two dates.
+    Designed to be opened in a new tab and saved as PDF via the browser's print dialog.
+    """
+    if stage not in STAGE_LABELS:
+        raise HTTPException(status_code=400, detail=f"Stage must be one of {list(STAGE_LABELS)}")
+    today = now_iso()[:10]
+    start = start or today
+    end = end or start
+
+    q: dict = {"stage": stage}
+    if po_id:
+        q["po_id"] = po_id
+    # date_iso/created_at start with YYYY-MM-DD…; use ISO string range
+    q["created_at"] = {"$gte": f"{start}T00:00:00", "$lte": f"{end}T23:59:59"}
+
+    entries = await db.production_entries.find(q, {"_id": 0}).sort("created_at", 1).to_list(100000)
+
+    # Roll-ups
+    total_ok = sum((e.get("qty_accepted") or 0) for e in entries)
+    total_ng = sum((e.get("qty_rejected") or 0) for e in entries)
+    by_po: dict[str, dict] = {}
+    for e in entries:
+        b = by_po.setdefault(e.get("po_number") or "—", {"ok": 0.0, "ng": 0.0, "count": 0})
+        b["ok"] += (e.get("qty_accepted") or 0)
+        b["ng"] += (e.get("qty_rejected") or 0)
+        b["count"] += 1
+
+    rows_html = ""
+    if not entries:
+        rows_html = '<tr><td colspan="8" style="text-align:center;padding:24px;color:#94a3b8">No entries recorded in this window.</td></tr>'
+    else:
+        for e in entries:
+            ts = (e.get("created_at") or "").replace("T", " ")[:19]
+            sku_or_comp = e.get("component_code") or e.get("sku_code") or "—"
+            extra = ""
+            if e.get("finish"):
+                extra = f' · <span style="color:#9333ea">{e["finish"]}</span>'
+            ok = e.get("qty_accepted") or 0
+            ng = e.get("qty_rejected") or 0
+            rows_html += f"""
+            <tr>
+              <td>{ts}</td>
+              <td>{e.get('po_number','—')}</td>
+              <td><strong>{sku_or_comp}</strong>{extra}</td>
+              <td>{e.get('sku_code') or '—' if e.get('component_code') else ''}</td>
+              <td style="text-align:right"><strong style="color:#047857">{int(ok) if ok==int(ok) else ok:,}</strong></td>
+              <td style="text-align:right;color:#b91c1c">{int(ng) if ng==int(ng) else ng:,}</td>
+              <td style="text-align:right">{int(e.get('qty_moved_forward',0) or 0):,}</td>
+              <td>{e.get('remarks') or ''}</td>
+            </tr>"""
+
+    po_rows_html = ""
+    for pn, b in sorted(by_po.items()):
+        po_rows_html += f"""
+            <tr>
+              <td>{pn}</td>
+              <td style="text-align:right">{b['count']}</td>
+              <td style="text-align:right;color:#047857"><strong>{int(b['ok']):,}</strong></td>
+              <td style="text-align:right;color:#b91c1c">{int(b['ng']):,}</td>
+            </tr>"""
+
+    title = f"{STAGE_LABELS[stage]} · Production Report"
+    date_label = f"{start}" if start == end else f"{start} → {end}"
+
+    html = f"""<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8" />
+<title>{title} · {date_label}</title>
+<style>
+  * {{ box-sizing: border-box; }}
+  body {{ font-family: ui-sans-serif, system-ui, -apple-system, Arial, sans-serif; color: #0f172a; margin: 24px; }}
+  .mono {{ font-family: ui-monospace, "SF Mono", Consolas, monospace; }}
+  header {{ display:flex; justify-content:space-between; align-items:flex-start; border-bottom:2px solid #0f172a; padding-bottom:12px; margin-bottom:20px; }}
+  h1 {{ font-size: 22px; margin: 0; letter-spacing: -0.02em; }}
+  .meta {{ font-size: 11px; color:#64748b; text-transform:uppercase; letter-spacing:0.16em; }}
+  .right {{ text-align:right; font-size:12px; color:#475569; }}
+  .stats {{ display:grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-bottom: 18px; }}
+  .stat {{ border:1px solid #e2e8f0; padding: 10px 12px; }}
+  .stat .l {{ font-size: 10px; color:#64748b; text-transform:uppercase; letter-spacing:0.14em; }}
+  .stat .v {{ font-size: 22px; font-weight: 700; font-family: ui-monospace, "SF Mono", Consolas, monospace; }}
+  h2 {{ font-size: 13px; text-transform:uppercase; letter-spacing:0.16em; color:#334155; margin: 22px 0 8px; }}
+  table {{ width:100%; border-collapse: collapse; font-size: 12px; }}
+  th, td {{ border-bottom: 1px solid #e2e8f0; padding: 7px 8px; text-align:left; vertical-align: top; }}
+  th {{ font-size: 10px; text-transform:uppercase; letter-spacing:0.12em; color:#475569; background:#f8fafc; }}
+  tbody tr:nth-child(even) td {{ background: #fafbfc; }}
+  .btn {{ background:#0f172a; color:#fff; padding: 8px 14px; font-size: 11px; letter-spacing:0.12em; text-transform:uppercase; border:none; cursor:pointer; }}
+  @media print {{ .no-print {{ display:none; }} body {{ margin: 12mm; }} }}
+</style>
+</head>
+<body>
+  <header>
+    <div>
+      <div class="meta">ProdFlow · Production WIP Report</div>
+      <h1>{STAGE_LABELS[stage]}</h1>
+    </div>
+    <div class="right">
+      <div class="meta">Window</div>
+      <div><strong class="mono">{date_label}</strong></div>
+      <button class="btn no-print" onclick="window.print()" style="margin-top:6px">Save as PDF</button>
+    </div>
+  </header>
+
+  <div class="stats">
+    <div class="stat"><div class="l">Total Entries</div><div class="v">{len(entries):,}</div></div>
+    <div class="stat"><div class="l">Total OK</div><div class="v" style="color:#047857">{int(total_ok):,}</div></div>
+    <div class="stat"><div class="l">Total Rejected</div><div class="v" style="color:#b91c1c">{int(total_ng):,}</div></div>
+    <div class="stat"><div class="l">POs Covered</div><div class="v">{len(by_po):,}</div></div>
+  </div>
+
+  <h2>By PO</h2>
+  <table>
+    <thead><tr><th>PO Number</th><th style="text-align:right">Entries</th><th style="text-align:right">OK</th><th style="text-align:right">Rejected</th></tr></thead>
+    <tbody>{po_rows_html or '<tr><td colspan=4 style="text-align:center;padding:14px;color:#94a3b8">—</td></tr>'}</tbody>
+  </table>
+
+  <h2>Entry Log</h2>
+  <table>
+    <thead>
+      <tr>
+        <th>When</th>
+        <th>PO</th>
+        <th>Component / SKU</th>
+        <th>SKU</th>
+        <th style="text-align:right">OK</th>
+        <th style="text-align:right">Rej</th>
+        <th style="text-align:right">Moved Fwd</th>
+        <th>Remarks</th>
+      </tr>
+    </thead>
+    <tbody>{rows_html}</tbody>
+  </table>
+
+  <p style="margin-top:24px;font-size:10px;color:#94a3b8" class="mono">
+    Generated {now_iso()[:19].replace('T',' ')} · ProdFlow Factory Ops
+  </p>
+</body>
+</html>"""
+    return HTMLResponse(html)
 
 
 # ============================================================

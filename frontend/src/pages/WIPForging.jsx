@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Flame, Loader2, ArrowRight, ChevronDown, ChevronRight } from "lucide-react";
 import { toast } from "sonner";
+import WIPReportButton from "@/components/WIPReportButton";
 
 /**
  * Forging / Casting WIP entry — first hardware stage.
@@ -68,7 +69,8 @@ export default function WIPForging() {
 
   return (
     <div className="p-6 lg:p-10 space-y-6" data-testid="wip-forging-page">
-      <div className="flex items-start gap-3">
+      <div className="flex items-start gap-3 justify-between">
+        <div className="flex items-start gap-3">
         <div className="h-10 w-10 flex items-center justify-center bg-orange-50 border border-orange-300 text-orange-700">
           <Flame className="h-5 w-5" strokeWidth={2} />
         </div>
@@ -79,6 +81,8 @@ export default function WIPForging() {
             Bulk-record OK &amp; reject qty per Hardware component. OK qty flows forward to Machining (no per-SKU split).
           </div>
         </div>
+        </div>
+        <WIPReportButton stage="forging_check" accentClass="bg-orange-600 hover:bg-orange-700" />
       </div>
 
       {/* Pickers */}

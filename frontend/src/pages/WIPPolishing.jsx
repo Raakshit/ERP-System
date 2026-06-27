@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Sparkles, Loader2, ArrowRight, ChevronDown, ChevronRight, Warehouse } from "lucide-react";
 import { toast } from "sonner";
+import WIPReportButton from "@/components/WIPReportButton";
 
 /**
  * Polishing WIP entry — third hardware stage.
@@ -73,7 +74,8 @@ export default function WIPPolishing() {
 
   return (
     <div className="p-6 lg:p-10 space-y-6" data-testid="wip-polishing-page">
-      <div className="flex items-start gap-3">
+      <div className="flex items-start gap-3 justify-between">
+        <div className="flex items-start gap-3">
         <div className="h-10 w-10 flex items-center justify-center bg-violet-50 border border-violet-300 text-violet-700">
           <Sparkles className="h-5 w-5" strokeWidth={2} />
         </div>
@@ -84,6 +86,8 @@ export default function WIPPolishing() {
             Drawn from <span className="font-bold text-slate-700">Polishing Store</span> (machined − polished, across all POs). OK qty flows forward to Finishing.
           </div>
         </div>
+        </div>
+        <WIPReportButton stage="polishing_check" accentClass="bg-violet-600 hover:bg-violet-700" />
       </div>
 
       {/* Pickers */}

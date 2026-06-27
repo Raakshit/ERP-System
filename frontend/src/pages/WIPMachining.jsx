@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Cog, Loader2, ArrowRight, ChevronDown, ChevronRight, Warehouse } from "lucide-react";
 import { toast } from "sonner";
+import WIPReportButton from "@/components/WIPReportButton";
 
 /**
  * Machining WIP entry — second hardware stage.
@@ -82,7 +83,8 @@ export default function WIPMachining() {
 
   return (
     <div className="p-6 lg:p-10 space-y-6" data-testid="wip-machining-page">
-      <div className="flex items-start gap-3">
+      <div className="flex items-start gap-3 justify-between">
+        <div className="flex items-start gap-3">
         <div className="h-10 w-10 flex items-center justify-center bg-blue-50 border border-blue-300 text-blue-700">
           <Cog className="h-5 w-5" strokeWidth={2} />
         </div>
@@ -93,6 +95,8 @@ export default function WIPMachining() {
             Drawn from <span className="font-bold text-slate-700">Machining Store</span> (forged − machined, across all POs). OK qty flows forward to Polishing.
           </div>
         </div>
+        </div>
+        <WIPReportButton stage="machining_check" accentClass="bg-blue-600 hover:bg-blue-700" />
       </div>
 
       {/* Pickers */}
