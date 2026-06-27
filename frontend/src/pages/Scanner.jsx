@@ -13,8 +13,8 @@ const STAGES = [
   { key: "polishing_check", label: "Polishing" },
   { key: "finishing_check", label: "Finishing" },
   { key: "assembly", label: "Assembly" },
-  { key: "packing", label: "Packing" },
   { key: "final_checking", label: "Final Checking" },
+  { key: "packing", label: "Packing" },
 ];
 
 // Steps: setup -> capture -> identify -> quantity -> done

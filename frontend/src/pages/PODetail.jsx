@@ -14,8 +14,8 @@ const STAGES = [
   { key: "polishing_check", label: "Polishing" },
   { key: "finishing_check", label: "Finishing" },
   { key: "assembly", label: "Assembly" },
-  { key: "packing", label: "Packing" },
   { key: "final_checking", label: "Final Checking" },
+  { key: "packing", label: "Packing" },
 ];
 
 // Bulk stages (aggregated across SKUs by component)
@@ -96,24 +96,28 @@ function perSkuProgress(breakdown, poItems) {
     const rows = breakdown.filter((b) => b.sku_code === it.sku_code);
     if (rows.length === 0) {
       return {
-        ...it, assembled: 0, packed: 0, assemblyNG: 0, packingNG: 0,
+        ...it, assembled: 0, finalChecked: 0, packed: 0,
+        assemblyNG: 0, finalCheckNG: 0, packingNG: 0,
         readyToAssemble: 0, starved: false, bottleneck: null, noBom: true,
       };
     }
-    let assembled = Infinity, packed = Infinity, readyMin = Infinity;
-    let assemblyNG = 0, packingNG = 0;
+    let assembled = Infinity, finalChecked = Infinity, packed = Infinity, readyMin = Infinity;
+    let assemblyNG = 0, finalCheckNG = 0, packingNG = 0;
     let bottleneck = null;
     let bottleneckReady = Infinity; // smallest ready value found
     let hasActivity = false;
     for (const r of rows) {
       const qps = r.qty_per_sku || 1;
       const a = Math.floor(r.stages.assembly.accepted / qps);
+      const fc = Math.floor((r.stages.final_checking?.accepted || 0) / qps);
       const p = Math.floor(r.stages.packing.accepted / qps);
       const ready = Math.floor(r.stages.finishing_check.accepted / qps);
       assembled = Math.min(assembled, a);
+      finalChecked = Math.min(finalChecked, fc);
       packed = Math.min(packed, p);
       readyMin = Math.min(readyMin, ready);
       assemblyNG += r.stages.assembly.rejected;
+      finalCheckNG += r.stages.final_checking?.rejected || 0;
       packingNG += r.stages.packing.rejected;
       for (const stage of Object.keys(r.stages)) {
         if (r.stages[stage].accepted > 0 || r.stages[stage].rejected > 0) hasActivity = true;
@@ -132,6 +136,7 @@ function perSkuProgress(breakdown, poItems) {
       }
     }
     if (assembled === Infinity) assembled = 0;
+    if (finalChecked === Infinity) finalChecked = 0;
     if (packed === Infinity) packed = 0;
     if (readyMin === Infinity) readyMin = 0;
     const readyToAssemble = Math.max(0, readyMin - assembled);
@@ -140,7 +145,7 @@ function perSkuProgress(breakdown, poItems) {
     // Capped = ready capacity exists but can't reach full SKU qty because of bottleneck
     const capped = !starved && readyToAssemble > 0 && (readyMin + assembled) < it.qty;
     return {
-      ...it, assembled, packed, assemblyNG, packingNG,
+      ...it, assembled, finalChecked, packed, assemblyNG, finalCheckNG, packingNG,
       readyToAssemble, starved, capped, bottleneck, remaining, hasActivity, noBom: false,
     };
   });
@@ -470,6 +475,7 @@ function SkuProgressCard({ skuRows }) {
               <th className="px-3 py-3">Finish</th>
               <th className="px-3 py-3 text-right">Qty</th>
               <th className="px-3 py-3 text-center border-l border-slate-200" colSpan={2}>Assembly</th>
+              <th className="px-3 py-3 text-center border-l border-slate-200" colSpan={2}>Final Checking</th>
               <th className="px-3 py-3 text-center border-l border-slate-200" colSpan={2}>Packing</th>
             </tr>
             <tr className="text-left mono text-[9px] uppercase tracking-widest text-slate-400 border-b border-slate-200">
@@ -480,15 +486,18 @@ function SkuProgressCard({ skuRows }) {
               <th className="px-2 pb-2 text-right text-red-600">NG</th>
               <th className="px-2 pb-2 text-right border-l border-slate-200 text-emerald-600">Done</th>
               <th className="px-2 pb-2 text-right text-red-600">NG</th>
+              <th className="px-2 pb-2 text-right border-l border-slate-200 text-emerald-600">Done</th>
+              <th className="px-2 pb-2 text-right text-red-600">NG</th>
             </tr>
           </thead>
           <tbody>
             {filtered.length === 0 ? (
               <tr>
-                <td colSpan={7} className="px-3 py-8 text-center text-sm text-slate-400 mono">No SKUs match &quot;{query}&quot;</td>
+                <td colSpan={9} className="px-3 py-8 text-center text-sm text-slate-400 mono">No SKUs match &quot;{query}&quot;</td>
               </tr>
             ) : filtered.map((s, i) => {
               const aPct = s.qty > 0 ? Math.min(100, (s.assembled / s.qty) * 100) : 0;
+              const fcPct = s.qty > 0 ? Math.min(100, ((s.finalChecked || 0) / s.qty) * 100) : 0;
               const pPct = s.qty > 0 ? Math.min(100, (s.packed / s.qty) * 100) : 0;
               const fullyAssembled = s.assembled >= s.qty;
               const rowBg = s.starved
@@ -535,6 +544,13 @@ function SkuProgressCard({ skuRows }) {
                     </div>
                   </td>
                   <td className="px-2 py-2 text-right mono tabular-nums text-red-700">{s.assemblyNG || "·"}</td>
+                  <td className="px-2 py-2 text-right mono tabular-nums text-emerald-700 border-l border-slate-200">
+                    <div className="font-bold">{s.finalChecked || 0}</div>
+                    <div className="h-1 bg-slate-200 mt-1 overflow-hidden">
+                      <div className="h-full bg-rose-500" style={{ width: `${fcPct}%` }} />
+                    </div>
+                  </td>
+                  <td className="px-2 py-2 text-right mono tabular-nums text-red-700">{s.finalCheckNG || "·"}</td>
                   <td className="px-2 py-2 text-right mono tabular-nums text-emerald-700 border-l border-slate-200">
                     <div className="font-bold">{s.packed}</div>
                     <div className="h-1 bg-slate-200 mt-1 overflow-hidden">

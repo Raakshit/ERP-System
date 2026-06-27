@@ -51,8 +51,8 @@ const NAV_SECTIONS = [
       { to: "/wip/polishing",       label: "Polishing",         icon: Sparkles,      roles: ["admin", "supervisor", "manager", "checker"] },
       { to: "/wip/finishing",       label: "Finishing",         icon: Brush,         roles: ["admin", "supervisor", "manager", "checker"] },
       { to: "/wip/assembly",        label: "Assembly",          icon: Boxes,         roles: ["admin", "supervisor", "manager", "checker"] },
-      { to: "/wip/packing",         label: "Packing",           icon: Package2,      roles: ["admin", "supervisor", "manager", "checker"] },
       { to: "/wip/final-checking",  label: "Final Checking",    icon: ClipboardCheck, roles: ["admin", "supervisor", "manager", "checker"] },
+      { to: "/wip/packing",         label: "Packing",           icon: Package2,      roles: ["admin", "supervisor", "manager", "checker"] },
     ],
   },
   {

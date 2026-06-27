@@ -222,8 +222,8 @@ PRODUCTION_STAGES = [
     "polishing_check",
     "finishing_check",
     "assembly",
-    "packing",
     "final_checking",
+    "packing",
 ]
 
 STAGE_LABELS = {
