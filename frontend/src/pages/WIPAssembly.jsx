@@ -259,7 +259,7 @@ function AssemblyRow({ row, poId, onRecorded }) {
         <td className="px-3 py-3 text-right mono tabular-nums text-red-700">{row.assembled_rejected ? row.assembled_rejected.toLocaleString() : "·"}</td>
         <td className="px-3 py-3 text-right border-l border-slate-200">
           <div className="mono tabular-nums font-bold text-emerald-700">{row.max_assemblable_now.toLocaleString()}</div>
-          {row.bottleneck_component && (
+          {row.bottleneck_component && row.max_assemblable_now < remaining && (
             <div className="mono text-[9px] uppercase tracking-widest text-amber-700 inline-flex items-center gap-1 mt-0.5">
               <AlertTriangle className="h-3 w-3" /> {row.bottleneck_component}
             </div>
@@ -316,7 +316,7 @@ function AssemblyRow({ row, poId, onRecorded }) {
               </thead>
               <tbody>
                 {(row.bom || []).map((b, i) => {
-                  const isBottleneck = b.component_code === row.bottleneck_component;
+                  const isBottleneck = b.component_code === row.bottleneck_component && row.max_assemblable_now < remaining;
                   return (
                     <tr key={i} className={`border-t border-slate-200 ${isBottleneck ? "bg-amber-50/60" : ""}`}>
                       <td className="py-1 pr-4">
