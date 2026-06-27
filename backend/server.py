@@ -2772,10 +2772,13 @@ async def upsert_inventory_opening(payload: dict, _user=Depends(auth_dependency)
 class InventoryAdjustmentPayload(BaseModel):
     client_code: str
     component_id: str
-    store: str       # "machine" | "polish"
-    qty: float       # +ve adds, -ve removes (for corrections)
-    reason: str
-    effective_date: Optional[str] = None  # YYYY-MM-DD; defaults to today
+    store: str                              # "machine" | "polish"
+    qty: float                              # +ve adds, -ve removes (adjustments only)
+    type: Optional[str] = "adjustment"      # "receipt" (vendor) | "adjustment" (correction)
+    reason: Optional[str] = ""              # required for adjustments
+    vendor_name: Optional[str] = ""         # for receipts
+    invoice_no: Optional[str] = ""          # for receipts
+    effective_date: Optional[str] = None    # YYYY-MM-DD; defaults to today
 
 
 @api.post("/wip/component-inventory/adjustment")
@@ -2786,18 +2789,32 @@ async def create_inventory_adjustment(
     cc = payload.client_code.strip()
     cid = payload.component_id.strip()
     store = payload.store.strip().lower()
+    kind = (payload.type or "adjustment").strip().lower()
     if store not in ("machine", "polish"):
         raise HTTPException(status_code=400, detail="store must be 'machine' or 'polish'")
+    if kind not in ("receipt", "adjustment"):
+        raise HTTPException(status_code=400, detail="type must be 'receipt' or 'adjustment'")
     if not cc or not cid:
         raise HTTPException(status_code=400, detail="client_code and component_id required")
     if payload.qty == 0:
         raise HTTPException(status_code=400, detail="qty cannot be zero")
+    # Receipts are inward only; corrections can be ±
+    if kind == "receipt" and payload.qty < 0:
+        raise HTTPException(status_code=400, detail="Vendor receipts must have a positive qty")
     reason = (payload.reason or "").strip()
-    if not reason:
-        raise HTTPException(status_code=400, detail="reason is required for traceability")
+    if kind == "adjustment" and not reason:
+        raise HTTPException(status_code=400, detail="Reason is required for adjustments")
     comp = await db.components.find_one({"id": cid}, {"_id": 0})
     if not comp:
         raise HTTPException(status_code=404, detail="Component not found")
+    # For receipts, derive a tidy default reason if blank so the trail reads clean
+    if kind == "receipt" and not reason:
+        bits = []
+        if payload.vendor_name:
+            bits.append(f"from {payload.vendor_name.strip()}")
+        if payload.invoice_no:
+            bits.append(f"inv {payload.invoice_no.strip()}")
+        reason = "Vendor receipt" + (" · " + " · ".join(bits) if bits else "")
     doc = {
         "id": new_id(),
         "client_code": cc,
@@ -2805,8 +2822,11 @@ async def create_inventory_adjustment(
         "component_code": comp.get("code", ""),
         "component_name": comp.get("name", ""),
         "store": store,
+        "type": kind,
         "qty": float(payload.qty),
         "reason": reason,
+        "vendor_name": (payload.vendor_name or "").strip(),
+        "invoice_no": (payload.invoice_no or "").strip(),
         "effective_date": payload.effective_date or now_iso()[:10],
         "created_at": now_iso(),
         "created_by": user["id"],
@@ -2826,6 +2846,156 @@ async def list_inventory_adjustments(
     if component_id:
         q["component_id"] = component_id
     return await list_docs(db.inventory_adjustments, q, sort=[("created_at", -1)], limit=2000)
+
+
+@api.get("/wip/component-inventory/movements")
+async def component_inventory_movements(
+    client_code: str,
+    component_id: str,
+    days: int = 7,
+    _user=Depends(auth_dependency),
+):
+    """Inventory movement summary for a single (client, component) — both stores.
+    Returns today + last N days of incoming and outgoing pieces, broken down by
+    source (vendor receipts, production inflow, production outflow, adjustments).
+
+    Movement math (per store, in this app's model):
+      MACHINE STORE
+        in  = vendor receipts + positive adjustments + Forging OK
+        out = Machining OK + Machining NG  + abs(negative adjustments)
+      POLISH STORE
+        in  = vendor receipts + positive adjustments + Machining OK + downstream returns
+              (return pool = Finishing OK + Assembly + Final-checking + Packing leftovers)
+        out = Polishing OK + Polishing NG + abs(negative adjustments)
+    """
+    today = now_iso()[:10]
+    # Period range: last N days inclusive (today − (days−1) … today)
+    try:
+        end_dt = datetime.fromisoformat(today)
+    except ValueError:
+        end_dt = datetime.now(timezone.utc)
+    start_dt = end_dt - timedelta(days=max(0, days - 1))
+    start_iso = start_dt.strftime("%Y-%m-%d")
+
+    def _in_period(date_str: str) -> bool:
+        if not date_str:
+            return False
+        return start_iso <= date_str[:10] <= today
+
+    # ----- Production entries for this component within the window -----
+    entries = await db.production_entries.find(
+        {"component_id": component_id, "voided_at": None},
+        {"_id": 0},
+    ).to_list(50000)
+
+    def _sum(stg, field, todayonly=False):
+        out = 0.0
+        for e in entries:
+            if e.get("stage") != stg:
+                continue
+            d = (e.get("created_at") or "")[:10]
+            if todayonly and d != today:
+                continue
+            if not todayonly and not _in_period(d):
+                continue
+            out += (e.get(field) or 0)
+        return out
+
+    # Downstream returns (re-polishable pool) need component-via-SKU rollup.
+    # Approximate by counting Finishing OK as the "return" because finished pieces
+    # are physically present in the polish-store pool. (Detailed asm/fc/pack
+    # cohorts are already part of live polish_store; for the movement panel we
+    # surface only the Finishing inflow which is the dominant component.)
+    fin_in_today = _sum("finishing_check", "qty_accepted", todayonly=True)
+    fin_in_period = _sum("finishing_check", "qty_accepted")
+
+    # ----- Adjustments for this (client, component) -----
+    adjs = await db.inventory_adjustments.find(
+        {"client_code": client_code, "component_id": component_id},
+        {"_id": 0},
+    ).to_list(10000)
+
+    def _adj(store, kind, sign, todayonly=False):
+        # sign: "+" only positive, "-" only negative, "*" both
+        total = 0.0
+        for a in adjs:
+            if a.get("store") != store:
+                continue
+            if kind != "*" and (a.get("type") or "adjustment") != kind:
+                continue
+            d = (a.get("effective_date") or "")[:10]
+            if todayonly and d != today:
+                continue
+            if not todayonly and not _in_period(d):
+                continue
+            q = float(a.get("qty") or 0)
+            if sign == "+" and q < 0:
+                continue
+            if sign == "-" and q > 0:
+                continue
+            total += q
+        return total
+
+    def _store_block(store):
+        if store == "machine":
+            in_today = {
+                "vendor":   _adj(store, "receipt", "+", todayonly=True),
+                "from_forging": _sum("forging_check", "qty_accepted", todayonly=True),
+                "adjustments":  _adj(store, "adjustment", "+", todayonly=True),
+            }
+            out_today = {
+                "machined": _sum("machining_check", "qty_accepted", todayonly=True)
+                          + _sum("machining_check", "qty_rejected", todayonly=True),
+                "adjustments": abs(_adj(store, "adjustment", "-", todayonly=True)),
+            }
+            in_period = {
+                "vendor":   _adj(store, "receipt", "+"),
+                "from_forging": _sum("forging_check", "qty_accepted"),
+                "adjustments":  _adj(store, "adjustment", "+"),
+            }
+            out_period = {
+                "machined": _sum("machining_check", "qty_accepted")
+                          + _sum("machining_check", "qty_rejected"),
+                "adjustments": abs(_adj(store, "adjustment", "-")),
+            }
+        else:  # polish
+            in_today = {
+                "vendor":   _adj(store, "receipt", "+", todayonly=True),
+                "from_machining": _sum("machining_check", "qty_accepted", todayonly=True),
+                "returns":  fin_in_today,
+                "adjustments":  _adj(store, "adjustment", "+", todayonly=True),
+            }
+            out_today = {
+                "polished": _sum("polishing_check", "qty_accepted", todayonly=True)
+                          + _sum("polishing_check", "qty_rejected", todayonly=True),
+                "adjustments": abs(_adj(store, "adjustment", "-", todayonly=True)),
+            }
+            in_period = {
+                "vendor":   _adj(store, "receipt", "+"),
+                "from_machining": _sum("machining_check", "qty_accepted"),
+                "returns":  fin_in_period,
+                "adjustments":  _adj(store, "adjustment", "+"),
+            }
+            out_period = {
+                "polished": _sum("polishing_check", "qty_accepted")
+                          + _sum("polishing_check", "qty_rejected"),
+                "adjustments": abs(_adj(store, "adjustment", "-")),
+            }
+        in_today["total"]   = sum(in_today.values())
+        out_today["total"]  = sum(out_today.values())
+        in_period["total"]  = sum(in_period.values())
+        out_period["total"] = sum(out_period.values())
+        return {"in_today": in_today, "out_today": out_today, "in_period": in_period, "out_period": out_period}
+
+    return {
+        "component_id": component_id,
+        "date_today": today,
+        "period_start": start_iso,
+        "period_end": today,
+        "days": days,
+        "machine": _store_block("machine"),
+        "polish":  _store_block("polish"),
+    }
 
 
 @api.get("/wip/component-inventory")

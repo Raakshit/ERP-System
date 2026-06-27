@@ -5,20 +5,29 @@ import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter, DialogDescription } from "@/components/ui/dialog";
-import { Boxes, Search, Loader2, Save, RotateCcw, Plus, History, ChevronDown, ChevronUp } from "lucide-react";
+import {
+  Boxes, Search, Loader2, Save, RotateCcw, PackagePlus, SlidersHorizontal,
+  History, ChevronDown, ChevronUp, ArrowDownToLine, ArrowUpFromLine, TrendingUp,
+} from "lucide-react";
 import { toast } from "sonner";
 
 /**
- * Component Inventory — per-client live store for every Hardware component used
- * by that client's SKUs. Polish Store on this page is augmented: it absorbs
- * downstream-of-Polishing buffers (Finish / Assembly / Final-Check / Packing
- * stores) because those pieces eventually re-enter the Polishing flow.
+ * Component Inventory — per-client live store for every Hardware component
+ * used by that client's SKUs.
  *
- *  - "Opening balance" → one-time seed when tracking started (editable).
- *  - "+ Add" button on each row → append-only adjustment (top-up / correction)
- *    posted to /api/wip/component-inventory/adjustment with a mandatory reason.
- *    Adjustments are immutable; to reverse, post an opposite-sign adjustment.
- *  - "History" expander shows the full trail (date, store, qty, reason, who).
+ * Movement model (matches a factory's mental model):
+ *   MACHINE STORE  in = vendor receipts + Forging OK + positive adjustments
+ *                  out = Machining (OK + NG) + negative adjustments
+ *   POLISH STORE   in = vendor receipts + Machining OK + returns (Finishing OK) + +ve adjustments
+ *                  out = Polishing (OK + NG) + negative adjustments
+ *
+ * Two append-only mutation entry points:
+ *   - Receive Stock (vendor delivery, +qty, captures vendor name + invoice no.)
+ *   - Adjust       (correction, ±qty, requires reason)
+ *
+ * Each row can be expanded to see:
+ *   - Today / last 7-day movement summary (in & out, by source)
+ *   - Full adjustment trail (newest first)
  */
 export default function ComponentInventory() {
   const [clients, setClients] = useState([]);
@@ -146,7 +155,7 @@ export default function ComponentInventory() {
                     <th className="px-3 py-3 text-center" colSpan={3}>Opening Balance (one-time seed)</th>
                     <th className="px-3 py-3 text-right border-l border-slate-200">Machine Store</th>
                     <th className="px-3 py-3 text-right">Polish Store</th>
-                    <th className="px-3 py-3 text-center border-l border-slate-200">Add Stock</th>
+                    <th className="px-3 py-3 text-center border-l border-slate-200">Stock Actions</th>
                   </tr>
                   <tr className="text-left mono text-[9px] uppercase tracking-widest text-slate-500 border-b border-slate-200">
                     <th></th>
@@ -178,8 +187,8 @@ function InventoryRow({ row, clientCode, onSaved }) {
   const [openPolish, setOpenPolish] = useState(row.opening_polish ?? 0);
   const [date, setDate] = useState(row.effective_date || new Date().toISOString().slice(0, 10));
   const [saving, setSaving] = useState(false);
-  const [adjustOpen, setAdjustOpen] = useState(false);
-  const [historyOpen, setHistoryOpen] = useState(false);
+  const [expanded, setExpanded] = useState(false);
+  const [dialog, setDialog] = useState(null); // null | "receive" | "adjust"
 
   const dirty =
     Number(openMachine || 0) !== Number(row.opening_machine || 0) ||
@@ -213,12 +222,12 @@ function InventoryRow({ row, clientCode, onSaved }) {
       <tr className="border-b border-slate-100 hover:bg-slate-50" data-testid={`inv-row-${row.component_code}`}>
         <td className="px-3 py-3 text-center align-top">
           <button
-            onClick={() => setHistoryOpen((v) => !v)}
+            onClick={() => setExpanded((v) => !v)}
             className="text-slate-400 hover:text-slate-700"
-            title="View adjustment history"
-            data-testid={`inv-history-toggle-${row.component_code}`}
+            title="Show movement summary & adjustment trail"
+            data-testid={`inv-expand-${row.component_code}`}
           >
-            {historyOpen ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
+            {expanded ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
           </button>
         </td>
         <td className="px-3 py-3">
@@ -227,37 +236,19 @@ function InventoryRow({ row, clientCode, onSaved }) {
           {row.subtype && <div className="mono text-[9px] uppercase tracking-widest text-slate-400 mt-0.5">{row.subtype}</div>}
         </td>
         <td className="px-3 py-3 text-center">
-          <Input
-            data-testid={`inv-open-machine-${row.component_code}`}
-            type="number" min="0" step="1"
-            value={openMachine}
-            onChange={(e) => setOpenMachine(e.target.value)}
-            className="w-28 mx-auto rounded-none text-right h-9"
-          />
+          <Input data-testid={`inv-open-machine-${row.component_code}`} type="number" min="0" step="1" value={openMachine}
+            onChange={(e) => setOpenMachine(e.target.value)} className="w-28 mx-auto rounded-none text-right h-9" />
         </td>
         <td className="px-3 py-3 text-center">
-          <Input
-            data-testid={`inv-open-polish-${row.component_code}`}
-            type="number" min="0" step="1"
-            value={openPolish}
-            onChange={(e) => setOpenPolish(e.target.value)}
-            className="w-28 mx-auto rounded-none text-right h-9"
-          />
+          <Input data-testid={`inv-open-polish-${row.component_code}`} type="number" min="0" step="1" value={openPolish}
+            onChange={(e) => setOpenPolish(e.target.value)} className="w-28 mx-auto rounded-none text-right h-9" />
         </td>
         <td className="px-3 py-3 text-center">
           <div className="flex items-center justify-center gap-2">
-            <Input
-              data-testid={`inv-open-date-${row.component_code}`}
-              type="date"
-              value={date}
-              onChange={(e) => setDate(e.target.value)}
-              className="w-40 rounded-none text-xs h-9"
-            />
-            <Button
-              data-testid={`inv-save-${row.component_code}`}
-              size="sm" onClick={saveOpening} disabled={saving || !dirty}
-              className="rounded-none bg-slate-900 hover:bg-slate-800 h-9"
-            >
+            <Input data-testid={`inv-open-date-${row.component_code}`} type="date" value={date}
+              onChange={(e) => setDate(e.target.value)} className="w-40 rounded-none text-xs h-9" />
+            <Button data-testid={`inv-save-${row.component_code}`} size="sm" onClick={saveOpening} disabled={saving || !dirty}
+              className="rounded-none bg-slate-900 hover:bg-slate-800 h-9">
               {saving ? <Loader2 className="h-3 w-3 animate-spin" /> : <Save className="h-3 w-3" />}
             </Button>
           </div>
@@ -281,145 +272,318 @@ function InventoryRow({ row, clientCode, onSaved }) {
           </div>
         </td>
         <td className="px-3 py-3 text-center border-l border-slate-200">
-          <Button
-            size="sm" variant="outline"
-            onClick={() => setAdjustOpen(true)}
-            className="rounded-none h-9 border-emerald-300 text-emerald-700 hover:bg-emerald-50"
-            data-testid={`inv-add-${row.component_code}`}
-          >
-            <Plus className="h-3 w-3 mr-1" /> Add
-          </Button>
+          <div className="inline-flex flex-col gap-1.5">
+            <Button size="sm" onClick={() => setDialog("receive")}
+              className="rounded-none h-8 bg-emerald-600 hover:bg-emerald-700 text-[11px]"
+              data-testid={`inv-receive-${row.component_code}`}>
+              <PackagePlus className="h-3 w-3 mr-1" /> Receive
+            </Button>
+            <Button size="sm" variant="outline" onClick={() => setDialog("adjust")}
+              className="rounded-none h-7 text-[10px] border-slate-300 text-slate-700 hover:bg-slate-100"
+              data-testid={`inv-adjust-${row.component_code}`}>
+              <SlidersHorizontal className="h-3 w-3 mr-1" /> Adjust
+            </Button>
+          </div>
         </td>
       </tr>
 
-      {historyOpen && (
+      {expanded && (
         <tr className="border-b border-slate-100 bg-slate-50/50">
           <td></td>
-          <td colSpan={7} className="px-3 py-3">
+          <td colSpan={7} className="px-3 py-4 space-y-4">
+            <MovementSummary clientCode={clientCode} componentId={row.component_id} componentCode={row.component_code} />
             <AdjustmentHistory clientCode={clientCode} componentId={row.component_id} componentCode={row.component_code} />
           </td>
         </tr>
       )}
 
-      <AdjustmentDialog
-        open={adjustOpen}
-        onClose={() => setAdjustOpen(false)}
-        row={row}
-        clientCode={clientCode}
-        onSaved={() => { setAdjustOpen(false); onSaved?.(); }}
+      <StockDialog
+        open={dialog === "receive"}
+        kind="receipt"
+        onClose={() => setDialog(null)}
+        row={row} clientCode={clientCode}
+        onSaved={() => { setDialog(null); onSaved?.(); }}
+      />
+      <StockDialog
+        open={dialog === "adjust"}
+        kind="adjustment"
+        onClose={() => setDialog(null)}
+        row={row} clientCode={clientCode}
+        onSaved={() => { setDialog(null); onSaved?.(); }}
       />
     </>
   );
 }
 
-function AdjustmentDialog({ open, onClose, row, clientCode, onSaved }) {
+function StockDialog({ open, kind, onClose, row, clientCode, onSaved }) {
+  const isReceipt = kind === "receipt";
   const [store, setStore] = useState("machine");
   const [qty, setQty] = useState("");
   const [reason, setReason] = useState("");
+  const [vendorName, setVendorName] = useState("");
+  const [invoiceNo, setInvoiceNo] = useState("");
   const [date, setDate] = useState(new Date().toISOString().slice(0, 10));
   const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
-    if (open) { setStore("machine"); setQty(""); setReason(""); setDate(new Date().toISOString().slice(0, 10)); }
+    if (open) {
+      setStore("machine"); setQty(""); setReason(""); setVendorName(""); setInvoiceNo("");
+      setDate(new Date().toISOString().slice(0, 10));
+    }
   }, [open]);
 
   const submit = async () => {
     const q = parseFloat(qty);
     if (!q || Number.isNaN(q)) { toast.error("Enter a non-zero qty"); return; }
-    if (!reason.trim()) { toast.error("Reason is required"); return; }
+    if (isReceipt && q < 0) { toast.error("Receipts must be positive — use Adjust to remove stock"); return; }
+    if (!isReceipt && !reason.trim()) { toast.error("Reason is required for adjustments"); return; }
     setSubmitting(true);
     try {
       await api.post("/wip/component-inventory/adjustment", {
         client_code: clientCode,
         component_id: row.component_id,
-        store, qty: q, reason: reason.trim(), effective_date: date,
+        store, qty: q,
+        type: kind,
+        reason: reason.trim(),
+        vendor_name: vendorName.trim(),
+        invoice_no: invoiceNo.trim(),
+        effective_date: date,
       });
-      toast.success(`Inventory adjusted · ${q > 0 ? "+" : ""}${q} to ${store} store`);
+      toast.success(
+        isReceipt
+          ? `Received ${q.toLocaleString()} into ${store} store`
+          : `Adjusted ${q > 0 ? "+" : ""}${q.toLocaleString()} on ${store} store`,
+      );
       onSaved?.();
     } catch (e) {
-      toast.error(e.response?.data?.detail || "Adjustment failed");
+      toast.error(e.response?.data?.detail || "Save failed");
     } finally {
       setSubmitting(false);
     }
   };
 
+  const Icon = isReceipt ? PackagePlus : SlidersHorizontal;
+  const accent = isReceipt ? "bg-emerald-600 hover:bg-emerald-700" : "bg-slate-900 hover:bg-slate-800";
+  const title = isReceipt ? "Receive Stock" : "Adjust Inventory";
+  const description = isReceipt
+    ? "Log a vendor delivery / inward consignment. Captured in the audit trail with vendor and invoice details."
+    : "Append a one-off correction. Use a negative qty to remove stock (e.g. stock-take shortfall). Reason is mandatory.";
+
   return (
     <Dialog open={open} onOpenChange={(v) => { if (!v) onClose?.(); }}>
-      <DialogContent className="rounded-none max-w-md" data-testid="inv-adjust-dialog">
+      <DialogContent className="rounded-none max-w-md" data-testid={`inv-${kind}-dialog`}>
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2 display tracking-tight">
-            <Plus className="h-5 w-5 text-emerald-600" />
-            Add stock · {row.component_code}
+            <Icon className={`h-5 w-5 ${isReceipt ? "text-emerald-600" : "text-slate-700"}`} />
+            {title} · {row.component_code}
           </DialogTitle>
-          <DialogDescription className="text-xs text-slate-600">
-            Append-only entry. To remove stock, enter a <span className="font-bold">negative qty</span> with a reason.
-            All adjustments are kept in the trail and applied immediately to the live store.
-          </DialogDescription>
+          <DialogDescription className="text-xs text-slate-600">{description}</DialogDescription>
         </DialogHeader>
+
         <div className="space-y-3">
           <div>
             <label className="mono text-[10px] uppercase tracking-[0.2em] text-slate-500 mb-1.5 block">Store</label>
             <div className="flex gap-2">
               {["machine", "polish"].map((s) => (
-                <button
-                  key={s}
-                  type="button"
-                  onClick={() => setStore(s)}
-                  data-testid={`inv-adjust-store-${s}`}
+                <button key={s} type="button" onClick={() => setStore(s)}
+                  data-testid={`inv-${kind}-store-${s}`}
                   className={`flex-1 px-3 py-2 mono text-xs uppercase tracking-widest border ${
                     store === s
                       ? (s === "machine" ? "bg-slate-900 text-white border-slate-900" : "bg-emerald-600 text-white border-emerald-600")
                       : "bg-white text-slate-600 border-slate-300 hover:border-slate-500"
-                  }`}
-                >
-                  {s} store
-                </button>
+                  }`}>{s} store</button>
               ))}
             </div>
           </div>
+
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="mono text-[10px] uppercase tracking-[0.2em] text-slate-500 mb-1.5 block">Qty (+ to add, − to remove)</label>
-              <Input
-                data-testid="inv-adjust-qty"
-                type="number" step="1" autoFocus
+              <label className="mono text-[10px] uppercase tracking-[0.2em] text-slate-500 mb-1.5 block">
+                Qty {isReceipt ? "(positive)" : "(+ to add, − to remove)"}
+              </label>
+              <Input data-testid={`inv-${kind}-qty`} type="number" step="1" autoFocus
                 value={qty} onChange={(e) => setQty(e.target.value)}
-                placeholder="e.g. 500 or -25"
-                className="rounded-none text-right"
-              />
+                placeholder={isReceipt ? "e.g. 500" : "e.g. 25 or -25"}
+                className="rounded-none text-right" />
             </div>
             <div>
               <label className="mono text-[10px] uppercase tracking-[0.2em] text-slate-500 mb-1.5 block">Effective Date</label>
-              <Input
-                data-testid="inv-adjust-date"
-                type="date" value={date} onChange={(e) => setDate(e.target.value)}
-                className="rounded-none"
-              />
+              <Input data-testid={`inv-${kind}-date`} type="date" value={date}
+                onChange={(e) => setDate(e.target.value)} className="rounded-none" />
             </div>
           </div>
+
+          {isReceipt ? (
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="mono text-[10px] uppercase tracking-[0.2em] text-slate-500 mb-1.5 block">Vendor / Source</label>
+                <Input data-testid="inv-receipt-vendor" value={vendorName}
+                  onChange={(e) => setVendorName(e.target.value)} placeholder="e.g. ACME Castings" className="rounded-none" />
+              </div>
+              <div>
+                <label className="mono text-[10px] uppercase tracking-[0.2em] text-slate-500 mb-1.5 block">Invoice / Challan No.</label>
+                <Input data-testid="inv-receipt-invoice" value={invoiceNo}
+                  onChange={(e) => setInvoiceNo(e.target.value)} placeholder="e.g. INV-2024-09" className="rounded-none" />
+              </div>
+            </div>
+          ) : null}
+
           <div>
-            <label className="mono text-[10px] uppercase tracking-[0.2em] text-slate-500 mb-1.5 block">Reason (required)</label>
-            <Input
-              data-testid="inv-adjust-reason"
-              value={reason} onChange={(e) => setReason(e.target.value)}
-              placeholder="e.g. new lot from vendor, stock take correction…"
-              className="rounded-none"
-            />
+            <label className="mono text-[10px] uppercase tracking-[0.2em] text-slate-500 mb-1.5 block">
+              {isReceipt ? "Note (optional)" : "Reason (required)"}
+            </label>
+            <Input data-testid={`inv-${kind}-reason`} value={reason}
+              onChange={(e) => setReason(e.target.value)}
+              placeholder={isReceipt ? "anything extra to note…" : "e.g. stock-take shortfall, write-off…"}
+              className="rounded-none" />
           </div>
         </div>
+
         <DialogFooter className="gap-2">
-          <Button variant="outline" onClick={onClose} className="rounded-none" data-testid="inv-adjust-cancel">Cancel</Button>
-          <Button
-            onClick={submit}
-            disabled={submitting || !qty || !reason.trim()}
-            className="rounded-none bg-emerald-600 hover:bg-emerald-700"
-            data-testid="inv-adjust-submit"
-          >
-            {submitting ? <Loader2 className="h-4 w-4 animate-spin" /> : "Save adjustment"}
+          <Button variant="outline" onClick={onClose} className="rounded-none" data-testid={`inv-${kind}-cancel`}>Cancel</Button>
+          <Button onClick={submit}
+            disabled={submitting || !qty || (!isReceipt && !reason.trim())}
+            className={`rounded-none ${accent}`}
+            data-testid={`inv-${kind}-submit`}>
+            {submitting ? <Loader2 className="h-4 w-4 animate-spin" /> : (isReceipt ? "Receive" : "Save adjustment")}
           </Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>
+  );
+}
+
+function MovementSummary({ clientCode, componentId, componentCode }) {
+  const [data, setData] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [days] = useState(7);
+
+  useEffect(() => {
+    (async () => {
+      setLoading(true);
+      try {
+        const { data } = await api.get(`/wip/component-inventory/movements`, {
+          params: { client_code: clientCode, component_id: componentId, days },
+        });
+        setData(data);
+      } catch (e) {
+        toast.error(e.response?.data?.detail || "Failed to load movements");
+      } finally {
+        setLoading(false);
+      }
+    })();
+  }, [clientCode, componentId, days]);
+
+  if (loading) return <div className="text-xs text-slate-400 mono">Loading movements…</div>;
+  if (!data) return null;
+
+  return (
+    <div data-testid={`inv-movements-${componentCode}`}>
+      <div className="flex items-center gap-2 mb-2">
+        <TrendingUp className="h-3.5 w-3.5 text-slate-500" />
+        <div className="mono text-[10px] uppercase tracking-widest text-slate-500">
+          Movement summary · today &amp; last {days} days
+        </div>
+      </div>
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <StoreMovementCard
+          label="Machine Store"
+          accent="border-slate-900 bg-slate-900 text-white"
+          inRows={[
+            { label: "Vendor receipts",        today: data.machine.in_today.vendor,       period: data.machine.in_period.vendor },
+            { label: "From Forging",           today: data.machine.in_today.from_forging, period: data.machine.in_period.from_forging },
+            { label: "Positive adjustments",   today: data.machine.in_today.adjustments,  period: data.machine.in_period.adjustments },
+          ]}
+          outRows={[
+            { label: "Machined out (OK+NG)",   today: data.machine.out_today.machined,    period: data.machine.out_period.machined },
+            { label: "Negative adjustments",   today: data.machine.out_today.adjustments, period: data.machine.out_period.adjustments },
+          ]}
+          totals={{ inToday: data.machine.in_today.total, outToday: data.machine.out_today.total, inP: data.machine.in_period.total, outP: data.machine.out_period.total }}
+        />
+        <StoreMovementCard
+          label="Polish Store"
+          accent="border-emerald-700 bg-emerald-700 text-white"
+          inRows={[
+            { label: "Vendor receipts",        today: data.polish.in_today.vendor,         period: data.polish.in_period.vendor },
+            { label: "From Machining",         today: data.polish.in_today.from_machining, period: data.polish.in_period.from_machining },
+            { label: "Returns (Finishing OK)", today: data.polish.in_today.returns,        period: data.polish.in_period.returns },
+            { label: "Positive adjustments",   today: data.polish.in_today.adjustments,    period: data.polish.in_period.adjustments },
+          ]}
+          outRows={[
+            { label: "Polished out (OK+NG)",   today: data.polish.out_today.polished,      period: data.polish.out_period.polished },
+            { label: "Negative adjustments",   today: data.polish.out_today.adjustments,   period: data.polish.out_period.adjustments },
+          ]}
+          totals={{ inToday: data.polish.in_today.total, outToday: data.polish.out_today.total, inP: data.polish.in_period.total, outP: data.polish.out_period.total }}
+        />
+      </div>
+    </div>
+  );
+}
+
+function StoreMovementCard({ label, accent, inRows, outRows, totals }) {
+  return (
+    <div className="border border-slate-200 bg-white">
+      <div className={`px-3 py-1.5 mono text-[10px] uppercase tracking-widest border-b ${accent}`}>{label}</div>
+      <div className="grid grid-cols-2 text-xs">
+        <div className="border-r border-slate-200">
+          <div className="px-3 py-2 flex items-center gap-1.5 bg-slate-50 border-b border-slate-200">
+            <ArrowDownToLine className="h-3 w-3 text-emerald-700" />
+            <span className="mono text-[10px] uppercase tracking-widest text-slate-600 font-bold">Incoming</span>
+            <span className="ml-auto mono text-[9px] text-slate-400">today · {7}d</span>
+          </div>
+          {inRows.map((r) => (
+            <div key={r.label} className="px-3 py-1.5 flex items-baseline justify-between border-b border-slate-100">
+              <span className="text-[11px] text-slate-600">{r.label}</span>
+              <span className="mono tabular-nums">
+                <span className="font-bold text-emerald-700">{Math.round(r.today).toLocaleString()}</span>
+                <span className="text-slate-400 ml-2">{Math.round(r.period).toLocaleString()}</span>
+              </span>
+            </div>
+          ))}
+          <div className="px-3 py-1.5 flex items-baseline justify-between bg-slate-50">
+            <span className="mono text-[10px] uppercase tracking-widest font-bold text-slate-700">Total IN</span>
+            <span className="mono tabular-nums font-bold">
+              <span className="text-emerald-700">{Math.round(totals.inToday).toLocaleString()}</span>
+              <span className="text-slate-500 ml-2">{Math.round(totals.inP).toLocaleString()}</span>
+            </span>
+          </div>
+        </div>
+        <div>
+          <div className="px-3 py-2 flex items-center gap-1.5 bg-slate-50 border-b border-slate-200">
+            <ArrowUpFromLine className="h-3 w-3 text-red-700" />
+            <span className="mono text-[10px] uppercase tracking-widest text-slate-600 font-bold">Outgoing</span>
+            <span className="ml-auto mono text-[9px] text-slate-400">today · {7}d</span>
+          </div>
+          {outRows.map((r) => (
+            <div key={r.label} className="px-3 py-1.5 flex items-baseline justify-between border-b border-slate-100">
+              <span className="text-[11px] text-slate-600">{r.label}</span>
+              <span className="mono tabular-nums">
+                <span className="font-bold text-red-700">{Math.round(r.today).toLocaleString()}</span>
+                <span className="text-slate-400 ml-2">{Math.round(r.period).toLocaleString()}</span>
+              </span>
+            </div>
+          ))}
+          <div className="px-3 py-1.5 flex items-baseline justify-between bg-slate-50">
+            <span className="mono text-[10px] uppercase tracking-widest font-bold text-slate-700">Total OUT</span>
+            <span className="mono tabular-nums font-bold">
+              <span className="text-red-700">{Math.round(totals.outToday).toLocaleString()}</span>
+              <span className="text-slate-500 ml-2">{Math.round(totals.outP).toLocaleString()}</span>
+            </span>
+          </div>
+        </div>
+      </div>
+      <div className="px-3 py-1.5 flex items-baseline justify-between border-t border-slate-300 bg-slate-100">
+        <span className="mono text-[10px] uppercase tracking-widest font-bold text-slate-800">Net</span>
+        <span className="mono tabular-nums font-bold">
+          <span className={(totals.inToday - totals.outToday) >= 0 ? "text-emerald-700" : "text-red-700"}>
+            {(totals.inToday - totals.outToday) >= 0 ? "+" : ""}{Math.round(totals.inToday - totals.outToday).toLocaleString()}
+          </span>
+          <span className={`ml-2 ${(totals.inP - totals.outP) >= 0 ? "text-emerald-600" : "text-red-600"}`}>
+            {(totals.inP - totals.outP) >= 0 ? "+" : ""}{Math.round(totals.inP - totals.outP).toLocaleString()}
+          </span>
+        </span>
+      </div>
+    </div>
   );
 }
 
@@ -454,34 +618,48 @@ function AdjustmentHistory({ clientCode, componentId, componentCode }) {
       {loading ? (
         <div className="text-xs text-slate-400 mono">Loading…</div>
       ) : entries.length === 0 ? (
-        <div className="text-xs text-slate-400 mono italic">No adjustments yet for this component.</div>
+        <div className="text-xs text-slate-400 mono italic">No receipts or adjustments yet for this component.</div>
       ) : (
-        <table className="w-full text-xs">
+        <table className="w-full text-xs bg-white border border-slate-200">
           <thead>
-            <tr className="text-left mono text-[9px] uppercase tracking-widest text-slate-500 border-b border-slate-200">
-              <th className="py-1.5 pr-3">When</th>
-              <th className="py-1.5 pr-3">Effective</th>
-              <th className="py-1.5 pr-3">Store</th>
-              <th className="py-1.5 pr-3 text-right">Qty</th>
-              <th className="py-1.5 pr-3">Reason</th>
-              <th className="py-1.5">By</th>
+            <tr className="text-left mono text-[9px] uppercase tracking-widest text-slate-500 border-b border-slate-200 bg-slate-50">
+              <th className="py-1.5 px-2">When</th>
+              <th className="py-1.5 px-2">Effective</th>
+              <th className="py-1.5 px-2">Type</th>
+              <th className="py-1.5 px-2">Store</th>
+              <th className="py-1.5 px-2 text-right">Qty</th>
+              <th className="py-1.5 px-2">Vendor / Invoice</th>
+              <th className="py-1.5 px-2">Reason</th>
+              <th className="py-1.5 px-2">By</th>
             </tr>
           </thead>
           <tbody>
-            {entries.map((e) => (
-              <tr key={e.id} className="border-b border-slate-100" data-testid={`inv-history-row-${e.id}`}>
-                <td className="py-1.5 pr-3 mono text-[11px] tabular-nums text-slate-700">{(e.created_at || "").replace("T"," ").slice(0,16)}</td>
-                <td className="py-1.5 pr-3 mono text-[11px] tabular-nums text-slate-700">{e.effective_date || "—"}</td>
-                <td className="py-1.5 pr-3">
-                  <span className={`mono text-[10px] uppercase tracking-widest px-1.5 py-0.5 ${e.store === "machine" ? "bg-slate-900 text-white" : "bg-emerald-600 text-white"}`}>{e.store}</span>
-                </td>
-                <td className={`py-1.5 pr-3 text-right mono tabular-nums font-bold ${e.qty > 0 ? "text-emerald-700" : "text-red-700"}`}>
-                  {e.qty > 0 ? "+" : ""}{e.qty.toLocaleString()}
-                </td>
-                <td className="py-1.5 pr-3 text-slate-700">{e.reason}</td>
-                <td className="py-1.5 text-slate-500">{e.created_by_name}</td>
-              </tr>
-            ))}
+            {entries.map((e) => {
+              const isReceipt = (e.type || "adjustment") === "receipt";
+              return (
+                <tr key={e.id} className="border-b border-slate-100" data-testid={`inv-history-row-${e.id}`}>
+                  <td className="py-1.5 px-2 mono text-[11px] tabular-nums text-slate-700">{(e.created_at || "").replace("T", " ").slice(0, 16)}</td>
+                  <td className="py-1.5 px-2 mono text-[11px] tabular-nums text-slate-700">{e.effective_date || "—"}</td>
+                  <td className="py-1.5 px-2">
+                    <span className={`mono text-[10px] uppercase tracking-widest px-1.5 py-0.5 font-bold ${isReceipt ? "bg-emerald-100 text-emerald-800" : "bg-slate-200 text-slate-700"}`}>
+                      {isReceipt ? "Receipt" : "Adjust"}
+                    </span>
+                  </td>
+                  <td className="py-1.5 px-2">
+                    <span className={`mono text-[10px] uppercase tracking-widest px-1.5 py-0.5 text-white ${e.store === "machine" ? "bg-slate-900" : "bg-emerald-600"}`}>{e.store}</span>
+                  </td>
+                  <td className={`py-1.5 px-2 text-right mono tabular-nums font-bold ${e.qty > 0 ? "text-emerald-700" : "text-red-700"}`}>
+                    {e.qty > 0 ? "+" : ""}{e.qty.toLocaleString()}
+                  </td>
+                  <td className="py-1.5 px-2 text-slate-700">
+                    {e.vendor_name ? <span className="font-bold">{e.vendor_name}</span> : <span className="text-slate-300">—</span>}
+                    {e.invoice_no ? <span className="text-slate-500 ml-1.5 mono text-[10px]">{e.invoice_no}</span> : null}
+                  </td>
+                  <td className="py-1.5 px-2 text-slate-700 max-w-[260px] truncate" title={e.reason}>{e.reason}</td>
+                  <td className="py-1.5 px-2 text-slate-500">{e.created_by_name}</td>
+                </tr>
+              );
+            })}
           </tbody>
         </table>
       )}
