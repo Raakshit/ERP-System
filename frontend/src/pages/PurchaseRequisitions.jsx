@@ -274,10 +274,12 @@ export default function PurchaseRequisitions() {
               {subtypesForCat.map((s) => <option key={s} value={s}>{s}</option>)}
             </select>
           )}
-          <span className="mono text-[10px] uppercase tracking-widest text-slate-500 ml-2">Date</span>
-          <Input type="date" value={filterDateFrom} onChange={(e) => setFilterDateFrom(e.target.value)} className="rounded-none h-8 mono text-xs w-36" data-testid="prs-filter-from" />
-          <span className="mono text-slate-400">→</span>
-          <Input type="date" value={filterDateTo} onChange={(e) => setFilterDateTo(e.target.value)} className="rounded-none h-8 mono text-xs w-36" data-testid="prs-filter-to" />
+          <div className="flex items-center gap-2 whitespace-nowrap">
+            <span className="mono text-[10px] uppercase tracking-widest text-slate-500">Date</span>
+            <Input type="date" value={filterDateFrom} onChange={(e) => setFilterDateFrom(e.target.value)} className="rounded-none h-8 mono text-xs w-[140px]" data-testid="prs-filter-from" />
+            <span className="mono text-slate-400">→</span>
+            <Input type="date" value={filterDateTo} onChange={(e) => setFilterDateTo(e.target.value)} className="rounded-none h-8 mono text-xs w-[140px]" data-testid="prs-filter-to" />
+          </div>
           {anyFilterActive && (
             <button
               onClick={() => { setFilterSupplier(""); setFilterCategory(""); setFilterSubtype(""); setFilterDateFrom(""); setFilterDateTo(""); }}
