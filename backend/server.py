@@ -1091,6 +1091,8 @@ async def close_pr(pr_id: str, _user=Depends(require_role("admin", "supervisor")
         raise HTTPException(status_code=404, detail="PR not found")
     if pr["status"] == "closed":
         return strip_id(pr)
+    if pr["status"] == "draft":
+        raise HTTPException(status_code=400, detail="Cannot close a draft PR — delete it instead")
     await db.purchase_requisitions.update_one(
         {"id": pr_id}, {"$set": {"status": "closed"}}
     )

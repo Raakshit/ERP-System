@@ -97,3 +97,31 @@ Build a full-stack production tracking app for a factory. After receiving a Purc
 - **All store-math + summary + report queries now filter `voided_at: None`** (MongoDB matches both null and missing). Affected endpoints: `/wip/store/{stage}`, `/wip/hardware-summary`, `/wip/finishing-summary`, `/wip/assembly-summary`, `/wip/final-checking-summary`, `/wip/packing-summary`, `/wip/component-life`, `/wip/client-component-inventory`, `/wip/report`, and `/pos/{id}/status`. Voided entries are excluded from totals but remain queryable via `/api/production-entries`.
 - **New shared component `RecentEntriesDrawer.jsx`** — collapsible "Recent Entries · Last 30" panel at the bottom of every WIP page (Forging → Packing). Lists newest entries with timestamp, checker, component/SKU, finish, OK, NG. Supervisors/admins see a per-row "Void" button that opens a confirm dialog with a **mandatory reason** field. Voided rows render greyed-out + strikethrough with the void reason and who voided it, keeping the audit trail visible in-place.
 - **E2E verified via curl**: create 500 OK forging → upstream pool goes 2000→2500 → void with reason → pool returns to 2000 → entry still appears in list marked voided. Empty reason and double-void both rejected.
+
+## v6 Updates (2026-06-27) — MRP Phase 2 (Suppliers & Purchase Requisitions)
+- **New `suppliers` collection + CRUD**: `/api/suppliers` (GET/POST/PUT/DELETE). Fields: code, name, contact_person, email, phone, address, gst_number, lead_time_days, payment_terms, components_supplied[] (list of component_id), notes. Suppliers are GLOBAL (not per-client). Delete is blocked when supplier has any PR. Roles: admin/supervisor create+edit; only admin delete.
+- **New `purchase_requisitions` collection + lifecycle**: `/api/purchase-requisitions` GET/POST/PUT, plus `/send`, `/receive`, `/close`, DELETE.
+  - Statuses: `draft → sent → partial → received | closed`.
+  - Auto PR number: `PR-YYYY-####` via atomic per-year counter in `counters` collection.
+  - Multi-line: one PR can carry many components from one supplier; each line has component_id/code/name, category, subtype, scope, store, qty, rate, amount, received_qty, notes.
+  - Subtotal auto-computed on create/update.
+  - Partial receipts supported: `POST /receive` body `{lines:[{line_id, qty_received, store?, client_code?}], invoice_no?}` adds to each line's `received_qty` and auto-creates one `inventory_adjustments` doc per receipt line (type=`receipt`, client_code defaults to `GLOBAL`, store defaults to `main`). Receipt that exceeds remaining qty → 400. Status transitions partial → received automatically when all lines fully received.
+  - Edit (PUT) only allowed on `draft`. Delete only allowed on `draft`. Close blocked on `draft` (delete instead).
+- **Frontend pages**:
+  - `/mrp/suppliers` (Suppliers.jsx): list + new/edit dialog with component multi-select picker (search, chips, all non-Hardware components).
+  - `/mrp/purchase-requisitions` (PurchaseRequisitions.jsx): list with status filter chips (counts), search, per-row Send/Receive/Close/Delete buttons, expandable details. Receive dialog supports partial qty per line + invoice no.
+  - New shared `CreatePRDialog.jsx`: used by "New PR" button on PR page AND by MRP Shortages "Create PR" multi-select. Supports prefill from shortages selection.
+  - MRP Shortages dashboard: added row checkboxes + "Select All visible" + blue selection bar with "Create PR" button that opens CreatePRDialog with shortage-derived prefill (qty = ceil(shortage)).
+- **Sidebar**: two new entries under "MRP · Planning": Suppliers, Purchase Requisitions.
+- **Backend regression**: pytest /app/backend/tests/test_suppliers_and_prs.py — **17/17 passing** (CRUD, role-gating, partial/full receipt, inventory_adjustments creation, edit-after-send blocked, close-draft blocked, supplier-delete-with-PR blocked).
+- **E2E browser verified**: admin selects 11 components on shortages dashboard → Create PR → picks supplier → Save → toast "PR PR-2026-0015 created" → PR list shows new draft with 11 lines.
+
+## Next Tasks
+- P0: AI Image Recognition Checker flow (Gemini 3 Flash vision via integration_playbook_expert_v2).
+- P1: MRP Phase 3 — Forecasting & Reorder Logic (Min/Max/Safety stock, days of inventory remaining).
+- P1: MRP Phase 4 — Alerts & Live Inventory Dashboard (Below min stock alerts, raw material valuation, turnover).
+- P2: MRP Phase 5 — Batch/Lot Traceability.
+- P2: Restore Packing Items WIP view + PO Audit Trail.
+- P2: Shipping forecast panel on PO Detail (carton weights).
+- P2: Subtype reordering (drag-drop) in Component Master.
+- P2: Refactor `server.py` into routers/skus.py, /inventory.py, /wip.py, /mrp.py (now ~4400 lines).
