@@ -56,6 +56,9 @@ Build a full-stack production tracking app for a factory. After receiving a Purc
   - **Fasteners (13)**: Wood Screw · Machine Screw · Self-Tapping Screw · Hex Bolt · Allen Bolt · Carriage Bolt · Anchor Bolt · Hex Nut · Lock Nut · Rivet · Threaded Insert · (legacy Bolt/Nut preserved)
   - **Packaging (13)**: HM Bag · LD Polybag · Bubble Bag · Bubble Wrap · Dibbi · Inner Box · Carton · Tape · Label · Foam Insert · Strapping · Shrink Wrap · Silica Gel
   - Idempotent seed: inserts new ones, upgrades only those that have never been user-customised, and strips any field key colliding with the standard form fields (`material`, `weight_kg`, `length_mm`, `width_mm`, `height_mm`).
+- **BOM Templates (new master page)**: create reusable, single-category BOM templates (Hardware / Assembly / Fasteners / Packaging) with component lines + per-SKU quantities. Apply one template to many SKUs in one action — choose **Merge** (additive, overwrites qty for matching component_id) or **Replace** (wipes the SKU's bucket and sets template lines). Apply dialog includes a multi-SKU picker with search + Client filter + "Select all visible". Carton gross weight auto-recomputes on each affected SKU.
+  - Backend: `bom_templates` collection · `BOMTemplate` model · CRUD + `POST /api/bom-templates/{id}/apply`.
+  - Sidebar: new "BOM Templates" nav under Master Data.
 
 ## Backlog (P1/P2)
 - P1: AI Image Recognition Checker flow (Gemini 3 Flash vision + Emergent Object Storage) — checkers upload mobile photos, AI suggests component with confidence (CORE REQUIREMENT still unbuilt)

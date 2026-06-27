@@ -168,6 +168,31 @@ class SKU(SKUBase):
     created_at: str = Field(default_factory=now_iso)
 
 
+# ---------------- BOM TEMPLATE ----------------
+# A reusable set of BOM lines for ONE category (Hardware | Assembly | Fasteners | Packaging)
+# that can be applied to many SKUs at once.
+class BOMTemplateBase(BaseModel):
+    name: str
+    description: Optional[str] = ""
+    category: str  # Hardware | Assembly | Fasteners | Packaging
+    items: List[BOMItem] = Field(default_factory=list)
+
+
+class BOMTemplateCreate(BOMTemplateBase):
+    pass
+
+
+class BOMTemplate(BOMTemplateBase):
+    model_config = ConfigDict(extra="ignore")
+    id: str = Field(default_factory=new_id)
+    created_at: str = Field(default_factory=now_iso)
+
+
+class BOMTemplateApply(BaseModel):
+    sku_ids: List[str]
+    mode: str = "merge"  # merge | replace
+
+
 # ---------------- PO ----------------
 class POItem(BaseModel):
     sku_id: Optional[str] = None

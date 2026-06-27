@@ -48,6 +48,8 @@ from excel_parser import (
 )
 from models import (
     BOMItem,
+    BOMTemplateApply,
+    BOMTemplateCreate,
     COMPONENT_CATEGORIES,
     ComponentCreate,
     ComponentSubtypeCreate,
@@ -1357,6 +1359,141 @@ async def upload_sku_excel(
         "missing_packagings": missing_packagings,
         "errors": errors,
         "client": {"id": client_doc["id"], "code": client_doc["code"], "name": client_doc["name"]} if client_doc else None,
+    }
+
+
+# ============================================================
+# BOM TEMPLATES
+# A reusable set of BOM lines for ONE category that can be applied to many SKUs at once.
+# ============================================================
+_TEMPLATE_CATEGORY_TO_SKU_FIELD = {
+    "Hardware":  "bom",
+    "Assembly":  "assembly_items",
+    "Fasteners": "fasteners_items",
+    "Packaging": "packaging_items",
+}
+
+
+@api.get("/bom-templates")
+async def list_bom_templates(_user=Depends(auth_dependency)):
+    return await list_docs(db.bom_templates, sort=[("created_at", -1)], limit=10000)
+
+
+@api.post("/bom-templates")
+async def create_bom_template(payload: BOMTemplateCreate, _user=Depends(require_role("admin", "supervisor"))):
+    if payload.category not in _TEMPLATE_CATEGORY_TO_SKU_FIELD:
+        raise HTTPException(status_code=400, detail=f"Invalid category. Must be one of: {list(_TEMPLATE_CATEGORY_TO_SKU_FIELD)}")
+    if await db.bom_templates.find_one({"name": payload.name.strip()}):
+        raise HTTPException(status_code=409, detail="A template with this name already exists")
+    doc = {
+        "id": new_id(),
+        "name": payload.name.strip(),
+        "description": (payload.description or "").strip(),
+        "category": payload.category,
+        "items": [it.model_dump() for it in payload.items],
+        "created_at": now_iso(),
+    }
+    await db.bom_templates.insert_one(doc)
+    return strip_id(doc)
+
+
+@api.put("/bom-templates/{template_id}")
+async def update_bom_template(template_id: str, payload: BOMTemplateCreate, _user=Depends(require_role("admin", "supervisor"))):
+    if payload.category not in _TEMPLATE_CATEGORY_TO_SKU_FIELD:
+        raise HTTPException(status_code=400, detail="Invalid category")
+    # Name uniqueness (excluding self)
+    dup = await db.bom_templates.find_one({"name": payload.name.strip(), "id": {"$ne": template_id}})
+    if dup:
+        raise HTTPException(status_code=409, detail="Another template already uses this name")
+    update_fields = {
+        "name": payload.name.strip(),
+        "description": (payload.description or "").strip(),
+        "category": payload.category,
+        "items": [it.model_dump() for it in payload.items],
+    }
+    res = await db.bom_templates.update_one({"id": template_id}, {"$set": update_fields})
+    if res.matched_count == 0:
+        raise HTTPException(status_code=404, detail="Template not found")
+    return strip_id(await db.bom_templates.find_one({"id": template_id}))
+
+
+@api.delete("/bom-templates/{template_id}")
+async def delete_bom_template(template_id: str, _user=Depends(require_role("admin"))):
+    res = await db.bom_templates.delete_one({"id": template_id})
+    if res.deleted_count == 0:
+        raise HTTPException(status_code=404, detail="Template not found")
+    return {"ok": True}
+
+
+@api.post("/bom-templates/{template_id}/apply")
+async def apply_bom_template(
+    template_id: str,
+    payload: BOMTemplateApply,
+    _user=Depends(require_role("admin", "supervisor")),
+):
+    """Apply a BOM template to one or more SKUs.
+
+    Modes:
+      • merge   — keep existing items, overwrite quantities for matching component_id,
+                  add brand-new lines from the template.
+      • replace — wipe that category's bucket on the SKU and set it to the template items.
+
+    Carton gross weight is recomputed on each updated SKU.
+    """
+    if payload.mode not in {"merge", "replace"}:
+        raise HTTPException(status_code=400, detail="mode must be 'merge' or 'replace'")
+    if not payload.sku_ids:
+        raise HTTPException(status_code=400, detail="sku_ids cannot be empty")
+
+    tpl = await db.bom_templates.find_one({"id": template_id}, {"_id": 0})
+    if not tpl:
+        raise HTTPException(status_code=404, detail="Template not found")
+    bucket = _TEMPLATE_CATEGORY_TO_SKU_FIELD.get(tpl.get("category"))
+    if not bucket:
+        raise HTTPException(status_code=500, detail=f"Template has invalid category: {tpl.get('category')}")
+
+    tpl_items = tpl.get("items") or []
+    # Validate the template's component IDs still exist (best-effort warning only)
+    pkg_lookup = await _packaging_lookup(db)
+
+    applied = 0
+    not_found: list[str] = []
+    skipped_no_items: list[str] = []
+    for sku_id in payload.sku_ids:
+        sku = await db.skus.find_one({"id": sku_id}, {"_id": 0})
+        if not sku:
+            not_found.append(sku_id)
+            continue
+        existing = sku.get(bucket) or []
+        if payload.mode == "replace":
+            new_bucket = [dict(it) for it in tpl_items]
+        else:
+            # MERGE: index by component_id, overwrite qty for matches, append new ones
+            by_id = {it.get("component_id"): dict(it) for it in existing if it.get("component_id")}
+            for ti in tpl_items:
+                cid = ti.get("component_id")
+                if not cid:
+                    continue
+                by_id[cid] = dict(ti)
+            new_bucket = list(by_id.values())
+        if not new_bucket and payload.mode == "merge":
+            skipped_no_items.append(sku.get("code") or sku_id)
+            continue
+        merged_view = {**sku, bucket: new_bucket}
+        merged_view["carton_gross_weight_kg"] = _compute_carton_gross_weight(merged_view, pkg_lookup)
+        await db.skus.update_one(
+            {"id": sku_id},
+            {"$set": {bucket: new_bucket, "carton_gross_weight_kg": merged_view["carton_gross_weight_kg"]}},
+        )
+        applied += 1
+
+    return {
+        "applied": applied,
+        "category": tpl["category"],
+        "bucket": bucket,
+        "template_items_count": len(tpl_items),
+        "not_found": not_found,
+        "skipped_no_items": skipped_no_items,
     }
 
 

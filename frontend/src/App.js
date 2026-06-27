@@ -14,6 +14,7 @@ import SKUs from "@/pages/SKUs";
 import Components from "@/pages/Components";
 import Clients from "@/pages/Clients";
 import Finishes from "@/pages/Finishes";
+import BOMTemplates from "@/pages/BOMTemplates";
 import Users from "@/pages/Users";
 import Scanner from "@/pages/Scanner";
 
@@ -51,6 +52,7 @@ function App() {
             <Route path="components" element={<Components />} />
             <Route path="clients" element={<Clients />} />
             <Route path="finishes" element={<Finishes />} />
+            <Route path="bom-templates" element={<BOMTemplates />} />
             <Route
               path="users"
               element={
