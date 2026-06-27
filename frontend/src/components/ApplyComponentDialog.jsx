@@ -233,9 +233,9 @@ export default function ApplyComponentDialog({ open, onOpenChange, component, sk
                       <div className="flex-1 min-w-0">
                         <div className="flex items-center gap-2">
                           <span className="mono font-bold text-sm text-slate-900">{s.code}</span>
-                          <span className="text-slate-700 text-sm truncate">{s.name}</span>
+                          <span className="text-[12px] text-slate-700 leading-snug truncate">{s.name}</span>
                         </div>
-                        <div className="mono text-[10px] text-slate-500 mt-0.5">
+                        <div className="mono text-[9px] uppercase tracking-widest text-slate-400 mt-0.5">
                           {[s.client_code, s.production_category, s.product_type, s.collection, s.size].filter(Boolean).join(" · ")}
                         </div>
                       </div>

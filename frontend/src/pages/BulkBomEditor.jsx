@@ -300,10 +300,12 @@ export default function BulkBomEditor() {
                 <input type="checkbox" checked={selectedIds.has(s.id)} onChange={() => toggle(s.id)} className="h-4 w-4 accent-blue-600" />
                 <div className="flex-1 min-w-0">
                   <div className="flex items-center gap-2">
-                    <span className="mono font-bold text-sm">{s.code}</span>
-                    <span className="text-slate-700 text-sm truncate">{s.name}</span>
+                    <span className="mono font-bold text-sm text-slate-900">{s.code}</span>
+                    <span className="text-[12px] text-slate-700 leading-snug truncate">{s.name}</span>
                   </div>
-                  <div className="mono text-[10px] text-slate-500">{[s.client_code, s.production_category, s.product_type, s.collection, s.size].filter(Boolean).join(" · ")}</div>
+                  <div className="mono text-[9px] uppercase tracking-widest text-slate-400 mt-0.5">
+                    {[s.client_code, s.production_category, s.product_type, s.collection, s.size].filter(Boolean).join(" · ")}
+                  </div>
                 </div>
               </label>
             ))
@@ -370,9 +372,9 @@ export default function BulkBomEditor() {
                 {selectedSkuList.map((s, ri) => (
                   <tr key={s.id} className={ri % 2 === 0 ? "bg-white" : "bg-slate-50/50"} data-testid={`bbe-grid-row-${s.code}`}>
                     <td className="sticky left-0 bg-inherit border-b border-r border-slate-200 px-3 py-2 align-middle">
-                      <div className="mono font-bold text-[12px] text-slate-900">{s.code}</div>
-                      <div className="text-[10px] text-slate-500 truncate max-w-[260px]">{s.name}</div>
-                      <div className="mono text-[9px] uppercase tracking-widest text-slate-400">
+                      <div className="mono font-bold text-sm text-slate-900">{s.code}</div>
+                      <div className="text-[12px] text-slate-700 leading-snug truncate max-w-[260px]">{s.name}</div>
+                      <div className="mono text-[9px] uppercase tracking-widest text-slate-400 mt-0.5">
                         {[s.client_code, s.finish].filter(Boolean).join(" · ")}
                       </div>
                     </td>
@@ -479,10 +481,10 @@ function AddColumnDialog({ open, onClose, components, onPick }) {
                 data-testid={`bbe-addcol-pick-${c.code}`}
                 className={`w-full text-left px-3 py-2 border-b border-slate-100 hover:bg-slate-50 ${picked?.id === c.id ? "bg-blue-50" : ""}`}>
                 <div className="flex items-center gap-2">
-                  <span className="mono font-bold text-sm">{c.code}</span>
-                  <span className="text-slate-700 text-sm">{c.name}</span>
+                  <span className="mono font-bold text-sm text-slate-900">{c.code}</span>
+                  <span className="text-[12px] text-slate-700 leading-snug">{c.name}</span>
                 </div>
-                {c.subtype && <div className="mono text-[10px] text-slate-500">{c.subtype}</div>}
+                {c.subtype && <div className="mono text-[9px] uppercase tracking-widest text-slate-400 mt-0.5">{c.subtype}</div>}
               </button>
             ))}
           </div>
