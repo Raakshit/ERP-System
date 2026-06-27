@@ -31,6 +31,7 @@ export default function GlobalInventory() {
   const [loading, setLoading] = useState(true);
   const [query, setQuery] = useState("");
   const [cat, setCat] = useState("All");
+  const [subtype, setSubtype] = useState("All");
 
   const refresh = async () => {
     setLoading(true);
@@ -49,10 +50,29 @@ export default function GlobalInventory() {
     const q = query.trim().toLowerCase();
     return rows.filter((r) => {
       if (cat !== "All" && r.category !== cat) return false;
+      if (subtype !== "All") {
+        const s = (r.subtype || "").trim();
+        if (subtype === "(no subtype)" ? s !== "" : s !== subtype) return false;
+      }
       if (q && ![r.component_code, r.component_name, r.subtype].some((v) => (v || "").toLowerCase().includes(q))) return false;
       return true;
     });
-  }, [rows, query, cat]);
+  }, [rows, query, cat, subtype]);
+
+  // Subtype chips: only show when a specific category is picked. Always include
+  // an "All" entry and, when applicable, a "(no subtype)" bucket for rows whose
+  // subtype field is blank.
+  const subtypeOptions = useMemo(() => {
+    if (cat === "All") return [];
+    const inCat = rows.filter((r) => r.category === cat);
+    const present = [...new Set(inCat.map((r) => (r.subtype || "").trim()))];
+    const named = present.filter(Boolean).sort();
+    const hasBlank = present.includes("");
+    return ["All", ...named, ...(hasBlank ? ["(no subtype)"] : [])];
+  }, [rows, cat]);
+
+  // Reset subtype filter whenever category changes
+  useEffect(() => { setSubtype("All"); }, [cat]);
 
   const totals = useMemo(() => rows.reduce((t, r) => ({
     on_hand: t.on_hand + (r.on_hand || 0),
@@ -109,6 +129,25 @@ export default function GlobalInventory() {
             </div>
           </div>
         </div>
+
+        {/* Subtype chips — only when a specific category is picked */}
+        {subtypeOptions.length > 0 && (
+          <div className="px-4 py-2.5 border-b border-slate-200 bg-white flex items-center gap-2 flex-wrap" data-testid="gi-subtype-bar">
+            <span className="mono text-[10px] uppercase tracking-widest text-slate-500 mr-1">{cat} subtypes:</span>
+            {subtypeOptions.map((s) => (
+              <button key={s} onClick={() => setSubtype(s)} data-testid={`gi-subtype-${s}`}
+                className={`px-2.5 py-1 mono text-[10px] uppercase tracking-widest border ${
+                  subtype === s
+                    ? "bg-blue-600 text-white border-blue-600"
+                    : s === "(no subtype)"
+                      ? "border-dashed border-slate-300 bg-slate-50 text-slate-500 hover:border-slate-500"
+                      : "border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
+                }`}>
+                {s}
+              </button>
+            ))}
+          </div>
+        )}
 
         {loading ? (
           <div className="p-10 flex items-center justify-center text-slate-400 mono text-xs">
