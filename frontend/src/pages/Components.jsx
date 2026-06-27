@@ -267,20 +267,17 @@ export default function Components() {
           })}
         </div>
 
-        {/* Subtype filter chips — appear only when a specific category is selected */}
+        {/* Subtype filter chips — appear only when a specific category is selected.
+            Only show subtypes that exist in the canonical master list (managed via
+            the "Manage subtypes" dialog). Stray subtypes that may have slipped onto
+            components via Excel upload or legacy seed data are intentionally NOT
+            surfaced as chips — they still display on the card itself, but the user
+            controls which subtypes are "valid" via the master. */}
         {filter !== "All" && (() => {
           const itemsInCat = items.filter((c) => (c.category || "") === filter);
-          const masterSubtypes = subtypes
+          const allSubs = subtypes
             .filter((s) => s.category === filter)
             .map((s) => s.name);
-          const seenInItems = [
-            ...new Set(itemsInCat.map((c) => (c.subtype || "").trim()).filter(Boolean)),
-          ];
-          // Union: master subtypes (canonical order) + any extra subtypes found only in items
-          const allSubs = [
-            ...masterSubtypes,
-            ...seenInItems.filter((s) => !masterSubtypes.includes(s)),
-          ];
           if (allSubs.length === 0) return null;
           const noSubtypeCount = itemsInCat.filter((c) => !c.subtype).length;
           return (

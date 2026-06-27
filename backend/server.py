@@ -469,16 +469,15 @@ _LEGACY_SEED_KEYS = _RESERVED_SUBTYPE_KEYS | {
 
 
 async def _seed_component_subtypes(db):
+    # ONE-TIME seeding only. Once the component_subtypes collection has any
+    # document, we never re-seed — so subtypes the user deletes do not come
+    # back on the next restart. The cleanup pass for reserved keys still runs
+    # on every boot because it's idempotent and only strips invalid fields.
+    existing_count = await db.component_subtypes.count_documents({})
     inserted, upgraded, cleaned = 0, 0, 0
-    # First pass: insert / upgrade defined defaults
-    for category, subtypes in DEFAULT_SUBTYPES.items():
-        for s in subtypes:
-            existing = await db.component_subtypes.find_one(
-                {"category": category, "name": s["name"]}, {"_id": 0}
-            )
-            new_field_keys = {f.get("key") for f in s["fields"] if isinstance(f, dict)}
-            safe_upgrade_keys = _LEGACY_SEED_KEYS | new_field_keys
-            if not existing:
+    if existing_count == 0:
+        for category, subtypes in DEFAULT_SUBTYPES.items():
+            for s in subtypes:
                 await db.component_subtypes.insert_one({
                     "id": new_id(),
                     "category": category,
@@ -487,17 +486,8 @@ async def _seed_component_subtypes(db):
                     "created_at": now_iso(),
                 })
                 inserted += 1
-                continue
-            current_fields = existing.get("fields") or []
-            current_keys = {f.get("key") for f in current_fields if isinstance(f, dict)}
-            if current_keys.issubset(safe_upgrade_keys) and current_keys != new_field_keys:
-                await db.component_subtypes.update_one(
-                    {"id": existing["id"]}, {"$set": {"fields": s["fields"]}}
-                )
-                upgraded += 1
 
-    # Second pass: strip reserved keys from ALL subtypes (covers legacy entries
-    # not present in DEFAULT_SUBTYPES, e.g. legacy "Bolt", "Nut" rows).
+    # Cleanup pass: strip reserved keys from ALL subtypes (covers legacy entries).
     async for st in db.component_subtypes.find({}, {"_id": 0, "id": 1, "fields": 1}):
         fields = st.get("fields") or []
         pruned = [f for f in fields if isinstance(f, dict) and f.get("key") not in _RESERVED_SUBTYPE_KEYS]
