@@ -79,9 +79,15 @@ export default function ComponentLife() {
   // Aggregate totals across all components for the summary strip
   const totals = useMemo(() => {
     const t = { forged: 0, machined: 0, polished: 0, finished: 0, assembled: 0, final_checked: 0, packed: 0,
-                machining_store: 0, polishing_store: 0, finishing_store: 0, assembly_store: 0, final_check_store: 0, packing_store: 0 };
+                machining_store: 0, polishing_store: 0, finishing_store: 0, assembly_store: 0, final_check_store: 0, packing_store: 0,
+                rejections: 0 };
     for (const r of rows) {
-      for (const k of Object.keys(t)) t[k] += r[k] || 0;
+      for (const k of Object.keys(t)) {
+        if (k === "rejections") continue;
+        t[k] += r[k] || 0;
+      }
+      t.rejections += (r.forged_ng || 0) + (r.machined_ng || 0) + (r.polished_ng || 0)
+                    + (r.finished_ng || 0) + (r.assembled_ng || 0) + (r.final_checked_ng || 0) + (r.packed_ng || 0);
     }
     return t;
   }, [rows]);
@@ -163,7 +169,7 @@ export default function ComponentLife() {
           <div className="mono text-[10px] uppercase tracking-[0.2em] text-slate-500">Across all components</div>
           <div className="display font-bold tracking-tight text-base text-slate-900">Pipeline Roll-up</div>
         </div>
-        <div className="p-4 grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-3">
+        <div className="p-4 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-9 gap-3">
           <SummaryTile label="Forged" value={totals.forged} accent="text-slate-900" />
           <SummaryTile label="Machined" value={totals.machined} accent="text-slate-900" />
           <SummaryTile label="Polished" value={totals.polished} accent="text-slate-900" />
@@ -172,6 +178,7 @@ export default function ComponentLife() {
           <SummaryTile label="Final-Checked" value={totals.final_checked} accent="text-slate-900" />
           <SummaryTile label="Packed" value={totals.packed} accent="text-emerald-700" />
           <SummaryTile label="In Stores" value={totalInStores} accent="text-amber-700" icon={<Warehouse className="h-3 w-3" />} />
+          <SummaryTile label="Total Rejections" value={totals.rejections} accent="text-red-700" />
         </div>
       </Card>
 
