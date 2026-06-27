@@ -35,6 +35,8 @@ export default function StoresIssue() {
     notes: "", effective_date: todayISO(),
   });
   const [saving, setSaving] = useState(false);
+  const [compQuery, setCompQuery] = useState("");   // typeahead text
+  const [compOpen, setCompOpen] = useState(false);  // dropdown visibility
 
   // register filters
   const [range, setRange] = useState({ start: todayISO(), end: todayISO() });
@@ -94,17 +96,24 @@ export default function StoresIssue() {
     return ["(all)", ...named, ...(present.includes("") ? ["(no subtype)"] : [])];
   }, [components, form.category]);
 
-  // Components matching category + subtype filter
+  // Components matching category + subtype filter + typed query
   const filteredComponents = useMemo(() => {
+    const q = compQuery.trim().toLowerCase();
     return components.filter((c) => {
       if (c.category !== form.category) return false;
       if (form.subtype && form.subtype !== "(all)") {
         const s = (c.subtype || "").trim();
         if (form.subtype === "(no subtype)" ? s !== "" : s !== form.subtype) return false;
       }
+      if (q) {
+        const hay = `${c.code} ${c.name} ${c.subtype || ""}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
       return true;
     }).sort((a, b) => a.code.localeCompare(b.code));
-  }, [components, form.category, form.subtype]);
+  }, [components, form.category, form.subtype, compQuery]);
+
+  const selectedComp = components.find((c) => c.id === form.component_id);
 
   const filteredRows = useMemo(() => {
     if (!data?.rows) return [];
@@ -159,7 +168,7 @@ export default function StoresIssue() {
                 {CATEGORIES.map((c) => (
                   <button
                     key={c}
-                    onClick={() => setForm({ ...form, category: c, subtype: "", component_id: "" })}
+                    onClick={() => { setForm({ ...form, category: c, subtype: "", component_id: "" }); setCompQuery(""); }}
                     className={`flex-1 px-2 h-10 mono text-[10px] uppercase tracking-widest whitespace-nowrap ${
                       form.category === c ? "bg-slate-900 text-white font-bold" : "bg-white text-slate-600 hover:bg-slate-50"
                     } ${c !== CATEGORIES[0] ? "border-l border-slate-300" : ""}`}
@@ -174,7 +183,7 @@ export default function StoresIssue() {
               <Label className="mono text-[10px] uppercase tracking-widest">Subtype</Label>
               <select
                 value={form.subtype || "(all)"}
-                onChange={(e) => setForm({ ...form, subtype: e.target.value, component_id: "" })}
+                onChange={(e) => { setForm({ ...form, subtype: e.target.value, component_id: "" }); setCompQuery(""); }}
                 className="mt-1 w-full h-10 border border-slate-300 px-2 text-sm bg-white rounded-none mono"
                 data-testid="issue-subtype"
               >
@@ -182,18 +191,65 @@ export default function StoresIssue() {
               </select>
             </div>
             <div className="md:col-span-5">
-              <Label className="mono text-[10px] uppercase tracking-widest">Component * <span className="text-slate-400 normal-case tracking-normal">· {filteredComponents.length} available</span></Label>
-              <select
-                value={form.component_id}
-                onChange={(e) => setForm({ ...form, component_id: e.target.value })}
-                className="mt-1 w-full h-10 border border-slate-300 px-2 text-sm bg-white rounded-none mono"
-                data-testid="issue-component"
-              >
-                <option value="">— select —</option>
-                {filteredComponents.map((c) => (
-                  <option key={c.id} value={c.id}>{c.code} · {c.name}</option>
-                ))}
-              </select>
+              <Label className="mono text-[10px] uppercase tracking-widest">
+                Component * <span className="text-slate-400 normal-case tracking-normal">· {filteredComponents.length} available</span>
+              </Label>
+              <div className="relative mt-1">
+                <Input
+                  data-testid="issue-component"
+                  className="rounded-none mono h-10 pr-9"
+                  placeholder="Start typing code or name…"
+                  value={selectedComp && !compOpen ? `${selectedComp.code} · ${selectedComp.name}` : compQuery}
+                  onChange={(e) => {
+                    setCompQuery(e.target.value);
+                    setCompOpen(true);
+                    if (form.component_id) setForm({ ...form, component_id: "" });
+                  }}
+                  onFocus={() => { setCompOpen(true); if (selectedComp) setCompQuery(""); }}
+                  onBlur={() => setTimeout(() => setCompOpen(false), 150)}
+                />
+                {(selectedComp || compQuery) && (
+                  <button
+                    type="button"
+                    onClick={() => { setForm({ ...form, component_id: "" }); setCompQuery(""); setCompOpen(true); }}
+                    className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-red-600"
+                    data-testid="issue-component-clear"
+                    title="Clear"
+                  >
+                    ✕
+                  </button>
+                )}
+                {compOpen && (
+                  <div className="absolute z-30 top-full left-0 right-0 mt-1 max-h-72 overflow-y-auto bg-white border border-slate-300 shadow-lg">
+                    {filteredComponents.length === 0 ? (
+                      <div className="p-3 mono text-[11px] text-slate-400 text-center">No matches.</div>
+                    ) : (
+                      filteredComponents.slice(0, 100).map((c) => (
+                        <button
+                          type="button"
+                          key={c.id}
+                          onMouseDown={(e) => e.preventDefault()}
+                          onClick={() => {
+                            setForm({ ...form, component_id: c.id });
+                            setCompQuery("");
+                            setCompOpen(false);
+                          }}
+                          className="w-full text-left px-3 py-2 border-b border-slate-100 hover:bg-blue-50 flex items-center gap-3"
+                          data-testid={`issue-component-opt-${c.code}`}
+                        >
+                          <div className="flex-1 min-w-0">
+                            <div className="mono text-xs font-bold text-slate-900 truncate">{c.code}</div>
+                            <div className="text-[11px] text-slate-700 truncate">{c.name}</div>
+                          </div>
+                          {c.subtype && (
+                            <span className="mono text-[9px] uppercase tracking-widest text-slate-500">{c.subtype}</span>
+                          )}
+                        </button>
+                      ))
+                    )}
+                  </div>
+                )}
+              </div>
             </div>
           </div>
 
