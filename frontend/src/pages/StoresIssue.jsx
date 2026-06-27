@@ -41,6 +41,7 @@ export default function StoresIssue() {
   // dropdown sources
   const [clients, setClients] = useState([]);
   const [pos, setPos] = useState([]);
+  const [suppliers, setSuppliers] = useState([]);
 
   // register filters
   const [range, setRange] = useState({ start: todayISO(), end: todayISO() });
@@ -48,20 +49,23 @@ export default function StoresIssue() {
   const [filterPO, setFilterPO] = useState("");
   const [filterCategory, setFilterCategory] = useState("");
   const [filterSubtype, setFilterSubtype] = useState("");
+  const [filterSupplier, setFilterSupplier] = useState("");
 
   const load = async () => {
     setLoading(true);
     try {
-      const [c, r, cl, p] = await Promise.all([
+      const [c, r, cl, p, s] = await Promise.all([
         api.get("/components"),
         api.get(`/inventory/issue-register?start=${range.start}&end=${range.end}&include_production=true`),
         api.get("/clients"),
         api.get("/pos"),
+        api.get("/suppliers"),
       ]);
       setComponents(c.data.filter((x) => x.category !== "Hardware"));
       setData(r.data);
       setClients(cl.data);
       setPos(p.data);
+      setSuppliers(s.data);
     } catch (e) {
       toast.error(e.response?.data?.detail || "Failed to load");
     } finally { setLoading(false); }
@@ -146,7 +150,7 @@ export default function StoresIssue() {
         const want = filterPO.toLowerCase();
         if (!(r.po_number || "").toLowerCase().includes(want)) return false;
       }
-      if (filterCategory || filterSubtype) {
+      if (filterCategory || filterSubtype || filterSupplier) {
         const c = compById[r.component_id];
         if (!c) return false;
         if (filterCategory && c.category !== filterCategory) return false;
@@ -154,10 +158,11 @@ export default function StoresIssue() {
           const s = (c.subtype || "").trim();
           if (filterSubtype === "(no subtype)" ? s !== "" : s !== filterSubtype) return false;
         }
+        if (filterSupplier && (c.preferred_supplier_id || "") !== filterSupplier) return false;
       }
       return true;
     });
-  }, [data, components, filterClient, filterPO, filterCategory, filterSubtype]);
+  }, [data, components, filterClient, filterPO, filterCategory, filterSubtype, filterSupplier]);
 
   // Subtypes available within the filter category
   const filterSubtypes = useMemo(() => {
@@ -405,6 +410,17 @@ export default function StoresIssue() {
               .slice().sort((a, b) => (b.po_number || "").localeCompare(a.po_number || ""))
               .map((p) => <option key={p.id} value={p.po_number}>{p.po_number}</option>)}
           </select>
+          <select
+            value={filterSupplier}
+            onChange={(e) => setFilterSupplier(e.target.value)}
+            className="h-8 border border-slate-300 px-2 text-xs bg-white rounded-none mono"
+            data-testid="filter-supplier"
+          >
+            <option value="">All suppliers</option>
+            {suppliers.slice().sort((a, b) => (a.code || "").localeCompare(b.code || "")).map((s) => (
+              <option key={s.id} value={s.id}>{s.code} · {s.name}</option>
+            ))}
+          </select>
           <div className="flex border border-slate-300">
             <button
               onClick={() => { setFilterCategory(""); setFilterSubtype(""); }}
@@ -430,9 +446,9 @@ export default function StoresIssue() {
               {filterSubtypes.map((s) => <option key={s} value={s}>{s}</option>)}
             </select>
           )}
-          {(filterClient || filterPO || filterCategory || filterSubtype) && (
+          {(filterClient || filterPO || filterCategory || filterSubtype || filterSupplier) && (
             <button
-              onClick={() => { setFilterClient(""); setFilterPO(""); setFilterCategory(""); setFilterSubtype(""); }}
+              onClick={() => { setFilterClient(""); setFilterPO(""); setFilterCategory(""); setFilterSubtype(""); setFilterSupplier(""); }}
               className="mono text-[10px] uppercase tracking-widest text-slate-500 hover:text-red-600 ml-auto"
               data-testid="filter-clear"
             >✕ Clear filters</button>
