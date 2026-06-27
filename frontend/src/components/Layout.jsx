@@ -28,6 +28,7 @@ import {
   Globe,
   Truck,
   FileText,
+  Settings as SettingsIcon,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 
@@ -77,6 +78,7 @@ const NAV_SECTIONS = [
     label: "Admin",
     items: [
       { to: "/users", label: "Users", icon: UsersIcon, roles: ["admin"] },
+      { to: "/settings", label: "Company Settings", icon: SettingsIcon, roles: ["admin"] },
     ],
   },
 ];

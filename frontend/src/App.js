@@ -30,6 +30,7 @@ import Suppliers from "@/pages/Suppliers";
 import PurchaseRequisitions from "@/pages/PurchaseRequisitions";
 import BulkBomEditor from "@/pages/BulkBomEditor";
 import Users from "@/pages/Users";
+import Settings from "@/pages/Settings";
 import Scanner from "@/pages/Scanner";
 
 function App() {
@@ -87,6 +88,14 @@ function App() {
               element={
                 <ProtectedRoute roles={["admin"]}>
                   <Users />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="settings"
+              element={
+                <ProtectedRoute roles={["admin"]}>
+                  <Settings />
                 </ProtectedRoute>
               }
             />

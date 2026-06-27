@@ -129,3 +129,20 @@ Build a full-stack production tracking app for a factory. After receiving a Purc
 ## v6.1 Updates (2026-06-27) — PR Printable / PDF View
 - **New endpoint `GET /api/purchase-requisitions/{id}/print?gst_pct=18`** — returns a vendor-friendly HTML doc with: header (PR#, status, issued/expected dates, Save-as-PDF button), Buyer/Supplier address blocks (buyer info from env: `BUYER_NAME` / `BUYER_ADDRESS` / `BUYER_GST` / `BUYER_EMAIL` / `BUYER_PHONE`; supplier from `suppliers` doc), Line Items table (#, component code/name/cat·subtype, qty, rate, amount, notes), totals block (Subtotal, GST, Grand Total), Notes box, dual signature lines (Prepared by · Supplier Acknowledgement), and footer (payment terms · lead time · UTC stamp). No auth required (matches `/api/wip/report` pattern). Print-CSS hides the "Save as PDF" button.
 - **PR list "Printer" action** (`pr-print-{PR#}`) on every PR — fetches the HTML via `fetch` with Bearer token, opens as a blob URL in a new tab so the user can use the browser's "Save as PDF" or print/email directly.
+
+## v6.2 Updates (2026-06-27) — Company Settings (PR letterhead)
+- **New `settings` collection** (single doc `id="company"`) + endpoints:
+  - `GET /api/settings/company` — returns current company info; falls back to env (`BUYER_NAME`/`BUYER_ADDRESS`/`BUYER_GST`/`BUYER_EMAIL`/`BUYER_PHONE`) if unset.
+  - `PUT /api/settings/company` (admin only) — updates company_name, address, gst_number, email, phone, website, terms_and_conditions, default_gst_pct, (logo_path retained).
+  - `POST /api/settings/company/logo` (admin only) — multipart file upload (PNG/JPG/WEBP/SVG) → Emergent object storage → updates settings.logo_path.
+- **Print template (`/api/purchase-requisitions/{id}/print`) now pulls from settings**:
+  - Buyer block shows configured company name, address, GSTIN, email, phone, website.
+  - Logo embedded as **inline base64 data URL** (works inside blob-URL print tab — no auth race).
+  - `default_gst_pct` from settings auto-applied unless `?gst_pct=` overrides.
+  - New **Terms & Conditions** block appears between Notes and Signature lines when configured.
+- **New `/settings` admin page** (Settings.jsx):
+  - Identity card: Company Name, Address, GSTIN, Default GST %, Email, Phone, Website.
+  - Logo card with preview pane + Upload/Replace/Remove controls.
+  - Terms & Conditions multi-line editor.
+  - Read-only banner for non-admin roles.
+- **Sidebar**: added "Company Settings" under Admin (admin-only).

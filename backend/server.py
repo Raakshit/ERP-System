@@ -1110,22 +1110,108 @@ async def delete_pr(pr_id: str, _user=Depends(require_role("admin", "supervisor"
     return {"ok": True}
 
 
+# ============================================================
+# COMPANY SETTINGS (single doc — used on printable PR)
+# ============================================================
+class CompanySettings(BaseModel):
+    company_name: Optional[str] = ""
+    address: Optional[str] = ""
+    gst_number: Optional[str] = ""
+    email: Optional[str] = ""
+    phone: Optional[str] = ""
+    website: Optional[str] = ""
+    terms_and_conditions: Optional[str] = ""
+    default_gst_pct: Optional[float] = 18.0
+    logo_path: Optional[str] = ""
+
+
+async def _load_company_settings() -> dict:
+    doc = await db.settings.find_one({"id": "company"}, {"_id": 0})
+    if doc:
+        return doc
+    return {
+        "id": "company",
+        "company_name": os.environ.get("BUYER_NAME", "ProdFlow Factory Ops"),
+        "address": os.environ.get("BUYER_ADDRESS", ""),
+        "gst_number": os.environ.get("BUYER_GST", ""),
+        "email": os.environ.get("BUYER_EMAIL", ""),
+        "phone": os.environ.get("BUYER_PHONE", ""),
+        "website": "",
+        "terms_and_conditions": "",
+        "default_gst_pct": 18.0,
+        "logo_path": "",
+    }
+
+
+@api.get("/settings/company")
+async def get_company_settings(_user=Depends(auth_dependency)):
+    return await _load_company_settings()
+
+
+@api.put("/settings/company")
+async def update_company_settings(payload: CompanySettings, _user=Depends(require_role("admin"))):
+    doc = {
+        "id": "company",
+        "company_name": (payload.company_name or "").strip(),
+        "address": (payload.address or "").strip(),
+        "gst_number": (payload.gst_number or "").strip(),
+        "email": (payload.email or "").strip(),
+        "phone": (payload.phone or "").strip(),
+        "website": (payload.website or "").strip(),
+        "terms_and_conditions": (payload.terms_and_conditions or "").strip(),
+        "default_gst_pct": float(payload.default_gst_pct or 18.0),
+        # logo_path is set via dedicated upload endpoint; keep existing if not in payload
+    }
+    existing = await db.settings.find_one({"id": "company"}, {"_id": 0}) or {}
+    if payload.logo_path is not None:
+        doc["logo_path"] = (payload.logo_path or "").strip()
+    else:
+        doc["logo_path"] = existing.get("logo_path", "")
+    doc["updated_at"] = now_iso()
+    await db.settings.update_one({"id": "company"}, {"$set": doc}, upsert=True)
+    return doc
+
+
+@api.post("/settings/company/logo")
+async def upload_company_logo(file: UploadFile = File(...), _user=Depends(require_role("admin"))):
+    fname = (file.filename or "logo.png").lower()
+    ext = fname.rsplit(".", 1)[-1] if "." in fname else "png"
+    if ext not in {"jpg", "jpeg", "png", "webp", "svg"}:
+        raise HTTPException(status_code=400, detail="Only JPG/PNG/WEBP/SVG allowed")
+    path = f"{APP_NAME}/settings/logo-{uuid.uuid4()}.{ext}"
+    data = await file.read()
+    result = put_object(path, data, file.content_type or guess_mime(fname))
+    storage_path = result["path"]
+    await db.settings.update_one(
+        {"id": "company"},
+        {"$set": {"id": "company", "logo_path": storage_path, "updated_at": now_iso()}},
+        upsert=True,
+    )
+    return {"path": storage_path}
+
+
 @api.get("/purchase-requisitions/{pr_id}/print", response_class=HTMLResponse)
-async def print_pr(pr_id: str, gst_pct: float = 18.0):
+async def print_pr(pr_id: str, gst_pct: Optional[float] = None):
     """Vendor-friendly printable purchase requisition (open in new tab → Save as PDF)."""
     pr = await db.purchase_requisitions.find_one({"id": pr_id}, {"_id": 0})
     if not pr:
         raise HTTPException(status_code=404, detail="PR not found")
     supplier = await db.suppliers.find_one({"id": pr.get("supplier_id")}, {"_id": 0}) or {}
 
-    # Buyer info from env (override-friendly), with sane defaults
+    # Buyer info from settings (fallback to env defaults)
+    company = await _load_company_settings()
     buyer = {
-        "name":    os.environ.get("BUYER_NAME", "ProdFlow Factory Ops"),
-        "address": os.environ.get("BUYER_ADDRESS", ""),
-        "gst":     os.environ.get("BUYER_GST", ""),
-        "email":   os.environ.get("BUYER_EMAIL", ""),
-        "phone":   os.environ.get("BUYER_PHONE", ""),
+        "name":    company.get("company_name") or "ProdFlow Factory Ops",
+        "address": company.get("address") or "",
+        "gst":     company.get("gst_number") or "",
+        "email":   company.get("email") or "",
+        "phone":   company.get("phone") or "",
+        "website": company.get("website") or "",
     }
+    if gst_pct is None:
+        gst_pct = float(company.get("default_gst_pct") or 18.0)
+    terms = (company.get("terms_and_conditions") or "").strip()
+    logo_path = company.get("logo_path") or ""
 
     # Math
     lines = pr.get("lines", []) or []
@@ -1170,7 +1256,7 @@ async def print_pr(pr_id: str, gst_pct: float = 18.0):
     fg, bg = status_colors.get(pr.get("status", ""), ("#475569", "#e2e8f0"))
 
     buyer_lines = ""
-    for k, v in [("Address", buyer["address"]), ("GSTIN", buyer["gst"]), ("Email", buyer["email"]), ("Phone", buyer["phone"])]:
+    for k, v in [("Address", buyer["address"]), ("GSTIN", buyer["gst"]), ("Email", buyer["email"]), ("Phone", buyer["phone"]), ("Web", buyer.get("website"))]:
         if v:
             buyer_lines += f'<div style="font-size:11px;color:#475569"><strong style="color:#0f172a">{k}:</strong> {v}</div>'
 
@@ -1192,6 +1278,24 @@ async def print_pr(pr_id: str, gst_pct: float = 18.0):
             <div class="mono" style="font-size:10px;text-transform:uppercase;letter-spacing:0.16em;color:#475569">Notes</div>
             <div style="font-size:12px;color:#1e293b;margin-top:4px;white-space:pre-wrap">{pr['notes']}</div>
           </div>"""
+
+    terms_html = ""
+    if terms:
+        terms_html = f"""
+          <div style="margin-top:14px;padding:10px 12px;border:1px solid #e2e8f0">
+            <div class="mono" style="font-size:10px;text-transform:uppercase;letter-spacing:0.16em;color:#475569">Terms &amp; Conditions</div>
+            <div style="font-size:11px;color:#334155;margin-top:4px;white-space:pre-wrap">{terms}</div>
+          </div>"""
+
+    logo_html = ""
+    if logo_path:
+        try:
+            data, ctype = get_object(logo_path)
+            import base64
+            b64 = base64.b64encode(data).decode("ascii")
+            logo_html = f'<img src="data:{ctype};base64,{b64}" alt="logo" style="max-height:48px;margin-bottom:8px;object-fit:contain" />'
+        except Exception:
+            logo_html = ""
 
     html = f"""<!DOCTYPE html>
 <html>
@@ -1243,6 +1347,7 @@ async def print_pr(pr_id: str, gst_pct: float = 18.0):
   <div class="grid2">
     <div class="box">
       <h2>From (Buyer)</h2>
+      {logo_html}
       <div class="name">{buyer['name']}</div>
       {buyer_lines}
     </div>
@@ -1278,6 +1383,7 @@ async def print_pr(pr_id: str, gst_pct: float = 18.0):
   </div>
 
   {notes_html}
+  {terms_html}
 
   <div class="sig">
     <div class="line">Prepared by · {pr.get('created_by_name','')}</div>
