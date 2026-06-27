@@ -240,7 +240,7 @@ STAGE_LABELS = {
 class ProductionEntryCreate(BaseModel):
     po_id: str
     sku_id: Optional[str] = None  # Optional for bulk hardware-stage entries (logged per component, not per SKU)
-    component_id: str
+    component_id: Optional[str] = None  # Optional at SKU-level stages (assembly/final-checking/packing)
     stage: str
     qty_checked: float
     qty_accepted: float
@@ -261,9 +261,9 @@ class ProductionEntry(BaseModel):
     po_number: str
     sku_id: Optional[str] = None
     sku_code: Optional[str] = None
-    component_id: str
-    component_code: str
-    component_name: str
+    component_id: Optional[str] = None
+    component_code: Optional[str] = None
+    component_name: Optional[str] = None
     stage: str
     qty_checked: float
     qty_accepted: float

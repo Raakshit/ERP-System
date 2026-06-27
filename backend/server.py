@@ -1884,9 +1884,11 @@ async def create_entry(payload: ProductionEntryCreate, user: dict = Depends(auth
         sku_doc = await db.skus.find_one({"id": payload.sku_id}, {"_id": 0})
         if not sku_doc:
             raise HTTPException(status_code=404, detail="SKU not found")
-    comp = await db.components.find_one({"id": payload.component_id}, {"_id": 0})
-    if not comp:
-        raise HTTPException(status_code=404, detail="Component not found")
+    comp = None
+    if payload.component_id:
+        comp = await db.components.find_one({"id": payload.component_id}, {"_id": 0})
+        if not comp:
+            raise HTTPException(status_code=404, detail="Component not found")
 
     doc = {
         "id": new_id(),
@@ -1895,8 +1897,8 @@ async def create_entry(payload: ProductionEntryCreate, user: dict = Depends(auth
         "sku_id": payload.sku_id,
         "sku_code": sku_doc["code"] if sku_doc else None,
         "component_id": payload.component_id,
-        "component_code": comp["code"],
-        "component_name": comp["name"],
+        "component_code": comp["code"] if comp else None,
+        "component_name": comp["name"] if comp else None,
         "stage": payload.stage,
         "qty_checked": payload.qty_checked,
         "qty_accepted": payload.qty_accepted,
@@ -2158,6 +2160,118 @@ async def wip_finishing_summary(po_id: str, _user=Depends(auth_dependency)):
         })
     out.sort(key=lambda r: r["component_code"])
     return {"po": po, "components": out}
+
+
+@api.get("/wip/assembly-summary")
+async def wip_assembly_summary(po_id: str, _user=Depends(auth_dependency)):
+    """
+    Assembly-stage summary for a PO. One row per SKU. For each SKU we compute:
+      - po_qty                        = qty required by this PO
+      - assembled_ok / assembled_reject = cumulative entries already logged at assembly_check
+      - per-component "available_in_finish" — the (component_id, sku.finish)-specific
+        finished-but-not-yet-assembled pool, shared across ALL POs that need that
+        same (component, finish)
+      - max_assemblable_now            = min(available_in_finish / qty_per_sku) over the
+        SKU's hardware BOM (the bottleneck — exactly the user's example: 1000 BASE vs
+        800 ROD in ORB → max = 800 sets)
+
+    Finishing pool per (component_id, finish):
+        sum(qty_accepted)  WHERE  stage=finishing_check, component_id=X, finish=F   (across all POs)
+      − sum(consumption)   WHERE  stage=assembly_check, sku uses (X, F)             (across all POs)
+        consumption per assembly entry = qty_accepted_assembled × qty_per_sku
+    """
+    po = await db.pos.find_one({"id": po_id}, {"_id": 0})
+    if not po:
+        raise HTTPException(status_code=404, detail="PO not found")
+
+    # ---- 1) Finished pool per (component_id, finish) across ALL POs ----
+    finished_pool: dict[tuple, float] = {}
+    finishing_pipeline = [
+        {"$match": {"stage": "finishing_check"}},
+        {"$group": {
+            "_id": {"cid": "$component_id", "finish": "$finish"},
+            "qty": {"$sum": "$qty_accepted"},
+        }},
+    ]
+    async for doc in db.production_entries.aggregate(finishing_pipeline):
+        cid = doc["_id"].get("cid")
+        finish = doc["_id"].get("finish") or "—"
+        if cid:
+            finished_pool[(cid, finish)] = doc["qty"]
+
+    # ---- 2) Assembly consumption per (component_id, finish) across ALL POs ----
+    consumed_pool: dict[tuple, float] = {}
+    asm_entries = await db.production_entries.find(
+        {"stage": "assembly"}, {"_id": 0}
+    ).to_list(100000)
+    sku_cache: dict[str, dict] = {}
+    for e in asm_entries:
+        sid = e.get("sku_id")
+        if not sid:
+            continue
+        sku_doc = sku_cache.get(sid)
+        if sku_doc is None:
+            sku_doc = await db.skus.find_one({"id": sid}, {"_id": 0}) or {}
+            sku_cache[sid] = sku_doc
+        finish = (sku_doc.get("finish") or "—").strip() or "—"
+        qty = e.get("qty_accepted", 0) or 0
+        for bom in sku_doc.get("bom", []) or []:
+            key = (bom["component_id"], finish)
+            consumed_pool[key] = consumed_pool.get(key, 0) + qty * bom["qty_per_sku"]
+
+    def available_in_finish(cid: str, finish: str) -> float:
+        return max(0.0, finished_pool.get((cid, finish), 0) - consumed_pool.get((cid, finish), 0))
+
+    # ---- 3) Per-SKU rows for this PO ----
+    skus_out = []
+    for item in po["items"]:
+        sku_doc = await db.skus.find_one({"code": item["sku_code"]}, {"_id": 0})
+        if not sku_doc:
+            continue
+        finish = (sku_doc.get("finish") or "—").strip() or "—"
+        po_qty = item["qty"]
+
+        # Cumulative assembly progress for THIS po+sku
+        my_entries = [
+            e for e in asm_entries
+            if e.get("po_id") == po_id and e.get("sku_id") == sku_doc["id"]
+        ]
+        assembled_ok = sum(e.get("qty_accepted", 0) for e in my_entries)
+        assembled_rejected = sum(e.get("qty_rejected", 0) for e in my_entries)
+
+        bom_rows = []
+        max_assemblable_now = None
+        bottleneck = None
+        for bom in sku_doc.get("bom", []) or []:
+            avail = available_in_finish(bom["component_id"], finish)
+            qps = bom["qty_per_sku"] or 1
+            max_here = avail / qps if qps > 0 else 0
+            bom_rows.append({
+                "component_id": bom["component_id"],
+                "component_code": bom["component_code"],
+                "component_name": bom["component_name"],
+                "qty_per_sku": qps,
+                "available_in_finish": avail,
+                "max_from_this": max_here,
+            })
+            if max_assemblable_now is None or max_here < max_assemblable_now:
+                max_assemblable_now = max_here
+                bottleneck = bom["component_code"]
+
+        skus_out.append({
+            "sku_id": sku_doc["id"],
+            "sku_code": sku_doc["code"],
+            "sku_name": sku_doc["name"],
+            "finish": finish,
+            "po_qty": po_qty,
+            "assembled_ok": assembled_ok,
+            "assembled_rejected": assembled_rejected,
+            "max_assemblable_now": int(max_assemblable_now) if max_assemblable_now is not None else 0,
+            "bottleneck_component": bottleneck,
+            "bom": bom_rows,
+        })
+
+    return {"po": po, "skus": skus_out}
 
 
 # ============================================================
