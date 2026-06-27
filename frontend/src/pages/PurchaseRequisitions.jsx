@@ -21,15 +21,24 @@ const STATUS_LABEL = {
   closed:   { label: "Closed",   cls: "bg-slate-500 text-white" },
 };
 const STATUS_FILTERS = ["all", "draft", "sent", "partial", "received", "closed"];
+const CATEGORIES = ["Assembly", "Fasteners", "Packaging"];
 
 export default function PurchaseRequisitions() {
   const { user } = useAuth();
   const canEdit = ["admin", "supervisor"].includes(user?.role);
   const [prs, setPrs] = useState([]);
+  const [suppliers, setSuppliers] = useState([]);
   const [loading, setLoading] = useState(true);
   const [statusFilter, setStatusFilter] = useState("all");
   const [search, setSearch] = useState("");
   const [expanded, setExpanded] = useState(null);
+
+  // Additional filters
+  const [filterSupplier, setFilterSupplier] = useState("");
+  const [filterCategory, setFilterCategory] = useState("");
+  const [filterSubtype, setFilterSubtype] = useState("");
+  const [filterDateFrom, setFilterDateFrom] = useState("");
+  const [filterDateTo, setFilterDateTo] = useState("");
 
   // Receive dialog state
   const [receivingPR, setReceivingPR] = useState(null);
@@ -42,25 +51,59 @@ export default function PurchaseRequisitions() {
   const load = async () => {
     setLoading(true);
     try {
-      const { data } = await api.get("/purchase-requisitions");
-      setPrs(data);
+      const [pr, s] = await Promise.all([
+        api.get("/purchase-requisitions"),
+        api.get("/suppliers"),
+      ]);
+      setPrs(pr.data);
+      setSuppliers(s.data);
     } catch (e) {
-      toast.error(e.response?.data?.detail || "Failed to load PRs");
+      toast.error(e.response?.data?.detail || "Failed to load SPOs");
     } finally { setLoading(false); }
   };
   useEffect(() => { load(); }, []);
+
+  // Subtypes derived from PR line categories matching filterCategory
+  const subtypesForCat = useMemo(() => {
+    if (!filterCategory) return ["(all)"];
+    const set = new Set();
+    prs.forEach((p) => {
+      (p.lines || []).forEach((l) => {
+        if (l.category === filterCategory) set.add((l.subtype || "").trim());
+      });
+    });
+    const present = Array.from(set);
+    const named = present.filter(Boolean).sort();
+    return ["(all)", ...named, ...(present.includes("") ? ["(no subtype)"] : [])];
+  }, [prs, filterCategory]);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     return prs.filter((p) => {
       if (statusFilter !== "all" && p.status !== statusFilter) return false;
+      if (filterSupplier && p.supplier_id !== filterSupplier) return false;
+      if (filterDateFrom && (p.created_at || "") < `${filterDateFrom}T00:00:00`) return false;
+      if (filterDateTo && (p.created_at || "") > `${filterDateTo}T23:59:59`) return false;
+      if (filterCategory) {
+        const has = (p.lines || []).some((l) => {
+          if (l.category !== filterCategory) return false;
+          if (filterSubtype && filterSubtype !== "(all)") {
+            const s = (l.subtype || "").trim();
+            return filterSubtype === "(no subtype)" ? s === "" : s === filterSubtype;
+          }
+          return true;
+        });
+        if (!has) return false;
+      }
       if (q) {
         const hay = `${p.pr_number} ${p.supplier_code} ${p.supplier_name} ${(p.lines || []).map(l => l.component_code).join(" ")}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
     });
-  }, [prs, statusFilter, search]);
+  }, [prs, statusFilter, search, filterSupplier, filterCategory, filterSubtype, filterDateFrom, filterDateTo]);
+
+  const anyFilterActive = filterSupplier || filterCategory || filterSubtype || filterDateFrom || filterDateTo;
 
   const counts = useMemo(() => {
     const map = { all: prs.length };
@@ -190,6 +233,58 @@ export default function PurchaseRequisitions() {
             <Search className="h-3.5 w-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400" />
             <Input data-testid="prs-search" placeholder="Search SPO, supplier, component…" value={search} onChange={(e) => setSearch(e.target.value)} className="rounded-none pl-8 h-9 text-sm" />
           </div>
+        </div>
+
+        {/* Secondary filter bar */}
+        <div className="px-4 py-3 border-b border-slate-200 bg-white flex items-center gap-3 flex-wrap">
+          <span className="mono text-[10px] uppercase tracking-widest text-slate-500">Filter by</span>
+          <select
+            value={filterSupplier}
+            onChange={(e) => setFilterSupplier(e.target.value)}
+            className="h-8 border border-slate-300 px-2 text-xs bg-white rounded-none mono"
+            data-testid="prs-filter-supplier"
+          >
+            <option value="">All suppliers</option>
+            {suppliers.slice().sort((a, b) => (a.code || "").localeCompare(b.code || "")).map((s) => (
+              <option key={s.id} value={s.id}>{s.code} · {s.name}</option>
+            ))}
+          </select>
+          <div className="flex border border-slate-300">
+            <button
+              onClick={() => { setFilterCategory(""); setFilterSubtype(""); }}
+              className={`px-3 h-8 mono text-[10px] uppercase tracking-widest ${filterCategory === "" ? "bg-slate-900 text-white font-bold" : "bg-white text-slate-600 hover:bg-slate-50"}`}
+              data-testid="prs-filter-cat-all"
+            >All cats</button>
+            {CATEGORIES.map((c) => (
+              <button
+                key={c}
+                onClick={() => { setFilterCategory(c); setFilterSubtype(""); }}
+                className={`px-3 h-8 mono text-[10px] uppercase tracking-widest border-l border-slate-300 ${filterCategory === c ? "bg-slate-900 text-white font-bold" : "bg-white text-slate-600 hover:bg-slate-50"}`}
+                data-testid={`prs-filter-cat-${c}`}
+              >{c}</button>
+            ))}
+          </div>
+          {filterCategory && (
+            <select
+              value={filterSubtype || "(all)"}
+              onChange={(e) => setFilterSubtype(e.target.value === "(all)" ? "" : e.target.value)}
+              className="h-8 border border-slate-300 px-2 text-xs bg-white rounded-none mono"
+              data-testid="prs-filter-subtype"
+            >
+              {subtypesForCat.map((s) => <option key={s} value={s}>{s}</option>)}
+            </select>
+          )}
+          <span className="mono text-[10px] uppercase tracking-widest text-slate-500 ml-2">Date</span>
+          <Input type="date" value={filterDateFrom} onChange={(e) => setFilterDateFrom(e.target.value)} className="rounded-none h-8 mono text-xs w-36" data-testid="prs-filter-from" />
+          <span className="mono text-slate-400">→</span>
+          <Input type="date" value={filterDateTo} onChange={(e) => setFilterDateTo(e.target.value)} className="rounded-none h-8 mono text-xs w-36" data-testid="prs-filter-to" />
+          {anyFilterActive && (
+            <button
+              onClick={() => { setFilterSupplier(""); setFilterCategory(""); setFilterSubtype(""); setFilterDateFrom(""); setFilterDateTo(""); }}
+              className="mono text-[10px] uppercase tracking-widest text-slate-500 hover:text-red-600 ml-auto"
+              data-testid="prs-filter-clear"
+            >✕ Clear filters</button>
+          )}
         </div>
 
         {loading ? (
