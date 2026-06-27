@@ -186,6 +186,17 @@ export default function PODetail() {
 
   const { po, breakdown, sku_progress, total_required, total_packed, completion_pct } = data;
 
+  // Carton roll-ups across SKUs — required = ceil(qty/box), packed = floor(packed_ok/box).
+  // SKUs without a Carton-subtype line in their Packaging BOM are skipped (they can't be cartoned).
+  const cartonTotals = (sku_progress || []).reduce((acc, s) => {
+    const pcs = s.carton_pieces || 0;
+    if (pcs > 0) {
+      acc.required += Math.ceil((s.qty || 0) / pcs);
+      acc.packed   += Math.floor((s.packed_ok || 0) / pcs);
+    }
+    return acc;
+  }, { required: 0, packed: 0 });
+
   return (
     <div data-testid="po-detail-page">
       <div className="px-6 lg:px-10 py-6 border-b border-slate-200 bg-white">
@@ -219,9 +230,13 @@ export default function PODetail() {
                 {completion_pct}<span className="text-2xl text-slate-400">%</span>
               </div>
             </div>
-            <div className="text-right mono text-xs text-slate-600">
-              <div><span className="text-slate-500">Packed:</span> <span className="tabular-nums font-bold text-emerald-700">{total_packed.toLocaleString()}</span></div>
-              <div><span className="text-slate-500">Required:</span> <span className="tabular-nums font-bold">{total_required.toLocaleString()}</span></div>
+            <div className="text-right mono text-xs text-slate-600 space-y-0.5">
+              <div><span className="text-slate-500">Packed:</span> <span className="tabular-nums font-bold text-emerald-700">{total_packed.toLocaleString()}</span> <span className="text-slate-400">/ {total_required.toLocaleString()} pcs</span></div>
+              <div>
+                <span className="text-slate-500">Cartons:</span>{" "}
+                <span className="tabular-nums font-bold text-indigo-700" data-testid="po-cartons-packed">{cartonTotals.packed.toLocaleString()}</span>
+                <span className="text-slate-400"> / {cartonTotals.required.toLocaleString()} total</span>
+              </div>
             </div>
           </div>
           <Progress value={completion_pct} className="h-3 rounded-none" />
