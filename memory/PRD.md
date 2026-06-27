@@ -170,3 +170,20 @@ Build a full-stack production tracking app for a factory. After receiving a Purc
 - **CreatePRDialog**: now accepts `prefillSupplierId` prop for pre-selecting supplier from a context (Phase 3 reorder action).
 - **Sidebar**: new "Reorder Planning" entry under MRP · Planning.
 - **Verified E2E via screenshot**: configured CTN 101 with ROP=500, Safety=100, Lot=1000, Lead=7d → row appeared at top, flagged red, with 1,000 recommended qty.
+
+## v8 Updates (2026-06-27) — Stores Issue Register (Daily Operations)
+- **Extended `inventory_adjustments`** with new type `"issue"` + fields: `issued_to`, `purpose`, `sku_code`, `notes`. Manual issues are stored as **negative qty** so all existing on-hand math (Global Inventory, MRP Shortages, Reorder Planning) automatically reflects drained stock.
+- **New `POST /api/inventory/issue`** (admin/supervisor) — body `{component_id, qty (positive), issued_to, purpose, sku_code?, notes?, effective_date?}`. Purpose enum: Production · Sample · Rework · Damage · Other. Persists with descriptive reason, audit fields, and a negative-qty adjustment row.
+- **New `GET /api/inventory/issue-register?start=&end=&include_production=&component_id=&issued_to=`** — combined register that merges:
+  - **Manual issues** (`type=issue`) — exact handover records
+  - **Production-driven consumption** — derived from Assembly + Packing entries (voided excluded) × BOM qty_per_sku
+  - Returns ordered rows + totals (rows / qty / manual / production split) + top components rollup + by-person/dept rollup.
+- **New `GET /api/inventory/issue-register/print`** — vendor/stores-friendly printable HTML (Save as PDF) with company letterhead from settings, detail log, type badges (Manual / Prod), totals KPIs, top-20 components rollup, and signature lines (Stores · Floor In-charge).
+- **New `/stores/issue` page** (StoresIssue.jsx, in Production WIP sidebar):
+  - Top: 1-row "Record new issue" form (Component picker with search dialog, qty, issued_to, purpose dropdown, date, optional SKU, notes, Issue button)
+  - Middle: window filter (start/end date) + Include-production toggle + filter-by-person
+  - 4 KPIs (Total Issues, Total Pieces, Manual, Production-driven)
+  - Combined detail log with type badges (Manual blue / Prod green), negative qty in red, full audit columns
+  - Two side-by-side rollups: Top Components Issued + By Person/Dept
+  - "Print / PDF" button → register HTML in new tab
+- **Verified E2E**: created an issue (Carton 101 × 25 to Assembly Line 1 for ARK032-BASE) → toast → row visible in register with negative qty + rollups updated.

@@ -3751,6 +3751,280 @@ async def list_inventory_adjustments(
     return await list_docs(db.inventory_adjustments, q, sort=[("created_at", -1)], limit=2000)
 
 
+# ============================================================
+# STORES ISSUE — daily handover of non-HW components to floor
+# ============================================================
+ISSUE_PURPOSES = ["Production", "Sample", "Rework", "Damage", "Other"]
+
+
+class StoresIssuePayload(BaseModel):
+    component_id: str
+    qty: float                          # positive; stored as negative adjustment
+    issued_to: str                      # person/department name receiving
+    purpose: str                        # one of ISSUE_PURPOSES
+    sku_code: Optional[str] = ""        # optional traceability
+    notes: Optional[str] = ""
+    client_code: Optional[str] = "GLOBAL"  # non-HW pool by default
+    store: Optional[str] = "main"
+    effective_date: Optional[str] = None  # YYYY-MM-DD; defaults to today
+
+
+@api.post("/inventory/issue")
+async def create_stores_issue(payload: StoresIssuePayload, user: dict = Depends(require_role("admin", "supervisor"))):
+    cid = payload.component_id.strip()
+    qty = float(payload.qty or 0)
+    issued_to = (payload.issued_to or "").strip()
+    purpose = (payload.purpose or "").strip()
+    if not cid:
+        raise HTTPException(status_code=400, detail="component_id required")
+    if qty <= 0:
+        raise HTTPException(status_code=400, detail="qty must be > 0")
+    if not issued_to:
+        raise HTTPException(status_code=400, detail="issued_to is required")
+    if purpose not in ISSUE_PURPOSES:
+        raise HTTPException(status_code=400, detail=f"purpose must be one of {ISSUE_PURPOSES}")
+    comp = await db.components.find_one({"id": cid}, {"_id": 0})
+    if not comp:
+        raise HTTPException(status_code=404, detail="Component not found")
+    store = (payload.store or "main").strip().lower() or "main"
+    if store not in ("machine", "polish", "main"):
+        store = "main"
+    cc = (payload.client_code or "GLOBAL").strip() or "GLOBAL"
+    sku_code = (payload.sku_code or "").strip()
+    notes = (payload.notes or "").strip()
+
+    reason = f"Issue · {purpose} · to {issued_to}"
+    if sku_code:
+        reason += f" · SKU {sku_code}"
+    if notes:
+        reason += f" · {notes}"
+
+    doc = {
+        "id": new_id(),
+        "client_code": cc,
+        "component_id": cid,
+        "component_code": comp.get("code", ""),
+        "component_name": comp.get("name", ""),
+        "store": store,
+        "type": "issue",
+        "qty": -qty,  # negative drains stock
+        "reason": reason,
+        "issued_to": issued_to,
+        "purpose": purpose,
+        "sku_code": sku_code,
+        "notes": notes,
+        "vendor_name": "",
+        "invoice_no": "",
+        "effective_date": payload.effective_date or now_iso()[:10],
+        "created_at": now_iso(),
+        "created_by": user["id"],
+        "created_by_name": user["name"],
+    }
+    await db.inventory_adjustments.insert_one(doc)
+    return strip_id(doc)
+
+
+@api.get("/inventory/issue-register")
+async def issue_register(
+    start: Optional[str] = None,           # YYYY-MM-DD
+    end: Optional[str] = None,             # inclusive
+    component_id: Optional[str] = None,
+    issued_to: Optional[str] = None,
+    include_production: bool = True,
+    _user=Depends(auth_dependency),
+):
+    """Combined daily register: manual stores issues + SKU-driven consumption (Assembly + Packing)."""
+    today = now_iso()[:10]
+    start = (start or today)[:10]
+    end = (end or start)[:10]
+    start_iso = f"{start}T00:00:00"
+    end_iso = f"{end}T23:59:59"
+
+    # ---- Manual issues ----
+    q: dict = {"type": "issue", "created_at": {"$gte": start_iso, "$lte": end_iso}}
+    if component_id:
+        q["component_id"] = component_id
+    if issued_to:
+        q["issued_to"] = {"$regex": issued_to, "$options": "i"}
+    manual_docs = await db.inventory_adjustments.find(q, {"_id": 0}).sort("created_at", -1).to_list(20000)
+
+    rows = []
+    for d in manual_docs:
+        rows.append({
+            "kind": "manual",
+            "at": d.get("created_at"),
+            "effective_date": d.get("effective_date"),
+            "component_id": d.get("component_id"),
+            "component_code": d.get("component_code"),
+            "component_name": d.get("component_name"),
+            "qty": abs(float(d.get("qty") or 0)),
+            "purpose": d.get("purpose", ""),
+            "issued_to": d.get("issued_to", ""),
+            "sku_code": d.get("sku_code", ""),
+            "notes": d.get("notes", ""),
+            "reference": "",
+            "by": d.get("created_by_name", ""),
+        })
+
+    # ---- Production-driven consumption (Assembly + Packing) ----
+    if include_production:
+        prod_q: dict = {
+            "stage": {"$in": ["assembly", "packing"]},
+            "voided_at": None,
+            "sku_id": {"$ne": None},
+            "created_at": {"$gte": start_iso, "$lte": end_iso},
+        }
+        prod = await db.production_entries.find(prod_q, {"_id": 0}).sort("created_at", -1).to_list(20000)
+        sku_ids = list({e["sku_id"] for e in prod})
+        skus = await db.skus.find({"id": {"$in": sku_ids}}, {"_id": 0}).to_list(20000)
+        sku_by_id = {s["id"]: s for s in skus}
+        for e in prod:
+            sd = sku_by_id.get(e["sku_id"]) or {}
+            sku_code = sd.get("code", "")
+            total_qty = (e.get("qty_accepted", 0) or 0) + (e.get("qty_rejected", 0) or 0)
+            if total_qty <= 0:
+                continue
+            buckets = ("assembly_items", "fasteners_items") if e["stage"] == "assembly" else ("packaging_items",)
+            for bk in buckets:
+                for bom in (sd.get(bk) or []):
+                    cid = bom.get("component_id")
+                    if not cid:
+                        continue
+                    if component_id and cid != component_id:
+                        continue
+                    consumed = total_qty * (bom.get("qty_per_sku") or 0)
+                    if consumed <= 0:
+                        continue
+                    rows.append({
+                        "kind": "production",
+                        "at": e.get("created_at"),
+                        "effective_date": (e.get("created_at") or "")[:10],
+                        "component_id": cid,
+                        "component_code": bom.get("component_code", ""),
+                        "component_name": bom.get("component_name", ""),
+                        "qty": round(consumed, 2),
+                        "purpose": "Production" if e["stage"] == "assembly" else "Packing",
+                        "issued_to": f"{e['stage'].title()} floor",
+                        "sku_code": sku_code,
+                        "notes": "",
+                        "reference": e.get("po_number", ""),
+                        "by": e.get("checker_name", ""),
+                    })
+
+    rows.sort(key=lambda r: r.get("at", ""), reverse=True)
+
+    # Aggregates
+    total_qty = sum(r["qty"] for r in rows)
+    by_component: dict[str, dict] = {}
+    by_person: dict[str, dict] = {}
+    for r in rows:
+        bc = by_component.setdefault(r["component_id"], {
+            "component_code": r["component_code"],
+            "component_name": r["component_name"],
+            "qty": 0,
+        })
+        bc["qty"] += r["qty"]
+        bp = by_person.setdefault(r["issued_to"] or "—", {"issued_to": r["issued_to"] or "—", "qty": 0, "count": 0})
+        bp["qty"] += r["qty"]
+        bp["count"] += 1
+
+    return {
+        "rows": rows,
+        "start": start,
+        "end": end,
+        "totals": {
+            "rows": len(rows),
+            "qty": round(total_qty, 2),
+            "manual": sum(1 for r in rows if r["kind"] == "manual"),
+            "production": sum(1 for r in rows if r["kind"] == "production"),
+        },
+        "by_component": sorted(
+            [{"component_id": cid, **v, "qty": round(v["qty"], 2)} for cid, v in by_component.items()],
+            key=lambda x: -x["qty"]
+        )[:50],
+        "by_person": sorted(by_person.values(), key=lambda x: -x["qty"])[:50],
+    }
+
+
+@api.get("/inventory/issue-register/print", response_class=HTMLResponse)
+async def issue_register_print(
+    start: Optional[str] = None,
+    end: Optional[str] = None,
+):
+    """Printable HTML daily issue register (open in new tab → Save as PDF)."""
+    data = await issue_register(start=start, end=end, _user={"role": "admin"})  # internal call
+    company = await _load_company_settings()
+    rows_html = ""
+    if not data["rows"]:
+        rows_html = '<tr><td colspan="8" style="text-align:center;padding:24px;color:#94a3b8">No issues recorded in this window.</td></tr>'
+    else:
+        for r in data["rows"]:
+            ts = _fmt_ist(r.get("at") or "")
+            kind_badge = (
+                '<span style="display:inline-block;padding:1px 6px;font-size:9px;text-transform:uppercase;letter-spacing:0.14em;background:#dbeafe;color:#1e40af">Manual</span>'
+                if r["kind"] == "manual"
+                else '<span style="display:inline-block;padding:1px 6px;font-size:9px;text-transform:uppercase;letter-spacing:0.14em;background:#dcfce7;color:#166534">Prod</span>'
+            )
+            ref = r.get("reference") or (r.get("sku_code") or "")
+            rows_html += f"""
+            <tr>
+              <td>{ts}</td>
+              <td>{kind_badge}</td>
+              <td><div class="mono" style="font-weight:700">{r.get('component_code','')}</div><div style="font-size:11px;color:#475569">{r.get('component_name','')}</div></td>
+              <td style="text-align:right" class="mono">{r['qty']:g}</td>
+              <td>{r.get('purpose','')}</td>
+              <td>{r.get('issued_to','')}</td>
+              <td class="mono" style="font-size:11px">{ref or '—'}</td>
+              <td style="font-size:11px;color:#475569">{r.get('by','')}</td>
+            </tr>"""
+
+    bycomp_html = ""
+    for r in data["by_component"][:20]:
+        bycomp_html += f'<tr><td><div class="mono" style="font-weight:700">{r["component_code"]}</div><div style="font-size:11px;color:#475569">{r["component_name"]}</div></td><td class="mono" style="text-align:right">{r["qty"]:g}</td></tr>'
+
+    title = f"Daily Issue Register · {data['start']}" if data["start"] == data["end"] else f"Issue Register · {data['start']} → {data['end']}"
+    html = f"""<!DOCTYPE html>
+<html><head><meta charset="utf-8"/><title>{title}</title>
+<style>
+* {{box-sizing:border-box;}} body {{font-family:ui-sans-serif,system-ui,-apple-system,Arial,sans-serif;color:#0f172a;margin:24px;}}
+.mono {{font-family:ui-monospace,"SF Mono",Consolas,monospace;}}
+header {{display:flex;justify-content:space-between;align-items:flex-start;border-bottom:2px solid #0f172a;padding-bottom:12px;margin-bottom:20px;}}
+h1 {{font-size:22px;margin:0;letter-spacing:-0.02em;}}
+.meta {{font-size:10px;color:#64748b;text-transform:uppercase;letter-spacing:0.16em;}}
+h2 {{font-size:11px;text-transform:uppercase;letter-spacing:0.18em;color:#334155;margin:22px 0 8px;font-weight:700;}}
+.stats {{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-bottom:18px;}}
+.stat {{border:1px solid #e2e8f0;padding:10px 12px;}}
+.stat .l {{font-size:10px;color:#64748b;text-transform:uppercase;letter-spacing:0.14em;}}
+.stat .v {{font-size:22px;font-weight:700;font-family:ui-monospace,Consolas,monospace;}}
+table {{width:100%;border-collapse:collapse;font-size:12px;}}
+th,td {{border-bottom:1px solid #e2e8f0;padding:7px 8px;text-align:left;vertical-align:top;}}
+th {{font-size:10px;text-transform:uppercase;letter-spacing:0.14em;color:#475569;background:#f8fafc;}}
+tbody tr:nth-child(even) td {{background:#fafbfc;}}
+.btn {{background:#0f172a;color:#fff;padding:8px 14px;font-size:11px;letter-spacing:0.12em;text-transform:uppercase;border:none;cursor:pointer;}}
+.signs {{margin-top:36px;display:grid;grid-template-columns:1fr 1fr;gap:24px;}}
+.signs .line {{border-top:1px solid #0f172a;padding-top:6px;font-size:11px;color:#475569;text-transform:uppercase;letter-spacing:0.12em;}}
+@media print {{ .no-print {{display:none;}} body {{margin:12mm;}} }}
+</style></head><body>
+<header>
+  <div><div class="meta">{company.get('company_name','ProdFlow Factory Ops')} · Stores</div><h1>{title}</h1></div>
+  <div style="text-align:right"><button class="btn no-print" onclick="window.print()">Save as PDF</button></div>
+</header>
+<div class="stats">
+  <div class="stat"><div class="l">Total Rows</div><div class="v">{data['totals']['rows']}</div></div>
+  <div class="stat"><div class="l">Total Pieces Issued</div><div class="v">{int(data['totals']['qty']):,}</div></div>
+  <div class="stat"><div class="l">Manual Issues</div><div class="v">{data['totals']['manual']}</div></div>
+  <div class="stat"><div class="l">Production-driven</div><div class="v">{data['totals']['production']}</div></div>
+</div>
+<h2>Detail Log</h2>
+<table><thead><tr><th>When (IST)</th><th>Type</th><th>Component</th><th style="text-align:right">Qty</th><th>Purpose</th><th>Issued To</th><th>Reference</th><th>Recorded By</th></tr></thead><tbody>{rows_html}</tbody></table>
+<h2>Totals by Component (Top 20)</h2>
+<table><thead><tr><th>Component</th><th style="text-align:right">Pieces</th></tr></thead><tbody>{bycomp_html or '<tr><td colspan=2 style="text-align:center;color:#94a3b8;padding:14px">—</td></tr>'}</tbody></table>
+<div class="signs"><div class="line">Issued by · Stores</div><div class="line">Received by · Floor In-charge</div></div>
+<p style="margin-top:24px;font-size:10px;color:#94a3b8" class="mono">Generated {_fmt_ist(now_iso())} IST · ProdFlow Stores</p>
+</body></html>"""
+    return HTMLResponse(html)
+
+
 @api.get("/wip/component-inventory/movements")
 async def component_inventory_movements(
     client_code: str,
