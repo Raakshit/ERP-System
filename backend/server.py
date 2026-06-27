@@ -9,7 +9,7 @@ import logging
 import math
 import os
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 from typing import List, Optional
 
 from fastapi import (
@@ -2871,6 +2871,23 @@ async def component_inventory(client_code: str, _user=Depends(auth_dependency)):
 # ============================================================
 # WIP REPORTS (printable HTML → user saves as PDF via browser)
 # ============================================================
+IST = timezone(timedelta(hours=5, minutes=30))
+
+
+def _fmt_ist(iso_str: str) -> str:
+    """Convert a stored UTC ISO timestamp to IST 'YYYY-MM-DD HH:MM' for reports.
+    Returns the original string truncated to 16 chars if parsing fails."""
+    if not iso_str:
+        return ""
+    try:
+        dt = datetime.fromisoformat(iso_str)
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt.astimezone(IST).strftime("%Y-%m-%d %H:%M")
+    except (ValueError, TypeError):
+        return iso_str.replace("T", " ")[:16]
+
+
 @api.get("/wip/report", response_class=HTMLResponse)
 async def wip_report(
     stage: str,
@@ -2911,7 +2928,7 @@ async def wip_report(
         rows_html = '<tr><td colspan="8" style="text-align:center;padding:24px;color:#94a3b8">No entries recorded in this window.</td></tr>'
     else:
         for e in entries:
-            ts = (e.get("created_at") or "").replace("T", " ")[:19]
+            ts = _fmt_ist(e.get("created_at") or "")
             sku_or_comp = e.get("component_code") or e.get("sku_code") or "—"
             extra = ""
             if e.get("finish"):
@@ -2999,7 +3016,7 @@ async def wip_report(
   <table>
     <thead>
       <tr>
-        <th>When</th>
+        <th>When (IST)</th>
         <th>PO</th>
         <th>Component / SKU</th>
         <th>SKU</th>
@@ -3013,7 +3030,7 @@ async def wip_report(
   </table>
 
   <p style="margin-top:24px;font-size:10px;color:#94a3b8" class="mono">
-    Generated {now_iso()[:19].replace('T',' ')} · ProdFlow Factory Ops
+    Generated {_fmt_ist(now_iso())} IST · ProdFlow Factory Ops
   </p>
 </body>
 </html>"""
