@@ -867,6 +867,94 @@ async def delete_component(component_id: str, _user=Depends(require_role("admin"
     return {"ok": True}
 
 
+# Map component.category → SKU BOM bucket field. Keeps logic identical to the
+# template-apply path so the two flows stay consistent for the user.
+_COMPONENT_CATEGORY_TO_SKU_FIELD = {
+    "Hardware":  "bom",
+    "Assembly":  "assembly_items",
+    "Fasteners": "fasteners_items",
+    "Packaging": "packaging_items",
+}
+
+
+class ComponentApplyPayload(BaseModel):
+    sku_ids: list[str]
+    qty_per_sku: float
+    mode: str  # "merge" | "replace"
+
+
+@api.post("/components/{component_id}/apply")
+async def apply_component_to_skus(
+    component_id: str,
+    payload: ComponentApplyPayload,
+    _user=Depends(require_role("admin", "supervisor")),
+):
+    """Apply a single component to many SKUs at once. Mirrors the BOM template
+    apply endpoint but for a single component + qty_per_sku.
+
+    Modes:
+      • merge   — keep existing items; if the same component_id already exists
+                  in the SKU's bucket, overwrite its qty; else append.
+      • replace — wipe that bucket on the SKU and set it to a single line with
+                  this component + qty (destructive).
+    Carton gross weight is recomputed on each updated SKU.
+    """
+    if payload.mode not in {"merge", "replace"}:
+        raise HTTPException(status_code=400, detail="mode must be 'merge' or 'replace'")
+    if not payload.sku_ids:
+        raise HTTPException(status_code=400, detail="sku_ids cannot be empty")
+    if not payload.qty_per_sku or payload.qty_per_sku <= 0:
+        raise HTTPException(status_code=400, detail="qty_per_sku must be > 0")
+
+    comp = await db.components.find_one({"id": component_id}, {"_id": 0})
+    if not comp:
+        raise HTTPException(status_code=404, detail="Component not found")
+    bucket = _COMPONENT_CATEGORY_TO_SKU_FIELD.get(comp.get("category"))
+    if not bucket:
+        raise HTTPException(status_code=400, detail=f"Component has unsupported category: {comp.get('category')}")
+
+    new_line = {
+        "component_id": comp["id"],
+        "component_code": comp["code"],
+        "component_name": comp["name"],
+        "qty_per_sku": float(payload.qty_per_sku),
+    }
+
+    pkg_lookup = await _packaging_lookup(db)
+    applied = 0
+    not_found: list[str] = []
+    for sku_id in payload.sku_ids:
+        sku = await db.skus.find_one({"id": sku_id}, {"_id": 0})
+        if not sku:
+            not_found.append(sku_id)
+            continue
+        existing = sku.get(bucket) or []
+        if payload.mode == "replace":
+            new_bucket = [dict(new_line)]
+        else:
+            # MERGE: overwrite qty for matching component_id, else append
+            by_id = {it.get("component_id"): dict(it) for it in existing if it.get("component_id")}
+            by_id[new_line["component_id"]] = dict(new_line)
+            new_bucket = list(by_id.values())
+        merged_view = {**sku, bucket: new_bucket}
+        merged_view["carton_gross_weight_kg"] = _compute_carton_gross_weight(merged_view, pkg_lookup)
+        await db.skus.update_one(
+            {"id": sku_id},
+            {"$set": {bucket: new_bucket, "carton_gross_weight_kg": merged_view["carton_gross_weight_kg"]}},
+        )
+        applied += 1
+
+    return {
+        "applied": applied,
+        "component_code": comp["code"],
+        "component_name": comp["name"],
+        "category": comp.get("category", ""),
+        "bucket": bucket,
+        "qty_per_sku": float(payload.qty_per_sku),
+        "not_found": not_found,
+    }
+
+
 @api.get("/components/sample-template")
 async def download_component_template(_user=Depends(auth_dependency)):
     data = build_component_sample_template()

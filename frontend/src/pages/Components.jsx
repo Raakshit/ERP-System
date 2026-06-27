@@ -8,10 +8,11 @@ import { Card } from "@/components/ui/card";
 import {
   Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger, DialogFooter,
 } from "@/components/ui/dialog";
-import { Plus, Trash2, Pencil, Upload, Image as ImageIcon, Download, Loader2, Settings } from "lucide-react";
+import { Plus, Trash2, Pencil, Upload, Image as ImageIcon, Download, Loader2, Settings, Wand2 } from "lucide-react";
 import { toast } from "sonner";
 import { useAuth } from "@/context/AuthContext";
 import AuthImage from "@/components/AuthImage";
+import ApplyComponentDialog from "@/components/ApplyComponentDialog";
 import { COMPONENT_CATEGORIES } from "@/lib/constants";
 
 const emptyForm = {
@@ -39,6 +40,10 @@ export default function Components() {
   const [filter, setFilter] = useState("All");
   const [subtypeFilter, setSubtypeFilter] = useState("All");
   const [subtypesOpen, setSubtypesOpen] = useState(false);
+  // Apply-to-SKUs dialog state
+  const [skusForApply, setSkusForApply] = useState([]);
+  const [clientsForApply, setClientsForApply] = useState([]);
+  const [applyComp, setApplyComp] = useState(null);
 
   const load = async () => {
     const [c, s] = await Promise.all([
@@ -49,6 +54,24 @@ export default function Components() {
     setSubtypes(s.data);
   };
   useEffect(() => { load(); }, []);
+
+  // Lazy-load SKUs + clients only when the user first opens an apply dialog
+  const openApply = async (c) => {
+    if (skusForApply.length === 0) {
+      try {
+        const [skuRes, cliRes] = await Promise.all([
+          api.get("/skus"),
+          api.get("/clients"),
+        ]);
+        setSkusForApply(skuRes.data || []);
+        setClientsForApply(cliRes.data || []);
+      } catch (e) {
+        toast.error(e.response?.data?.detail || "Failed to load SKUs / clients");
+        return;
+      }
+    }
+    setApplyComp(c);
+  };
 
   const startCreate = () => {
     setEditing(null);
@@ -363,6 +386,14 @@ export default function Components() {
                     >
                       <Upload className="h-3 w-3 inline mr-1" /> Train Photo
                     </button>
+                    <button
+                      data-testid={`component-apply-${c.code}`}
+                      onClick={() => openApply(c)}
+                      title="Apply to SKUs"
+                      className="p-2 text-slate-500 hover:text-[#0052CC] border border-slate-300"
+                    >
+                      <Wand2 className="h-3.5 w-3.5" />
+                    </button>
                     <button data-testid={`component-edit-${c.code}`} onClick={() => startEdit(c)} className="p-2 text-slate-500 hover:text-[#0052CC] border border-slate-300">
                       <Pencil className="h-3.5 w-3.5" />
                     </button>
@@ -379,6 +410,14 @@ export default function Components() {
         </div>
       </div>
 
+      <ApplyComponentDialog
+        open={!!applyComp}
+        onOpenChange={(v) => { if (!v) setApplyComp(null); }}
+        component={applyComp}
+        skus={skusForApply}
+        clients={clientsForApply}
+        onApplied={() => { /* SKUs cache stays — no reload needed for component list */ }}
+      />
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent className="rounded-none max-w-lg max-h-[92vh] overflow-y-auto">
           <DialogHeader>
