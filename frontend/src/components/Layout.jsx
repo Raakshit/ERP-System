@@ -60,13 +60,13 @@ const NAV_SECTIONS = [
       { to: "/wip/packing",         label: "Packing",           icon: Package2,      roles: ["admin", "supervisor", "manager", "checker"] },
       { to: "/wip/component-life",  label: "Component Life",    icon: History,       roles: ["admin", "supervisor", "manager"] },
       { to: "/wip/component-inventory", label: "Component Inventory", icon: Boxes,    roles: ["admin", "supervisor", "manager"] },
-      { to: "/inventory/global", label: "Global Inventory", icon: Globe,    roles: ["admin", "supervisor", "manager"] },
     ],
   },
   {
     label: "MRP · Planning",
     items: [
       { to: "/mrp/shortages", label: "Shortages", icon: AlertTriangle, roles: ["admin", "supervisor", "manager"] },
+      { to: "/inventory/global", label: "Global Inventory", icon: Globe, roles: ["admin", "supervisor", "manager"] },
     ],
   },
   {

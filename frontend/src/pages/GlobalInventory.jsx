@@ -66,7 +66,7 @@ export default function GlobalInventory() {
           <Globe className="h-5 w-5" strokeWidth={2} />
         </div>
         <div>
-          <div className="mono text-[10px] uppercase tracking-[0.2em] text-slate-500">Production WIP · Inventory</div>
+          <div className="mono text-[10px] uppercase tracking-[0.2em] text-slate-500">MRP · Planning · Inventory</div>
           <h1 className="display font-bold tracking-tight text-2xl text-slate-900">Global Inventory · Assembly · Fasteners · Packaging</h1>
           <div className="mono text-[11px] text-slate-500 mt-1">
             One shared pool per component across all clients. Hardware lives on its own per-client page.
