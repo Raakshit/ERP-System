@@ -4,19 +4,19 @@ import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Textarea } from "@/components/ui/textarea";
 import {
-  PackageMinus, Loader2, Search, FileDown, ChevronRight, X, ListChecks, Users,
+  PackageMinus, Loader2, Search, FileDown, ListChecks, Users,
 } from "lucide-react";
 import { toast } from "sonner";
 import { useAuth } from "@/context/AuthContext";
 
 const PURPOSES = ["Production", "Sample", "Rework", "Damage", "Other"];
+const CATEGORIES = ["Assembly", "Fasteners", "Packaging"];
 const todayISO = () => new Date().toISOString().slice(0, 10);
 
 /**
  * Stores Issue — daily handover register.
- *  • Top: quick issue form (component, qty, issued_to, purpose, optional SKU/notes).
+ *  • Top: quick issue form (cat → subtype → component → qty/issued_to/purpose).
  *  • Bottom: combined log (manual issues + production-driven consumption) for the
  *    selected date range, with totals, by-component + by-person rollups.
  *  • Print button → opens the printable register HTML for save-as-PDF.
@@ -30,12 +30,11 @@ export default function StoresIssue() {
 
   // form
   const [form, setForm] = useState({
-    component_id: "", qty: "", issued_to: "", purpose: "Production",
-    sku_code: "", notes: "", effective_date: todayISO(),
+    category: "Assembly", subtype: "", component_id: "",
+    qty: "", issued_to: "", purpose: "Production",
+    notes: "", effective_date: todayISO(),
   });
   const [saving, setSaving] = useState(false);
-  const [compSearch, setCompSearch] = useState("");
-  const [pickerOpen, setPickerOpen] = useState(false);
 
   // register filters
   const [range, setRange] = useState({ start: todayISO(), end: todayISO() });
@@ -55,7 +54,6 @@ export default function StoresIssue() {
       toast.error(e.response?.data?.detail || "Failed to load");
     } finally { setLoading(false); }
   };
-  // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => { load(); }, [range.start, range.end, includeProd]);
 
   const submit = async () => {
@@ -65,13 +63,18 @@ export default function StoresIssue() {
     setSaving(true);
     try {
       await api.post("/inventory/issue", {
-        ...form,
+        component_id: form.component_id,
         qty: Number(form.qty),
+        issued_to: form.issued_to,
+        purpose: form.purpose,
+        notes: form.notes,
+        effective_date: form.effective_date,
       });
       toast.success("Issue recorded · stock drained from Global pool");
       setForm({
-        component_id: "", qty: "", issued_to: form.issued_to, purpose: form.purpose,
-        sku_code: "", notes: "", effective_date: todayISO(),
+        category: form.category, subtype: form.subtype, component_id: "",
+        qty: "", issued_to: form.issued_to, purpose: form.purpose,
+        notes: "", effective_date: todayISO(),
       });
       load();
     } catch (e) {
@@ -79,19 +82,29 @@ export default function StoresIssue() {
     } finally { setSaving(false); }
   };
 
-  const compById = useMemo(() => {
-    const m = {};
-    components.forEach((c) => { m[c.id] = c; });
-    return m;
-  }, [components]);
+  // Subtypes available within the chosen category (derived from current components)
+  const subtypes = useMemo(() => {
+    const set = new Set(
+      components
+        .filter((c) => c.category === form.category)
+        .map((c) => (c.subtype || "").trim())
+    );
+    const present = Array.from(set);
+    const named = present.filter(Boolean).sort();
+    return ["(all)", ...named, ...(present.includes("") ? ["(no subtype)"] : [])];
+  }, [components, form.category]);
 
-  const selectedComp = compById[form.component_id];
-
-  const filteredCompList = useMemo(() => {
-    const q = compSearch.trim().toLowerCase();
-    if (!q) return components.slice(0, 250);
-    return components.filter((c) => `${c.code} ${c.name} ${c.subtype || ""}`.toLowerCase().includes(q)).slice(0, 250);
-  }, [components, compSearch]);
+  // Components matching category + subtype filter
+  const filteredComponents = useMemo(() => {
+    return components.filter((c) => {
+      if (c.category !== form.category) return false;
+      if (form.subtype && form.subtype !== "(all)") {
+        const s = (c.subtype || "").trim();
+        if (form.subtype === "(no subtype)" ? s !== "" : s !== form.subtype) return false;
+      }
+      return true;
+    }).sort((a, b) => a.code.localeCompare(b.code));
+  }, [components, form.category, form.subtype]);
 
   const filteredRows = useMemo(() => {
     if (!data?.rows) return [];
@@ -137,25 +150,55 @@ export default function StoresIssue() {
       {canIssue && (
         <Card className="rounded-none border-slate-200 p-5" data-testid="issue-form">
           <div className="mono text-[10px] uppercase tracking-[0.2em] text-slate-500 mb-4">── Record new issue</div>
-          <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-end">
-            <div className="md:col-span-4">
-              <Label className="mono text-[10px] uppercase tracking-widest">Component *</Label>
-              {selectedComp ? (
-                <div className="mt-1 flex items-center justify-between border border-slate-300 px-3 h-10 bg-white">
-                  <div className="flex-1 min-w-0">
-                    <div className="mono font-bold text-slate-900 text-xs truncate">{selectedComp.code}</div>
-                    <div className="text-[11px] text-slate-600 truncate">{selectedComp.name}</div>
-                  </div>
-                  <button onClick={() => setForm({ ...form, component_id: "" })} className="text-slate-400 hover:text-red-600 ml-2" data-testid="issue-comp-clear">
-                    <X className="h-4 w-4" />
+
+          {/* Row 1 — Category / Subtype / Component */}
+          <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-end mb-3">
+            <div className="md:col-span-3">
+              <Label className="mono text-[10px] uppercase tracking-widest">Category *</Label>
+              <div className="mt-1 flex border border-slate-300">
+                {CATEGORIES.map((c) => (
+                  <button
+                    key={c}
+                    onClick={() => setForm({ ...form, category: c, subtype: "", component_id: "" })}
+                    className={`flex-1 px-3 h-10 mono text-[11px] uppercase tracking-widest ${
+                      form.category === c ? "bg-slate-900 text-white font-bold" : "bg-white text-slate-600 hover:bg-slate-50"
+                    } ${c !== CATEGORIES[0] ? "border-l border-slate-300" : ""}`}
+                    data-testid={`issue-cat-${c}`}
+                  >
+                    {c}
                   </button>
-                </div>
-              ) : (
-                <Button variant="outline" onClick={() => { setPickerOpen(true); setCompSearch(""); }} className="mt-1 w-full justify-start rounded-none h-10 mono text-xs" data-testid="issue-comp-pick">
-                  <Search className="h-3.5 w-3.5 mr-2" /> Pick component…
-                </Button>
-              )}
+                ))}
+              </div>
             </div>
+            <div className="md:col-span-3">
+              <Label className="mono text-[10px] uppercase tracking-widest">Subtype</Label>
+              <select
+                value={form.subtype || "(all)"}
+                onChange={(e) => setForm({ ...form, subtype: e.target.value, component_id: "" })}
+                className="mt-1 w-full h-10 border border-slate-300 px-2 text-sm bg-white rounded-none mono"
+                data-testid="issue-subtype"
+              >
+                {subtypes.map((s) => <option key={s} value={s}>{s}</option>)}
+              </select>
+            </div>
+            <div className="md:col-span-6">
+              <Label className="mono text-[10px] uppercase tracking-widest">Component * <span className="text-slate-400 normal-case tracking-normal">· {filteredComponents.length} available</span></Label>
+              <select
+                value={form.component_id}
+                onChange={(e) => setForm({ ...form, component_id: e.target.value })}
+                className="mt-1 w-full h-10 border border-slate-300 px-2 text-sm bg-white rounded-none mono"
+                data-testid="issue-component"
+              >
+                <option value="">— select —</option>
+                {filteredComponents.map((c) => (
+                  <option key={c.id} value={c.id}>{c.code} · {c.name}</option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          {/* Row 2 — Qty / Issued To / Purpose / Date / Notes / Submit */}
+          <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-end">
             <div className="md:col-span-2">
               <Label className="mono text-[10px] uppercase tracking-widest">Qty *</Label>
               <Input type="number" min="0" step="any" value={form.qty} onChange={(e) => setForm({ ...form, qty: e.target.value })} className="mt-1 rounded-none mono" placeholder="0" data-testid="issue-qty" />
@@ -174,15 +217,11 @@ export default function StoresIssue() {
               <Label className="mono text-[10px] uppercase tracking-widest">Date</Label>
               <Input type="date" value={form.effective_date} onChange={(e) => setForm({ ...form, effective_date: e.target.value })} className="mt-1 rounded-none mono" data-testid="issue-date" />
             </div>
-            <div className="md:col-span-3">
-              <Label className="mono text-[10px] uppercase tracking-widest">SKU (optional)</Label>
-              <Input value={form.sku_code} onChange={(e) => setForm({ ...form, sku_code: e.target.value })} className="mt-1 rounded-none mono uppercase" placeholder="ARK032-BASE" data-testid="issue-sku" />
-            </div>
-            <div className="md:col-span-6">
+            <div className="md:col-span-2">
               <Label className="mono text-[10px] uppercase tracking-widest">Notes</Label>
-              <Input value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} className="mt-1 rounded-none" placeholder="e.g. damaged in transit · QC sample · returned to vendor" data-testid="issue-notes" />
+              <Input value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} className="mt-1 rounded-none" placeholder="optional" data-testid="issue-notes" />
             </div>
-            <div className="md:col-span-3">
+            <div className="md:col-span-2">
               <Button onClick={submit} disabled={saving} className="w-full rounded-none bg-[#0052CC] hover:bg-[#0043A6] h-10" data-testid="issue-submit">
                 {saving ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : <PackageMinus className="h-4 w-4 mr-2" />}
                 Issue
@@ -314,45 +353,6 @@ export default function StoresIssue() {
               </tbody>
             </table>
           </Card>
-        </div>
-      )}
-
-      {/* Component picker */}
-      {pickerOpen && (
-        <div className="fixed inset-0 bg-black/40 z-50 flex items-center justify-center" onClick={() => setPickerOpen(false)}>
-          <div className="bg-white w-full max-w-lg max-h-[80vh] overflow-hidden flex flex-col" onClick={(e) => e.stopPropagation()}>
-            <div className="px-4 py-3 border-b border-slate-200 bg-slate-50 flex items-center justify-between">
-              <div className="mono text-[10px] uppercase tracking-widest text-slate-500">Pick component</div>
-              <button onClick={() => setPickerOpen(false)} className="text-slate-400 hover:text-slate-700"><X className="h-4 w-4" /></button>
-            </div>
-            <div className="p-3 border-b border-slate-200">
-              <div className="relative">
-                <Search className="h-3.5 w-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400" />
-                <Input autoFocus placeholder="Search…" value={compSearch} onChange={(e) => setCompSearch(e.target.value)} className="rounded-none pl-8 h-9 text-sm" data-testid="issue-comp-search" />
-              </div>
-            </div>
-            <div className="flex-1 overflow-y-auto">
-              {filteredCompList.length === 0 ? (
-                <div className="p-8 text-center mono text-[11px] text-slate-400">No matches.</div>
-              ) : (
-                filteredCompList.map((c) => (
-                  <button
-                    key={c.id}
-                    onClick={() => { setForm({ ...form, component_id: c.id }); setPickerOpen(false); }}
-                    className="w-full text-left px-4 py-2 border-b border-slate-100 hover:bg-slate-50 flex items-center gap-3"
-                    data-testid={`issue-comp-${c.code}`}
-                  >
-                    <ChevronRight className="h-3 w-3 text-slate-300" />
-                    <div className="flex-1 min-w-0">
-                      <div className="mono font-bold text-xs text-slate-900 truncate">{c.code}</div>
-                      <div className="text-[11px] text-slate-700 truncate">{c.name}</div>
-                    </div>
-                    <span className="mono text-[9px] uppercase tracking-widest text-slate-500">{c.category}{c.subtype ? ` · ${c.subtype}` : ""}</span>
-                  </button>
-                ))
-              )}
-            </div>
-          </div>
         </div>
       )}
     </div>
