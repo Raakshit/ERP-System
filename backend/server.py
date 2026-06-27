@@ -1684,11 +1684,14 @@ async def po_status(po_id: str, _user=Depends(auth_dependency)):
 
     # ---- HARDWARE: aggregate per-component (no per-SKU split) ----
     # Hardware production stages log entries per (po_id, component_id) — bulk, not per SKU.
+    # We additionally pre-compute a finish_breakdown[] per component so the PO Detail page
+    # can show the Finishing stage split by finish type (aligned with the Finishing entry page).
     hardware_agg: dict[str, dict] = {}
     for item in po["items"]:
         sku = await db.skus.find_one({"code": item["sku_code"]}, {"_id": 0})
         if not sku:
             continue
+        sku_finish = (sku.get("finish") or "—").strip() or "—"
         for bom in sku.get("bom", []) or []:
             cid = bom["component_id"]
             required = bom["qty_per_sku"] * item["qty"]
@@ -1699,7 +1702,8 @@ async def po_status(po_id: str, _user=Depends(auth_dependency)):
                     "component_code": bom["component_code"],
                     "component_name": bom["component_name"],
                     "required": 0.0,
-                    "sku_breakup": [],  # for traceability: which SKUs/qty contribute
+                    "sku_breakup": [],   # for traceability: which SKUs/qty contribute
+                    "finish_map": {},    # finish -> {required, sku_codes_set}
                 }
             hardware_agg[cid]["required"] += required
             hardware_agg[cid]["sku_breakup"].append({
@@ -1709,6 +1713,11 @@ async def po_status(po_id: str, _user=Depends(auth_dependency)):
                 "qty_per_sku": bom["qty_per_sku"],
                 "required": required,
             })
+            fm = hardware_agg[cid]["finish_map"].setdefault(sku_finish, {
+                "finish": sku_finish, "required": 0.0, "sku_codes": set(),
+            })
+            fm["required"] += required
+            fm["sku_codes"].add(item["sku_code"])
 
     for cid, agg in hardware_agg.items():
         entries = await db.production_entries.find({
@@ -1724,6 +1733,21 @@ async def po_status(po_id: str, _user=Depends(auth_dependency)):
                 "rework": sum(e["qty_rework"] for e in stage_entries),
                 "moved": sum(e["qty_moved_forward"] for e in stage_entries),
             }
+        # Per-finish accepted/rejected from the Finishing stage only
+        finishing_entries = [e for e in entries if e["stage"] == "finishing_check"]
+        finish_breakdown = []
+        for f, fm in agg["finish_map"].items():
+            f_accepted = sum(e.get("qty_accepted", 0) for e in finishing_entries if (e.get("finish") or "—") == f)
+            f_rejected = sum(e.get("qty_rejected", 0) for e in finishing_entries if (e.get("finish") or "—") == f)
+            finish_breakdown.append({
+                "finish": f,
+                "required": fm["required"],
+                "accepted": f_accepted,
+                "rejected": f_rejected,
+                "sku_codes": sorted(fm["sku_codes"]),
+            })
+        finish_breakdown.sort(key=lambda x: -x["required"])
+
         packed = stages_data["packing"]["accepted"]
         total_packed += packed
         breakdown.append({
@@ -1740,6 +1764,7 @@ async def po_status(po_id: str, _user=Depends(auth_dependency)):
             "stages": stages_data,
             "packed": packed,
             "sku_breakup": agg["sku_breakup"],
+            "finish_breakdown": finish_breakdown,
         })
 
     # ---- Non-Hardware buckets: keep per-SKU rows (requirement-only) ----

@@ -44,7 +44,10 @@ function emptyStage() { return { accepted: 0, rejected: 0 }; }
 
 /**
  * Group breakdown rows by component, and within each component
- * sub-group Finishing stage by finish type (taken from each SKU's finish attribute).
+ * sub-group Finishing stage by finish type. For Hardware rows the backend
+ * now returns a pre-computed `finish_breakdown[]` (since hardware entries are
+ * bulk-per-component, not per-SKU). For non-hardware rows we fall back to the
+ * SKU's finish attribute.
  */
 function groupByComponent(rows, skuFinish) {
   const map = new Map();
@@ -60,7 +63,7 @@ function groupByComponent(rows, skuFinish) {
         component_category: r.component_category,
         total_required: 0,
         bulk: agg,
-        finishGroups: {}, // finish -> { required, accepted, rejected, skus: [] }
+        finishGroups: {}, // finish -> { required, accepted, rejected, sku_codes }
       });
     }
     const g = map.get(key);
@@ -69,15 +72,33 @@ function groupByComponent(rows, skuFinish) {
       g.bulk[s].accepted += r.stages[s].accepted;
       g.bulk[s].rejected += r.stages[s].rejected;
     }
-    const finish = skuFinish[r.sku_code] || "—";
-    if (!g.finishGroups[finish]) {
-      g.finishGroups[finish] = { finish, required: 0, accepted: 0, rejected: 0, sku_codes: [] };
+    if (Array.isArray(r.finish_breakdown) && r.finish_breakdown.length > 0) {
+      // Hardware path — backend already split Finishing stage by finish
+      for (const fb of r.finish_breakdown) {
+        const finish = fb.finish || "—";
+        if (!g.finishGroups[finish]) {
+          g.finishGroups[finish] = { finish, required: 0, accepted: 0, rejected: 0, sku_codes: [] };
+        }
+        const fg = g.finishGroups[finish];
+        fg.required += fb.required || 0;
+        fg.accepted += fb.accepted || 0;
+        fg.rejected += fb.rejected || 0;
+        for (const sc of (fb.sku_codes || [])) {
+          if (!fg.sku_codes.includes(sc)) fg.sku_codes.push(sc);
+        }
+      }
+    } else {
+      // Non-hardware fallback (per-SKU rows)
+      const finish = skuFinish[r.sku_code] || "—";
+      if (!g.finishGroups[finish]) {
+        g.finishGroups[finish] = { finish, required: 0, accepted: 0, rejected: 0, sku_codes: [] };
+      }
+      const fg = g.finishGroups[finish];
+      fg.required += r.required;
+      fg.accepted += r.stages.finishing_check.accepted;
+      fg.rejected += r.stages.finishing_check.rejected;
+      if (!fg.sku_codes.includes(r.sku_code)) fg.sku_codes.push(r.sku_code);
     }
-    const fg = g.finishGroups[finish];
-    fg.required += r.required;
-    fg.accepted += r.stages.finishing_check.accepted;
-    fg.rejected += r.stages.finishing_check.rejected;
-    if (!fg.sku_codes.includes(r.sku_code)) fg.sku_codes.push(r.sku_code);
   }
   return Array.from(map.values());
 }
