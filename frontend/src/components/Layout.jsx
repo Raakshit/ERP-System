@@ -24,6 +24,7 @@ import {
   ClipboardCheck,
   History,
   AlertTriangle,
+  Table2,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 
@@ -42,6 +43,7 @@ const NAV_SECTIONS = [
       { to: "/skus", label: "SKU Master", icon: Package, roles: ["admin", "supervisor", "manager"] },
       { to: "/components", label: "Components", icon: Wrench, roles: ["admin", "supervisor", "manager"] },
       { to: "/bom-templates", label: "BOM Templates", icon: Layers, roles: ["admin", "supervisor", "manager"] },
+      { to: "/bulk-bom-editor", label: "Bulk BOM Editor", icon: Table2, roles: ["admin", "supervisor"] },
       { to: "/finishes", label: "Finishes", icon: Palette, roles: ["admin", "supervisor", "manager"] },
     ],
   },

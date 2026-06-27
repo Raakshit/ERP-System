@@ -1274,6 +1274,102 @@ async def delete_sku(sku_id: str, _user=Depends(require_role("admin"))):
     return {"ok": True}
 
 
+# ---- Bulk BOM editor ----------------------------------------------------
+# Spreadsheet-style multi-SKU BOM edit. Frontend renders a pivot grid where
+# rows = selected SKUs and columns = components used by any of those SKUs in
+# the chosen category bucket. Cells are qty_per_sku.
+#
+# Edits payload semantics (per (sku_id, component_id) pair):
+#   • qty_per_sku > 0  → upsert that line in the SKU's bucket
+#   • qty_per_sku == 0 / null → remove that line from the SKU's bucket
+# Lines not present in the edits payload are LEFT UNCHANGED (no implicit delete).
+
+class BulkBomEdit(BaseModel):
+    sku_id: str
+    component_id: str
+    qty_per_sku: float
+
+
+class BulkBomEditPayload(BaseModel):
+    category: str  # Hardware | Assembly | Fasteners | Packaging
+    edits: list[BulkBomEdit]
+
+
+@api.post("/skus/bulk-bom-edit")
+async def bulk_bom_edit(
+    payload: BulkBomEditPayload,
+    _user=Depends(require_role("admin", "supervisor")),
+):
+    bucket = _COMPONENT_CATEGORY_TO_SKU_FIELD.get(payload.category)
+    if not bucket:
+        raise HTTPException(status_code=400, detail=f"Unsupported category: {payload.category}")
+    if not payload.edits:
+        return {"updated_skus": 0, "lines_upserted": 0, "lines_removed": 0}
+
+    # Pre-fetch all component metadata we'll need
+    cids = sorted({e.component_id for e in payload.edits})
+    comps = await db.components.find({"id": {"$in": cids}}, {"_id": 0}).to_list(20000)
+    comp_by_id = {c["id"]: c for c in comps}
+    missing_components = [cid for cid in cids if cid not in comp_by_id]
+    if missing_components:
+        raise HTTPException(status_code=404, detail=f"Unknown components: {missing_components}")
+
+    # Group edits by sku_id
+    edits_by_sku: dict[str, list[BulkBomEdit]] = {}
+    for e in payload.edits:
+        edits_by_sku.setdefault(e.sku_id, []).append(e)
+
+    pkg_lookup = await _packaging_lookup(db)
+    updated_skus, upserted, removed = 0, 0, 0
+    not_found_skus: list[str] = []
+
+    for sku_id, edits in edits_by_sku.items():
+        sku = await db.skus.find_one({"id": sku_id}, {"_id": 0})
+        if not sku:
+            not_found_skus.append(sku_id)
+            continue
+        current = sku.get(bucket) or []
+        by_cid = {it.get("component_id"): dict(it) for it in current if it.get("component_id")}
+        changed = False
+        for e in edits:
+            cid = e.component_id
+            if e.qty_per_sku and e.qty_per_sku > 0:
+                # Upsert
+                new_line = {
+                    "component_id": cid,
+                    "component_code": comp_by_id[cid]["code"],
+                    "component_name": comp_by_id[cid]["name"],
+                    "qty_per_sku": float(e.qty_per_sku),
+                }
+                if by_cid.get(cid) != new_line:
+                    by_cid[cid] = new_line
+                    changed = True
+                    upserted += 1
+            elif cid in by_cid:
+                del by_cid[cid]
+                changed = True
+                removed += 1
+        if not changed:
+            continue
+        new_bucket = list(by_cid.values())
+        merged_view = {**sku, bucket: new_bucket}
+        merged_view["carton_gross_weight_kg"] = _compute_carton_gross_weight(merged_view, pkg_lookup)
+        await db.skus.update_one(
+            {"id": sku_id},
+            {"$set": {bucket: new_bucket, "carton_gross_weight_kg": merged_view["carton_gross_weight_kg"]}},
+        )
+        updated_skus += 1
+
+    return {
+        "updated_skus": updated_skus,
+        "lines_upserted": upserted,
+        "lines_removed": removed,
+        "not_found_skus": not_found_skus,
+        "category": payload.category,
+        "bucket": bucket,
+    }
+
+
 @api.get("/skus/sample-template")
 async def download_sku_template(_user=Depends(auth_dependency)):
     data = build_sku_sample_template()

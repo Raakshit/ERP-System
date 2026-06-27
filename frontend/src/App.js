@@ -25,6 +25,7 @@ import WIPPacking from "@/pages/WIPPacking";
 import ComponentLife from "@/pages/ComponentLife";
 import ComponentInventory from "@/pages/ComponentInventory";
 import MRPShortages from "@/pages/MRPShortages";
+import BulkBomEditor from "@/pages/BulkBomEditor";
 import Users from "@/pages/Users";
 import Scanner from "@/pages/Scanner";
 
@@ -74,6 +75,7 @@ function App() {
             <Route path="wip/component-inventory" element={<ComponentInventory />} />
             <Route path="wip/final-checking" element={<WIPFinalChecking />} />
             <Route path="mrp/shortages" element={<MRPShortages />} />
+            <Route path="bulk-bom-editor" element={<BulkBomEditor />} />
             <Route
               path="users"
               element={
