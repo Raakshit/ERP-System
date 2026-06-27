@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import React, { useEffect, useState } from "react";
 import api from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -7,7 +7,7 @@ import { Card } from "@/components/ui/card";
 import {
   Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter,
 } from "@/components/ui/dialog";
-import { Plus, Trash2, Pencil, Upload, Download, Loader2, Search, ArrowUpDown, ArrowUp, ArrowDown } from "lucide-react";
+import { Plus, Trash2, Pencil, Upload, Download, Loader2, Search, ArrowUpDown, ArrowUp, ArrowDown, ChevronRight, ChevronDown } from "lucide-react";
 import { toast } from "sonner";
 import { useAuth } from "@/context/AuthContext";
 
@@ -40,6 +40,8 @@ export default function SKUs() {
   const [clients, setClients] = useState([]);
   const [search, setSearch] = useState("");
   const [sort, setSort] = useState({ key: "code", dir: "asc" });
+  const [expandedSkuId, setExpandedSkuId] = useState(null);
+  const toggleExpand = (id) => setExpandedSkuId((cur) => (cur === id ? null : id));
 
   const load = async () => {
     const [s, cl] = await Promise.all([
@@ -139,6 +141,11 @@ export default function SKUs() {
       const bv = (b[sort.key] ?? "").toString().toLowerCase();
       if (sort.key === "net_weight_kg") {
         return (a.net_weight_kg || 0) - (b.net_weight_kg || 0);
+      }
+      if (sort.key === "bom_summary") {
+        const ac = (a.bom?.length || 0) + (a.assembly_items?.length || 0) + (a.fasteners_items?.length || 0) + (a.packaging_items?.length || 0);
+        const bc = (b.bom?.length || 0) + (b.assembly_items?.length || 0) + (b.fasteners_items?.length || 0) + (b.packaging_items?.length || 0);
+        return ac - bc;
       }
       if (av < bv) return -1;
       if (av > bv) return 1;
@@ -272,9 +279,10 @@ export default function SKUs() {
 
         <Card className="rounded-none border-slate-200 overflow-hidden">
           <div className="overflow-x-auto">
-          <table className="w-full text-sm min-w-[1600px]">
+          <table className="w-full text-sm min-w-[1700px]">
             <thead className="bg-slate-50 border-b border-slate-200 sticky top-0 z-10">
               <tr className="text-left mono text-[10px] uppercase tracking-widest text-slate-600">
+                <th className="px-2 py-3 w-8"></th>
                 {[
                   { key: "client_code", label: "Client" },
                   { key: "code", label: "SKU Code" },
@@ -289,6 +297,7 @@ export default function SKUs() {
                   { key: "finish", label: "Finish" },
                   { key: "net_weight_kg", label: "Net Wt (kg)", align: "right" },
                   { key: "actual_ctc", label: "CTC" },
+                  { key: "bom_summary", label: "BOM (H · A · F · P)", align: "right" },
                 ].map((col) => (
                   <th
                     key={col.key}
@@ -307,45 +316,95 @@ export default function SKUs() {
             <tbody>
               {filteredSkus.length === 0 ? (
                 <tr>
-                  <td colSpan={14} className="px-4 py-10 text-center text-sm text-slate-500 mono">
+                  <td colSpan={16} className="px-4 py-10 text-center text-sm text-slate-500 mono">
                     {skus.length === 0 ? "No SKUs yet — upload an Excel or click New SKU" : "No SKUs match your search"}
                   </td>
                 </tr>
-              ) : filteredSkus.map((s, i) => (
-                <tr key={s.id} className={`border-b border-slate-100 hover:bg-slate-50 ${i % 2 ? "bg-slate-50/30" : ""}`}>
-                  <td className="px-4 py-3 text-xs">
-                    {s.client_code ? (
-                      <span><span className="mono font-bold text-slate-900">{s.client_code}</span> <span className="text-slate-500">{s.client_name}</span></span>
-                    ) : <span className="text-slate-300 mono">—</span>}
-                  </td>
-                  <td className="px-4 py-3 mono font-bold text-slate-900">{s.code}</td>
-                  <td className="px-4 py-3 text-slate-800">{s.name}</td>
-                  <td className="px-4 py-3 mono text-xs">{s.assigned_unique_code || <span className="text-slate-300">—</span>}</td>
-                  <td className="px-4 py-3 mono text-xs">{s.factory_code || <span className="text-slate-300">—</span>}</td>
-                  <td className="px-4 py-3 mono text-xs">{s.production_category || <span className="text-slate-300">—</span>}</td>
-                  <td className="px-4 py-3 mono text-xs">{s.product_type || <span className="text-slate-300">—</span>}</td>
-                  <td className="px-4 py-3 mono text-xs">{s.product_unit || <span className="text-slate-300">—</span>}</td>
-                  <td className="px-4 py-3 mono text-xs">{s.collection || <span className="text-slate-300">—</span>}</td>
-                  <td className="px-4 py-3 mono text-xs">{s.size || <span className="text-slate-300">—</span>}</td>
-                  <td className="px-4 py-3 mono text-xs">{s.finish || <span className="text-slate-300">—</span>}</td>
-                  <td className="px-4 py-3 text-right mono tabular-nums text-xs">{s.net_weight_kg ? Number(s.net_weight_kg).toFixed(3) : <span className="text-slate-300">—</span>}</td>
-                  <td className="px-4 py-3 mono text-xs">{s.actual_ctc || <span className="text-slate-300">—</span>}</td>
-                  <td className="px-4 py-3 text-right">
-                    {canEdit && (
-                      <div className="flex justify-end gap-1">
-                        <button data-testid={`sku-edit-${s.code}`} onClick={() => startEdit(s)} className="p-1.5 text-slate-500 hover:text-[#0052CC]">
-                          <Pencil className="h-4 w-4" />
+              ) : filteredSkus.map((s, i) => {
+                const expanded = expandedSkuId === s.id;
+                const hCount = (s.bom || []).length;
+                const aCount = (s.assembly_items || []).length;
+                const fCount = (s.fasteners_items || []).length;
+                const pCount = (s.packaging_items || []).length;
+                const totalBom = hCount + aCount + fCount + pCount;
+                return (
+                  <React.Fragment key={s.id}>
+                    <tr className={`border-b border-slate-100 hover:bg-slate-50 ${expanded ? "bg-blue-50/40" : i % 2 ? "bg-slate-50/30" : ""}`}>
+                      <td className="px-2 py-3 align-top">
+                        <button
+                          data-testid={`sku-expand-${s.code}`}
+                          onClick={() => toggleExpand(s.id)}
+                          disabled={totalBom === 0}
+                          className={`p-1 rounded-none ${totalBom === 0 ? "text-slate-300 cursor-not-allowed" : "text-slate-500 hover:text-[#0052CC] hover:bg-blue-50"}`}
+                          title={totalBom === 0 ? "No BOM lines on this SKU" : (expanded ? "Collapse BOM details" : "Show BOM details")}
+                        >
+                          {expanded ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
                         </button>
-                        {user?.role === "admin" && (
-                          <button data-testid={`sku-delete-${s.code}`} onClick={() => remove(s.id)} className="p-1.5 text-slate-500 hover:text-red-600">
-                            <Trash2 className="h-4 w-4" />
-                          </button>
+                      </td>
+                      <td className="px-4 py-3 text-xs whitespace-nowrap">
+                        {s.client_code ? (
+                          <span><span className="mono font-bold text-slate-900">{s.client_code}</span> <span className="text-slate-500">{s.client_name}</span></span>
+                        ) : <span className="text-slate-300 mono">—</span>}
+                      </td>
+                      <td className="px-4 py-3 mono font-bold text-slate-900 whitespace-nowrap">{s.code}</td>
+                      <td className="px-4 py-3 text-slate-800 whitespace-nowrap">{s.name}</td>
+                      <td className="px-4 py-3 mono text-xs whitespace-nowrap">{s.assigned_unique_code || <span className="text-slate-300">—</span>}</td>
+                      <td className="px-4 py-3 mono text-xs whitespace-nowrap">{s.factory_code || <span className="text-slate-300">—</span>}</td>
+                      <td className="px-4 py-3 mono text-xs whitespace-nowrap">{s.production_category || <span className="text-slate-300">—</span>}</td>
+                      <td className="px-4 py-3 mono text-xs whitespace-nowrap">{s.product_type || <span className="text-slate-300">—</span>}</td>
+                      <td className="px-4 py-3 mono text-xs whitespace-nowrap">{s.product_unit || <span className="text-slate-300">—</span>}</td>
+                      <td className="px-4 py-3 mono text-xs whitespace-nowrap">{s.collection || <span className="text-slate-300">—</span>}</td>
+                      <td className="px-4 py-3 mono text-xs whitespace-nowrap">{s.size || <span className="text-slate-300">—</span>}</td>
+                      <td className="px-4 py-3 mono text-xs whitespace-nowrap">{s.finish || <span className="text-slate-300">—</span>}</td>
+                      <td className="px-4 py-3 text-right mono tabular-nums text-xs">{s.net_weight_kg ? Number(s.net_weight_kg).toFixed(3) : <span className="text-slate-300">—</span>}</td>
+                      <td className="px-4 py-3 mono text-xs whitespace-nowrap">{s.actual_ctc || <span className="text-slate-300">—</span>}</td>
+                      <td className="px-4 py-3 text-right mono text-xs tabular-nums whitespace-nowrap">
+                        <button
+                          onClick={() => toggleExpand(s.id)}
+                          disabled={totalBom === 0}
+                          className={totalBom > 0 ? "hover:underline cursor-pointer" : "cursor-not-allowed"}
+                          title="Click to toggle BOM details"
+                        >
+                          <span className={hCount ? "font-bold text-slate-900" : "text-slate-300"}>{hCount}</span>
+                          <span className="text-slate-400"> · </span>
+                          <span className={aCount ? "font-bold text-emerald-700" : "text-slate-300"}>{aCount}</span>
+                          <span className="text-slate-400"> · </span>
+                          <span className={fCount ? "font-bold text-amber-700" : "text-slate-300"}>{fCount}</span>
+                          <span className="text-slate-400"> · </span>
+                          <span className={pCount ? "font-bold text-blue-700" : "text-slate-300"}>{pCount}</span>
+                        </button>
+                      </td>
+                      <td className="px-4 py-3 text-right">
+                        {canEdit && (
+                          <div className="flex justify-end gap-1">
+                            <button data-testid={`sku-edit-${s.code}`} onClick={() => startEdit(s)} className="p-1.5 text-slate-500 hover:text-[#0052CC]">
+                              <Pencil className="h-4 w-4" />
+                            </button>
+                            {user?.role === "admin" && (
+                              <button data-testid={`sku-delete-${s.code}`} onClick={() => remove(s.id)} className="p-1.5 text-slate-500 hover:text-red-600">
+                                <Trash2 className="h-4 w-4" />
+                              </button>
+                            )}
+                          </div>
                         )}
-                      </div>
+                      </td>
+                    </tr>
+                    {expanded && (
+                      <tr data-testid={`sku-bom-expanded-${s.code}`} className="bg-slate-50/80 border-b border-slate-200">
+                        <td></td>
+                        <td colSpan={15} className="p-4">
+                          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
+                            <BomCard title="Hardware BOM"   accent="slate"   items={s.bom || []} />
+                            <BomCard title="Assembly BOM"   accent="emerald" items={s.assembly_items || []} />
+                            <BomCard title="Fasteners BOM"  accent="amber"   items={s.fasteners_items || []} />
+                            <BomCard title="Packaging BOM"  accent="blue"    items={s.packaging_items || []} />
+                          </div>
+                        </td>
+                      </tr>
                     )}
-                  </td>
-                </tr>
-              ))}
+                  </React.Fragment>
+                );
+              })}
             </tbody>
           </table>
           </div>
@@ -608,6 +667,47 @@ function Field({ label, children, className = "" }) {
     <div className={className}>
       <Label className="mono text-[10px] uppercase tracking-widest text-slate-600">{label}</Label>
       <div className="mt-1">{children}</div>
+    </div>
+  );
+}
+
+function BomCard({ title, items, accent = "slate" }) {
+  const accentMap = {
+    slate:   "border-l-slate-400  text-slate-700",
+    emerald: "border-l-emerald-500 text-emerald-700",
+    amber:   "border-l-amber-500   text-amber-700",
+    blue:    "border-l-blue-500    text-blue-700",
+  };
+  return (
+    <div className={`bg-white border border-slate-200 border-l-4 ${accentMap[accent]}`}>
+      <div className="px-3 py-2 border-b border-slate-100 flex items-center justify-between">
+        <div className="mono text-[10px] uppercase tracking-widest font-bold">{title}</div>
+        <div className="mono text-[10px] text-slate-500 tabular-nums">
+          {items.length} line{items.length === 1 ? "" : "s"}
+        </div>
+      </div>
+      {items.length === 0 ? (
+        <div className="px-3 py-3 text-[11px] text-slate-400 mono italic">No lines</div>
+      ) : (
+        <table className="w-full text-xs">
+          <thead className="bg-slate-50">
+            <tr className="text-left mono text-[9px] uppercase tracking-widest text-slate-500">
+              <th className="px-3 py-1.5">Code</th>
+              <th className="px-3 py-1.5">Name</th>
+              <th className="px-3 py-1.5 text-right">Qty</th>
+            </tr>
+          </thead>
+          <tbody>
+            {items.map((it, i) => (
+              <tr key={`${it.component_id || it.component_code}-${i}`} className="border-t border-slate-100">
+                <td className="px-3 py-1.5 mono font-bold text-slate-900 whitespace-nowrap">{it.component_code}</td>
+                <td className="px-3 py-1.5 text-slate-700">{it.component_name}</td>
+                <td className="px-3 py-1.5 text-right mono tabular-nums">{it.qty_per_sku}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
     </div>
   );
 }
