@@ -4,7 +4,7 @@ import api from "@/lib/api";
 import { Card } from "@/components/ui/card";
 import { Progress } from "@/components/ui/progress";
 import { Input } from "@/components/ui/input";
-import { ArrowLeft, Camera, AlertTriangle, Search } from "lucide-react";
+import { ArrowLeft, Camera, AlertTriangle, Search, Eye, EyeOff } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { COMPONENT_CATEGORIES } from "@/lib/constants";
 
@@ -150,6 +150,14 @@ export default function PODetail() {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [entries, setEntries] = useState([]);
+  const [tableVisibility, setTableVisibility] = useState({
+    Hardware: true,
+    Assembly: true,
+    Fasteners: true,
+    Packaging: true,
+  });
+  const toggleTable = (cat) =>
+    setTableVisibility((prev) => ({ ...prev, [cat]: !prev[cat] }));
 
   useEffect(() => {
     (async () => {
@@ -265,8 +273,49 @@ export default function PODetail() {
                 {/* ============ Order Items — Assembly & Packing (full width) ============ */}
                 <SkuProgressCard skuRows={skuRows} />
 
+                {/* ============ Show/Hide toggle bar for the 4 component tables ============ */}
+                <div className="flex flex-wrap items-center gap-2 px-4 py-3 bg-slate-50 border border-slate-200" data-testid="table-visibility-toggles">
+                  <span className="mono text-[10px] uppercase tracking-[0.2em] text-slate-500 mr-2">Show tables:</span>
+                  {COMPONENT_CATEGORIES.map((cat) => {
+                    const visible = tableVisibility[cat] !== false;
+                    const accent = CATEGORY_ACCENTS[cat] || { chip: "bg-slate-100 text-slate-700 border-slate-300" };
+                    return (
+                      <button
+                        key={cat}
+                        data-testid={`toggle-${cat.toLowerCase()}`}
+                        onClick={() => toggleTable(cat)}
+                        className={`mono text-[11px] uppercase tracking-widest px-3 py-1.5 border flex items-center gap-1.5 transition-colors ${
+                          visible
+                            ? accent.chip + " font-bold"
+                            : "bg-white border-slate-200 text-slate-400 hover:bg-slate-50"
+                        }`}
+                      >
+                        {visible ? <Eye className="h-3 w-3" /> : <EyeOff className="h-3 w-3" />}
+                        {cat}
+                      </button>
+                    );
+                  })}
+                  <div className="flex-1" />
+                  <button
+                    data-testid="toggle-show-all"
+                    onClick={() => setTableVisibility({ Hardware: true, Assembly: true, Fasteners: true, Packaging: true })}
+                    className="mono text-[10px] uppercase tracking-widest px-2 py-1 text-slate-500 hover:text-slate-900"
+                  >
+                    Show all
+                  </button>
+                  <button
+                    data-testid="toggle-hide-all"
+                    onClick={() => setTableVisibility({ Hardware: false, Assembly: false, Fasteners: false, Packaging: false })}
+                    className="mono text-[10px] uppercase tracking-widest px-2 py-1 text-slate-500 hover:text-slate-900"
+                  >
+                    Hide all
+                  </button>
+                </div>
+
                 {/* ============ Component breakdowns, in order: Hardware → Assembly → Fasteners → Packaging ============ */}
                 {[...COMPONENT_CATEGORIES, "Uncategorized"].map((category) => {
+                  // Visibility toggle: respect user choice for the 4 standard categories
+                  if (COMPONENT_CATEGORIES.includes(category) && tableVisibility[category] === false) return null;
                   const rows = breakdown.filter((b) => (b.component_category || "Uncategorized") === category);
                   if (rows.length === 0) return null;
                   const isHardware = category === "Hardware" || category === "Hardware Items";
@@ -276,6 +325,7 @@ export default function PODetail() {
                   const finishPct = catReq > 0 ? (finishedAccepted / catReq) * 100 : 0;
                   const accent = CATEGORY_ACCENTS[category] || { bar: "bg-slate-500", chip: "bg-slate-100 text-slate-700 border-slate-300" };
                   const headerLabel = CATEGORY_LABELS[category] || `${category} Requirement`;
+                  const canToggle = COMPONENT_CATEGORIES.includes(category);
                   return (
                     <Card key={category} className="rounded-none border-slate-200 overflow-hidden" data-testid={`breakdown-${category.replace(/\s+/g, "-").toLowerCase()}`}>
                       <div className="px-4 py-3 border-b border-slate-200 bg-slate-50 flex items-center justify-between flex-wrap gap-3">
@@ -308,6 +358,16 @@ export default function PODetail() {
                                 </span>
                               </div>
                             </>
+                          )}
+                          {canToggle && (
+                            <button
+                              data-testid={`hide-${category.toLowerCase()}`}
+                              onClick={() => toggleTable(category)}
+                              className="p-1.5 text-slate-400 hover:text-slate-900 border border-transparent hover:border-slate-300"
+                              title="Hide this table"
+                            >
+                              <EyeOff className="h-3.5 w-3.5" />
+                            </button>
                           )}
                         </div>
                       </div>
@@ -628,9 +688,19 @@ function HardwareBreakdownTable({ groups }) {
 }
 
 function SimpleRequirementTable({ rows }) {
+  const [query, setQuery] = useState("");
+  const q = query.trim().toLowerCase();
+  const filteredRows = q
+    ? rows.filter((r) =>
+        [r.sku_code, r.sku_name, r.component_code, r.component_name].some(
+          (v) => (v || "").toString().toLowerCase().includes(q)
+        )
+      )
+    : rows;
+
   // Group rows by component_id and aggregate qty_per_sku across SKUs
   const grouped = {};
-  rows.forEach((r) => {
+  filteredRows.forEach((r) => {
     const key = r.component_id;
     if (!grouped[key]) {
       grouped[key] = {
@@ -651,52 +721,74 @@ function SimpleRequirementTable({ rows }) {
     });
   });
   const groups = Object.values(grouped).sort((a, b) => b.total_required - a.total_required);
+  const totalGroupsBeforeFilter = new Set(rows.map((r) => r.component_id)).size;
   return (
-    <div className="overflow-x-auto">
-      <table className="w-full text-xs">
-        <thead className="bg-white border-b border-slate-200">
-          <tr className="text-left mono text-[10px] uppercase tracking-widest text-slate-600">
-            <th className="px-3 py-3">Component / SKU breakdown</th>
-            <th className="px-3 py-3 text-right">Qty / SKU</th>
-            <th className="px-3 py-3 text-right">SKU Qty</th>
-            <th className="px-3 py-3 text-right">Required</th>
-          </tr>
-        </thead>
-        <tbody>
-          {groups.map((g, gi) => (
-            <Fragment key={`simple-grp-${gi}`}>
-              <tr className="bg-slate-100/60 border-t-2 border-slate-300">
-                <td className="px-3 py-2.5">
-                  <div className="mono font-bold text-slate-900">{g.component_code}</div>
-                  <div className="text-[11px] text-slate-600">{g.component_name}</div>
-                  <div className="mono text-[9px] uppercase tracking-widest text-slate-400 mt-0.5">
-                    used in {g.per_sku.length} SKU{g.per_sku.length === 1 ? "" : "s"}
-                  </div>
+    <>
+      <div className="px-4 py-2 border-b border-slate-200 flex items-center justify-between gap-3 bg-white">
+        <div className="mono text-[10px] uppercase tracking-[0.2em] text-slate-500">
+          {q
+            ? <>Showing <span className="font-bold text-slate-900">{groups.length}</span> of {totalGroupsBeforeFilter} components</>
+            : `${groups.length} components`}
+        </div>
+        <SkuSearchBar
+          testid="simple-req-sku-search"
+          value={query}
+          onChange={setQuery}
+          placeholder="Search by SKU code or component…"
+        />
+      </div>
+      <div className="overflow-x-auto">
+        <table className="w-full text-xs">
+          <thead className="bg-white border-b border-slate-200">
+            <tr className="text-left mono text-[10px] uppercase tracking-widest text-slate-600">
+              <th className="px-3 py-3">Component / SKU breakdown</th>
+              <th className="px-3 py-3 text-right">Qty / SKU</th>
+              <th className="px-3 py-3 text-right">SKU Qty</th>
+              <th className="px-3 py-3 text-right">Required</th>
+            </tr>
+          </thead>
+          <tbody>
+            {groups.length === 0 ? (
+              <tr>
+                <td colSpan={4} className="px-3 py-8 text-center text-sm text-slate-400 mono">
+                  No components match &quot;{query}&quot;
                 </td>
-                <td className="px-3 py-2.5 text-right mono text-slate-400">·</td>
-                <td className="px-3 py-2.5 text-right mono text-slate-400">·</td>
-                <td className="px-3 py-2.5 text-right mono tabular-nums font-bold text-slate-900">{g.total_required.toLocaleString()}</td>
               </tr>
-              {g.per_sku.map((s, si) => (
-                <tr key={`simple-grp-${gi}-${si}`} className="border-b border-slate-100">
-                  <td className="px-3 py-2 pl-8">
-                    <div className="flex items-center gap-2">
-                      <span className="text-slate-300">↳</span>
-                      <div>
-                        <div className="mono font-bold text-slate-700">{s.sku_code}</div>
-                        <div className="text-[10px] text-slate-500">{s.sku_name}</div>
-                      </div>
+            ) : groups.map((g, gi) => (
+              <Fragment key={`simple-grp-${gi}`}>
+                <tr className="bg-slate-100/60 border-t-2 border-slate-300">
+                  <td className="px-3 py-2.5">
+                    <div className="mono font-bold text-slate-900">{g.component_code}</div>
+                    <div className="text-[11px] text-slate-600">{g.component_name}</div>
+                    <div className="mono text-[9px] uppercase tracking-widest text-slate-400 mt-0.5">
+                      used in {g.per_sku.length} SKU{g.per_sku.length === 1 ? "" : "s"}
                     </div>
                   </td>
-                  <td className="px-3 py-2 text-right mono tabular-nums text-slate-600">{s.qty_per_sku}</td>
-                  <td className="px-3 py-2 text-right mono tabular-nums text-slate-600">{s.sku_qty.toLocaleString()}</td>
-                  <td className="px-3 py-2 text-right mono tabular-nums text-slate-700">{s.required.toLocaleString()}</td>
+                  <td className="px-3 py-2.5 text-right mono text-slate-400">·</td>
+                  <td className="px-3 py-2.5 text-right mono text-slate-400">·</td>
+                  <td className="px-3 py-2.5 text-right mono tabular-nums font-bold text-slate-900">{g.total_required.toLocaleString()}</td>
                 </tr>
-              ))}
-            </Fragment>
-          ))}
-        </tbody>
-      </table>
-    </div>
+                {g.per_sku.map((s, si) => (
+                  <tr key={`simple-grp-${gi}-${si}`} className="border-b border-slate-100">
+                    <td className="px-3 py-2 pl-8">
+                      <div className="flex items-center gap-2">
+                        <span className="text-slate-300">↳</span>
+                        <div>
+                          <div className="mono font-bold text-slate-700">{s.sku_code}</div>
+                          <div className="text-[10px] text-slate-500">{s.sku_name}</div>
+                        </div>
+                      </div>
+                    </td>
+                    <td className="px-3 py-2 text-right mono tabular-nums text-slate-600">{s.qty_per_sku}</td>
+                    <td className="px-3 py-2 text-right mono tabular-nums text-slate-600">{s.sku_qty.toLocaleString()}</td>
+                    <td className="px-3 py-2 text-right mono tabular-nums text-slate-700">{s.required.toLocaleString()}</td>
+                  </tr>
+                ))}
+              </Fragment>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </>
   );
 }
