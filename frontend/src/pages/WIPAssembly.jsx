@@ -202,7 +202,7 @@ function AssemblyRow({ row, poId, onRecorded }) {
       return;
     }
     if (overdraw) {
-      toast.error(`Cannot assemble ${pendingOk} · only ${row.max_assemblable_now} sets possible (bottleneck: ${row.bottleneck_component})`);
+      toast.error(`Cannot assemble ${pendingOk} · only ${row.max_assemblable_now} sets possible (short: ${(row.short_components || []).join(", ") || "—"})`);
       return;
     }
     setSubmitting(true);
@@ -259,9 +259,10 @@ function AssemblyRow({ row, poId, onRecorded }) {
         <td className="px-3 py-3 text-right mono tabular-nums text-red-700">{row.assembled_rejected ? row.assembled_rejected.toLocaleString() : "·"}</td>
         <td className="px-3 py-3 text-right border-l border-slate-200">
           <div className="mono tabular-nums font-bold text-emerald-700">{row.max_assemblable_now.toLocaleString()}</div>
-          {row.bottleneck_component && row.max_assemblable_now < remaining && (
-            <div className="mono text-[9px] uppercase tracking-widest text-amber-700 inline-flex items-center gap-1 mt-0.5">
-              <AlertTriangle className="h-3 w-3" /> {row.bottleneck_component}
+          {(row.short_components || []).length > 0 && (
+            <div className="mono text-[9px] uppercase tracking-widest text-amber-700 inline-flex items-center gap-1 mt-0.5 flex-wrap justify-end">
+              <AlertTriangle className="h-3 w-3 shrink-0" />
+              <span>{(row.short_components || []).join(", ")}</span>
             </div>
           )}
         </td>
@@ -316,9 +317,9 @@ function AssemblyRow({ row, poId, onRecorded }) {
               </thead>
               <tbody>
                 {(row.bom || []).map((b, i) => {
-                  const isBottleneck = b.component_code === row.bottleneck_component && row.max_assemblable_now < remaining;
+                  const isShort = (row.short_components || []).includes(b.component_code);
                   return (
-                    <tr key={i} className={`border-t border-slate-200 ${isBottleneck ? "bg-amber-50/60" : ""}`}>
+                    <tr key={i} className={`border-t border-slate-200 ${isShort ? "bg-amber-50/60" : ""}`}>
                       <td className="py-1 pr-4">
                         <div className="mono font-bold text-slate-900">{b.component_code}</div>
                         <div className="text-slate-500 text-[11px]">{b.component_name}</div>
@@ -326,7 +327,7 @@ function AssemblyRow({ row, poId, onRecorded }) {
                       <td className="py-1 pr-4 text-right mono tabular-nums">{b.qty_per_sku}</td>
                       <td className="py-1 pr-4 text-right mono tabular-nums font-bold">{b.available_in_finish.toLocaleString()}</td>
                       <td className="py-1 text-right mono tabular-nums font-bold inline-flex items-center justify-end gap-1 w-full">
-                        {isBottleneck && <AlertTriangle className="h-3 w-3 text-amber-700" />}
+                        {isShort && <AlertTriangle className="h-3 w-3 text-amber-700" />}
                         {Math.floor(b.max_from_this).toLocaleString()}
                       </td>
                     </tr>

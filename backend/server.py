@@ -2241,7 +2241,6 @@ async def wip_assembly_summary(po_id: str, _user=Depends(auth_dependency)):
 
         bom_rows = []
         max_assemblable_now = None
-        bottleneck = None
         for bom in sku_doc.get("bom", []) or []:
             avail = available_in_finish(bom["component_id"], finish)
             qps = bom["qty_per_sku"] or 1
@@ -2256,7 +2255,12 @@ async def wip_assembly_summary(po_id: str, _user=Depends(auth_dependency)):
             })
             if max_assemblable_now is None or max_here < max_assemblable_now:
                 max_assemblable_now = max_here
-                bottleneck = bom["component_code"]
+
+        # A component is a "shortage" if it cannot supply the qty still needed for this PO.
+        remaining_qty = max(0, po_qty - assembled_ok)
+        short_components = [
+            b["component_code"] for b in bom_rows if b["max_from_this"] < remaining_qty
+        ]
 
         skus_out.append({
             "sku_id": sku_doc["id"],
@@ -2267,7 +2271,7 @@ async def wip_assembly_summary(po_id: str, _user=Depends(auth_dependency)):
             "assembled_ok": assembled_ok,
             "assembled_rejected": assembled_rejected,
             "max_assemblable_now": int(max_assemblable_now) if max_assemblable_now is not None else 0,
-            "bottleneck_component": bottleneck,
+            "short_components": short_components,
             "bom": bom_rows,
         })
 
