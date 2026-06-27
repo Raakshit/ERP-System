@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
-  PackageMinus, Loader2, Search, FileDown, ListChecks, Users,
+  PackageMinus, Loader2, Search, FileDown,
 } from "lucide-react";
 import { toast } from "sonner";
 import { useAuth } from "@/context/AuthContext";
@@ -314,47 +314,7 @@ export default function StoresIssue() {
         )}
       </Card>
 
-      {/* Rollups */}
-      {data && (data.by_component.length > 0 || data.by_person.length > 0) && (
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-          <Card className="rounded-none border-slate-200">
-            <div className="px-4 py-3 border-b border-slate-200 bg-slate-50 flex items-center gap-2">
-              <ListChecks className="h-4 w-4 text-slate-500" />
-              <span className="mono text-[10px] uppercase tracking-widest text-slate-600">Top Components Issued</span>
-            </div>
-            <table className="w-full text-xs">
-              <tbody>
-                {data.by_component.slice(0, 10).map((c) => (
-                  <tr key={c.component_id} className="border-b border-slate-100">
-                    <td className="px-4 py-2">
-                      <div className="mono font-bold text-slate-900">{c.component_code}</div>
-                      <div className="text-[11px] text-slate-600">{c.component_name}</div>
-                    </td>
-                    <td className="px-4 py-2 text-right mono tabular-nums font-bold">{Math.round(c.qty).toLocaleString()}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </Card>
-          <Card className="rounded-none border-slate-200">
-            <div className="px-4 py-3 border-b border-slate-200 bg-slate-50 flex items-center gap-2">
-              <Users className="h-4 w-4 text-slate-500" />
-              <span className="mono text-[10px] uppercase tracking-widest text-slate-600">By Person / Dept</span>
-            </div>
-            <table className="w-full text-xs">
-              <tbody>
-                {data.by_person.slice(0, 10).map((p) => (
-                  <tr key={p.issued_to} className="border-b border-slate-100">
-                    <td className="px-4 py-2 text-slate-800">{p.issued_to}</td>
-                    <td className="px-4 py-2 text-right mono tabular-nums text-slate-500">{p.count} rows</td>
-                    <td className="px-4 py-2 text-right mono tabular-nums font-bold">{Math.round(p.qty).toLocaleString()}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </Card>
-        </div>
-      )}
+      {/* Component picker */}
     </div>
   );
 }
