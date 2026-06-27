@@ -4,7 +4,7 @@ import api from "@/lib/api";
 import { Card } from "@/components/ui/card";
 import { Progress } from "@/components/ui/progress";
 import { Input } from "@/components/ui/input";
-import { ArrowLeft, Camera, AlertTriangle, Search, Eye, EyeOff } from "lucide-react";
+import { ArrowLeft, Camera, AlertTriangle, Search, ChevronDown, ChevronRight } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { COMPONENT_CATEGORIES } from "@/lib/constants";
 
@@ -273,11 +273,11 @@ export default function PODetail() {
                 {/* ============ Order Items — Assembly & Packing (full width) ============ */}
                 <SkuProgressCard skuRows={skuRows} />
 
-                {/* ============ Show/Hide toggle bar for the 4 component tables ============ */}
+                {/* ============ Expand / collapse toggle bar for the 4 component tables ============ */}
                 <div className="flex flex-wrap items-center gap-2 px-4 py-3 bg-slate-50 border border-slate-200" data-testid="table-visibility-toggles">
-                  <span className="mono text-[10px] uppercase tracking-[0.2em] text-slate-500 mr-2">Show tables:</span>
+                  <span className="mono text-[10px] uppercase tracking-[0.2em] text-slate-500 mr-2">Tables:</span>
                   {COMPONENT_CATEGORIES.map((cat) => {
-                    const visible = tableVisibility[cat] !== false;
+                    const expanded = tableVisibility[cat] !== false;
                     const accent = CATEGORY_ACCENTS[cat] || { chip: "bg-slate-100 text-slate-700 border-slate-300" };
                     return (
                       <button
@@ -285,39 +285,41 @@ export default function PODetail() {
                         data-testid={`toggle-${cat.toLowerCase()}`}
                         onClick={() => toggleTable(cat)}
                         className={`mono text-[11px] uppercase tracking-widest px-3 py-1.5 border flex items-center gap-1.5 transition-colors ${
-                          visible
+                          expanded
                             ? accent.chip + " font-bold"
-                            : "bg-white border-slate-200 text-slate-400 hover:bg-slate-50"
+                            : "bg-white border-slate-200 text-slate-500 hover:bg-slate-50"
                         }`}
+                        title={expanded ? "Click to collapse" : "Click to expand"}
                       >
-                        {visible ? <Eye className="h-3 w-3" /> : <EyeOff className="h-3 w-3" />}
+                        {expanded ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
                         {cat}
                       </button>
                     );
                   })}
                   <div className="flex-1" />
                   <button
-                    data-testid="toggle-show-all"
+                    data-testid="toggle-expand-all"
                     onClick={() => setTableVisibility({ Hardware: true, Assembly: true, Fasteners: true, Packaging: true })}
                     className="mono text-[10px] uppercase tracking-widest px-2 py-1 text-slate-500 hover:text-slate-900"
                   >
-                    Show all
+                    Expand all
                   </button>
                   <button
-                    data-testid="toggle-hide-all"
+                    data-testid="toggle-collapse-all"
                     onClick={() => setTableVisibility({ Hardware: false, Assembly: false, Fasteners: false, Packaging: false })}
                     className="mono text-[10px] uppercase tracking-widest px-2 py-1 text-slate-500 hover:text-slate-900"
                   >
-                    Hide all
+                    Collapse all
                   </button>
                 </div>
 
                 {/* ============ Component breakdowns, in order: Hardware → Assembly → Fasteners → Packaging ============ */}
                 {[...COMPONENT_CATEGORIES, "Uncategorized"].map((category) => {
-                  // Visibility toggle: respect user choice for the 4 standard categories
-                  if (COMPONENT_CATEGORIES.includes(category) && tableVisibility[category] === false) return null;
                   const rows = breakdown.filter((b) => (b.component_category || "Uncategorized") === category);
                   if (rows.length === 0) return null;
+                  // Headers ALWAYS render; the table body collapses based on tableVisibility
+                  const canCollapse = COMPONENT_CATEGORIES.includes(category);
+                  const expanded = !canCollapse || tableVisibility[category] !== false;
                   const isHardware = category === "Hardware" || category === "Hardware Items";
                   const groups = groupByComponent(rows, skuFinish);
                   const catReq = rows.reduce((a, b) => a + b.required, 0);
@@ -325,11 +327,21 @@ export default function PODetail() {
                   const finishPct = catReq > 0 ? (finishedAccepted / catReq) * 100 : 0;
                   const accent = CATEGORY_ACCENTS[category] || { bar: "bg-slate-500", chip: "bg-slate-100 text-slate-700 border-slate-300" };
                   const headerLabel = CATEGORY_LABELS[category] || `${category} Requirement`;
-                  const canToggle = COMPONENT_CATEGORIES.includes(category);
                   return (
                     <Card key={category} className="rounded-none border-slate-200 overflow-hidden" data-testid={`breakdown-${category.replace(/\s+/g, "-").toLowerCase()}`}>
-                      <div className="px-4 py-3 border-b border-slate-200 bg-slate-50 flex items-center justify-between flex-wrap gap-3">
+                      <button
+                        type="button"
+                        onClick={() => canCollapse && toggleTable(category)}
+                        data-testid={`toggle-header-${category.toLowerCase()}`}
+                        disabled={!canCollapse}
+                        className={`w-full px-4 py-3 ${expanded ? "border-b border-slate-200" : ""} bg-slate-50 flex items-center justify-between flex-wrap gap-3 text-left ${canCollapse ? "hover:bg-slate-100 cursor-pointer" : ""}`}
+                      >
                         <div className="flex items-center gap-3">
+                          {canCollapse && (
+                            expanded
+                              ? <ChevronDown className="h-4 w-4 text-slate-500 shrink-0" />
+                              : <ChevronRight className="h-4 w-4 text-slate-500 shrink-0" />
+                          )}
                           <span className={`mono text-[10px] uppercase tracking-[0.2em] px-2 py-1 border ${accent.chip}`}>
                             {category}
                           </span>
@@ -359,30 +371,22 @@ export default function PODetail() {
                               </div>
                             </>
                           )}
-                          {canToggle && (
-                            <button
-                              data-testid={`hide-${category.toLowerCase()}`}
-                              onClick={() => toggleTable(category)}
-                              className="p-1.5 text-slate-400 hover:text-slate-900 border border-transparent hover:border-slate-300"
-                              title="Hide this table"
-                            >
-                              <EyeOff className="h-3.5 w-3.5" />
-                            </button>
-                          )}
                         </div>
-                      </div>
+                      </button>
 
-                      {isHardware ? (
-                        <>
-                          <div className="px-4 py-2 bg-slate-50 border-b border-slate-200">
-                            <div className="mono text-[10px] uppercase tracking-[0.2em] text-slate-500">
-                              Forging → Polishing rolled up by Component · Finishing split by Finish type
+                      {expanded && (
+                        isHardware ? (
+                          <>
+                            <div className="px-4 py-2 bg-slate-50 border-b border-slate-200">
+                              <div className="mono text-[10px] uppercase tracking-[0.2em] text-slate-500">
+                                Forging → Polishing rolled up by Component · Finishing split by Finish type
+                              </div>
                             </div>
-                          </div>
-                          <HardwareBreakdownTable groups={groups} />
-                        </>
-                      ) : (
-                        <SimpleRequirementTable rows={rows} />
+                            <HardwareBreakdownTable groups={groups} />
+                          </>
+                        ) : (
+                          <SimpleRequirementTable rows={rows} />
+                        )
                       )}
                     </Card>
                   );
