@@ -29,6 +29,7 @@ export default function BOMTemplates() {
   const [templates, setTemplates] = useState([]);
   const [components, setComponents] = useState([]);
   const [skus, setSkus] = useState([]);
+  const [clients, setClients] = useState([]);
   const [selectedId, setSelectedId] = useState(null);
   const [loading, setLoading] = useState(false);
   const [formOpen, setFormOpen] = useState(false);
@@ -40,14 +41,16 @@ export default function BOMTemplates() {
   const load = async () => {
     setLoading(true);
     try {
-      const [t, c, s] = await Promise.all([
+      const [t, c, s, cl] = await Promise.all([
         api.get("/bom-templates"),
         api.get("/components"),
         api.get("/skus"),
+        api.get("/clients"),
       ]);
       setTemplates(t.data);
       setComponents(c.data);
       setSkus(s.data);
+      setClients(cl.data);
       if (!selectedId && t.data.length) setSelectedId(t.data[0].id);
     } finally {
       setLoading(false);
@@ -455,6 +458,7 @@ export default function BOMTemplates() {
           onOpenChange={setApplyOpen}
           template={selected}
           skus={skus}
+          clients={clients}
           onApplied={() => load()}
         />
       )}
@@ -476,7 +480,14 @@ function CategoryBadge({ cat }) {
   );
 }
 
-function FilterSelect({ testid, label, value, onChange, options }) {
+function FilterSelect({ testid, label, value, onChange, options, clientLookup, emptyHint }) {
+  const isEmpty = options.length === 0;
+  // For Client filter: optional lookup to render "CODE · Name"
+  const labelFor = (code) => {
+    if (!clientLookup) return code;
+    const c = clientLookup.find((x) => x.code === code);
+    return c ? `${c.code} · ${c.name}` : code;
+  };
   return (
     <div>
       <Label className="mono text-[9px] uppercase tracking-widest text-slate-500">{label}</Label>
@@ -484,20 +495,23 @@ function FilterSelect({ testid, label, value, onChange, options }) {
         data-testid={testid}
         value={value}
         onChange={(e) => onChange(e.target.value)}
+        disabled={isEmpty}
         className={`mt-0.5 h-9 w-full border rounded-none px-2 text-sm font-mono ${
-          value ? "border-[#0052CC] bg-blue-50 text-slate-900" : "border-slate-300 bg-white"
+          value ? "border-[#0052CC] bg-blue-50 text-slate-900" :
+          isEmpty ? "border-slate-200 bg-slate-50 text-slate-400 cursor-not-allowed" :
+          "border-slate-300 bg-white"
         }`}
       >
-        <option value="">All</option>
+        <option value="">{isEmpty && emptyHint ? `— ${emptyHint} —` : "All"}</option>
         {options.map((o) => (
-          <option key={o} value={o}>{o}</option>
+          <option key={o} value={o}>{labelFor(o)}</option>
         ))}
       </select>
     </div>
   );
 }
 
-function ApplyTemplateDialog({ open, onOpenChange, template, skus, onApplied }) {
+function ApplyTemplateDialog({ open, onOpenChange, template, skus, clients = [], onApplied }) {
   const [mode, setMode] = useState("merge");
   const [search, setSearch] = useState("");
   const [filterClient, setFilterClient] = useState("");
@@ -543,7 +557,12 @@ function ApplyTemplateDialog({ open, onOpenChange, template, skus, onApplied }) 
   const clearAll = () => setSelectedIds(new Set());
 
   const uniq = (key) => [...new Set(skus.map((s) => s[key]).filter(Boolean))].sort();
-  const clients = uniq("client_code");
+  // Client list: union of (clients master) ∪ (client_codes already on SKUs) — so all clients show up,
+  // even brand-new ones that no SKU has been linked to yet.
+  const clientOptions = [...new Set([
+    ...clients.map((c) => c.code).filter(Boolean),
+    ...skus.map((s) => s.client_code).filter(Boolean),
+  ])].sort();
   const prodCats = uniq("production_category");
   const prodTypes = uniq("product_type");
   const collections = uniq("collection");
@@ -659,7 +678,8 @@ function ApplyTemplateDialog({ open, onOpenChange, template, skus, onApplied }) 
                 label="Client"
                 value={filterClient}
                 onChange={setFilterClient}
-                options={clients}
+                options={clientOptions}
+                clientLookup={clients}
               />
               <FilterSelect
                 testid="apply-prodcat-filter"
@@ -667,6 +687,7 @@ function ApplyTemplateDialog({ open, onOpenChange, template, skus, onApplied }) 
                 value={filterProdCat}
                 onChange={setFilterProdCat}
                 options={prodCats}
+                emptyHint="No SKU has production category set"
               />
               <FilterSelect
                 testid="apply-prodtype-filter"
@@ -674,6 +695,7 @@ function ApplyTemplateDialog({ open, onOpenChange, template, skus, onApplied }) 
                 value={filterProdType}
                 onChange={setFilterProdType}
                 options={prodTypes}
+                emptyHint="No SKU has product type set"
               />
               <FilterSelect
                 testid="apply-collection-filter"
@@ -681,6 +703,7 @@ function ApplyTemplateDialog({ open, onOpenChange, template, skus, onApplied }) 
                 value={filterCollection}
                 onChange={setFilterCollection}
                 options={collections}
+                emptyHint="No SKU has collection set"
               />
               <div className="flex items-end">
                 <button
