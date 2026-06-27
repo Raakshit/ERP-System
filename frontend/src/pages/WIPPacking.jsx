@@ -231,7 +231,7 @@ function PackingRow({ row, poId, onRecorded }) {
       <td className="px-3 py-3 text-slate-700">{row.finish}</td>
       <td className="px-3 py-3 text-right mono tabular-nums font-bold text-slate-900">{row.po_qty.toLocaleString()}</td>
       <td className="px-3 py-3 text-right">
-        <div className="inline-flex items-center gap-1 mono tabular-nums font-bold text-amber-700">
+        <div className={`inline-flex items-center gap-1 mono tabular-nums font-bold ${row.available_from_final_check >= row.po_qty ? "text-emerald-700" : "text-amber-700"}`}>
           <Warehouse className="h-3 w-3" /> {row.available_from_final_check.toLocaleString()}
         </div>
         <div className="mono text-[9px] uppercase tracking-widest text-slate-400">checked − packed</div>
