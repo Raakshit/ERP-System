@@ -30,7 +30,7 @@ export default function StoresIssue() {
 
   // form
   const [form, setForm] = useState({
-    category: "Assembly", subtype: "", component_id: "",
+    category: "", subtype: "", component_id: "",
     qty: "", issued_to: "", purpose: "Production",
     notes: "", effective_date: todayISO(),
   });
@@ -74,7 +74,7 @@ export default function StoresIssue() {
       });
       toast.success("Issue recorded · stock drained from Global pool");
       setForm({
-        category: form.category, subtype: form.subtype, component_id: "",
+        category: "", subtype: "", component_id: "",
         qty: "", issued_to: form.issued_to, purpose: form.purpose,
         notes: "", effective_date: todayISO(),
       });
@@ -86,6 +86,7 @@ export default function StoresIssue() {
 
   // Subtypes available within the chosen category (derived from current components)
   const subtypes = useMemo(() => {
+    if (!form.category) return ["(all)"];
     const set = new Set(
       components
         .filter((c) => c.category === form.category)
@@ -96,11 +97,11 @@ export default function StoresIssue() {
     return ["(all)", ...named, ...(present.includes("") ? ["(no subtype)"] : [])];
   }, [components, form.category]);
 
-  // Components matching category + subtype filter + typed query
+  // Components matching (optional) category + subtype filter + typed query
   const filteredComponents = useMemo(() => {
     const q = compQuery.trim().toLowerCase();
     return components.filter((c) => {
-      if (c.category !== form.category) return false;
+      if (form.category && c.category !== form.category) return false;
       if (form.subtype && form.subtype !== "(all)") {
         const s = (c.subtype || "").trim();
         if (form.subtype === "(no subtype)" ? s !== "" : s !== form.subtype) return false;
@@ -203,7 +204,7 @@ export default function StoresIssue() {
                   onChange={(e) => {
                     setCompQuery(e.target.value);
                     setCompOpen(true);
-                    if (form.component_id) setForm({ ...form, component_id: "" });
+                    if (form.component_id) setForm({ ...form, component_id: "", category: "", subtype: "" });
                   }}
                   onFocus={() => { setCompOpen(true); if (selectedComp) setCompQuery(""); }}
                   onBlur={() => setTimeout(() => setCompOpen(false), 150)}
@@ -211,7 +212,7 @@ export default function StoresIssue() {
                 {(selectedComp || compQuery) && (
                   <button
                     type="button"
-                    onClick={() => { setForm({ ...form, component_id: "" }); setCompQuery(""); setCompOpen(true); }}
+                    onClick={() => { setForm({ ...form, component_id: "", category: "", subtype: "" }); setCompQuery(""); setCompOpen(true); }}
                     className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-red-600"
                     data-testid="issue-component-clear"
                     title="Clear"
@@ -230,7 +231,12 @@ export default function StoresIssue() {
                           key={c.id}
                           onMouseDown={(e) => e.preventDefault()}
                           onClick={() => {
-                            setForm({ ...form, component_id: c.id });
+                            setForm({
+                              ...form,
+                              component_id: c.id,
+                              category: c.category || "",
+                              subtype: c.subtype || "",
+                            });
                             setCompQuery("");
                             setCompOpen(false);
                           }}
