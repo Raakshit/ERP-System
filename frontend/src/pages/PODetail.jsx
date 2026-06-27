@@ -144,6 +144,9 @@ function perSkuProgress(skuProgress, poItems) {
       assemblyNG: sp.assembled_ng || 0,
       finalCheckNG: sp.final_checked_ng || 0,
       packingNG: sp.packed_ng || 0,
+      cartonCode: sp.carton_code || "",
+      cartonPieces: sp.carton_pieces || 0,
+      cartonsPacked: sp.cartons_packed || 0,
       readyToAssemble, starved, capped, bottleneck, remaining, hasActivity, noBom: false,
     };
   });
@@ -468,6 +471,7 @@ function SkuProgressCard({ skuRows }) {
               <th className="px-3 py-3 text-center border-l border-slate-200" colSpan={2}>Assembly</th>
               <th className="px-3 py-3 text-center border-l border-slate-200" colSpan={2}>Final Checking</th>
               <th className="px-3 py-3 text-center border-l border-slate-200" colSpan={2}>Packing</th>
+              <th className="px-3 py-3 text-center border-l border-slate-200">Cartons</th>
             </tr>
             <tr className="text-left mono text-[9px] uppercase tracking-widest text-slate-400 border-b border-slate-200">
               <th className="px-3 pb-2"></th>
@@ -479,12 +483,13 @@ function SkuProgressCard({ skuRows }) {
               <th className="px-2 pb-2 text-right text-red-600">NG</th>
               <th className="px-2 pb-2 text-right border-l border-slate-200 text-emerald-600">Done</th>
               <th className="px-2 pb-2 text-right text-red-600">NG</th>
+              <th className="px-2 pb-2 text-right border-l border-slate-200 text-indigo-700">Packed</th>
             </tr>
           </thead>
           <tbody>
             {filtered.length === 0 ? (
               <tr>
-                <td colSpan={9} className="px-3 py-8 text-center text-sm text-slate-400 mono">No SKUs match &quot;{query}&quot;</td>
+                <td colSpan={10} className="px-3 py-8 text-center text-sm text-slate-400 mono">No SKUs match &quot;{query}&quot;</td>
               </tr>
             ) : filtered.map((s, i) => {
               const aPct = s.qty > 0 ? Math.min(100, (s.assembled / s.qty) * 100) : 0;
@@ -532,6 +537,18 @@ function SkuProgressCard({ skuRows }) {
                     </div>
                   </td>
                   <td className="px-2 py-2 text-right mono tabular-nums text-red-700">{s.packingNG || "·"}</td>
+                  <td className="px-2 py-2 text-right mono tabular-nums border-l border-slate-200">
+                    {s.cartonPieces > 0 ? (
+                      <>
+                        <div className="font-bold text-indigo-700 text-sm">{Math.floor(s.cartonsPacked).toLocaleString()}</div>
+                        <div className="mono text-[9px] uppercase tracking-widest text-slate-400">
+                          {s.cartonCode || "carton"} · {s.cartonPieces}/box
+                        </div>
+                      </>
+                    ) : (
+                      <div className="mono text-[10px] text-slate-300">no carton in BOM</div>
+                    )}
+                  </td>
                 </tr>
               );
             })}

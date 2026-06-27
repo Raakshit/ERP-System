@@ -1838,6 +1838,20 @@ async def po_status(po_id: str, _user=Depends(auth_dependency)):
         d["ok"] += e.get("qty_accepted", 0) or 0
         d["ng"] += e.get("qty_rejected", 0) or 0
 
+    # Pre-load Packaging components keyed by id → subtype so we can pick the
+    # Carton (and Dibbi) qty-per-box from each SKU's packaging_items BOM. Same
+    # logic used in /wip/packing-summary — keep them in sync.
+    _pkg_comps = await db.components.find({"category": "Packaging"}, {"_id": 0}).to_list(20000)
+    _pkg_subtype_by_id = {c["id"]: (c.get("subtype") or "") for c in _pkg_comps}
+
+    def _packaging_box_for_sku(sku_doc, target_subtype):
+        for p in (sku_doc.get("packaging_items") or []):
+            if _pkg_subtype_by_id.get(p.get("component_id")) == target_subtype:
+                qps = p.get("qty_per_sku") or 0
+                pieces = int(round(1 / qps)) if qps > 0 else 0
+                return p.get("component_code") or "", pieces
+        return "", 0
+
     sku_progress = []
     for item in po["items"]:
         sd = await db.skus.find_one({"code": item["sku_code"]}, {"_id": 0})
@@ -1863,6 +1877,9 @@ async def po_status(po_id: str, _user=Depends(auth_dependency)):
         remaining_qty = max(0, item["qty"] - asm["ok"])
         short_components = [b["code"] for b in bom_avail if b["max_from_this"] < remaining_qty]
 
+        carton_code, carton_pieces = _packaging_box_for_sku(sd, "Carton")
+        cartons_packed = (pk["ok"] / carton_pieces) if carton_pieces > 0 else 0
+
         sku_progress.append({
             "sku_id": sid,
             "sku_code": item["sku_code"],
@@ -1877,6 +1894,9 @@ async def po_status(po_id: str, _user=Depends(auth_dependency)):
             "packed_ng": pk["ng"],
             "max_assemblable_now": max_now,
             "short_components": short_components,
+            "carton_code": carton_code,
+            "carton_pieces": carton_pieces,
+            "cartons_packed": cartons_packed,
         })
 
     completion = (total_packed / total_required * 100) if total_required > 0 else 0
