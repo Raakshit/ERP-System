@@ -4,7 +4,8 @@ import api from "@/lib/api";
 import { Card } from "@/components/ui/card";
 import { Progress } from "@/components/ui/progress";
 import { Input } from "@/components/ui/input";
-import { ArrowLeft, Camera, AlertTriangle, Search, ChevronDown, ChevronRight } from "lucide-react";
+import { ArrowLeft, Camera, AlertTriangle, Search, ChevronDown, ChevronRight, CheckCircle2, Undo2, Loader2 } from "lucide-react";
+import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { COMPONENT_CATEGORIES } from "@/lib/constants";
 
@@ -166,6 +167,34 @@ export default function PODetail() {
   const toggleTable = (cat) =>
     setTableVisibility((prev) => ({ ...prev, [cat]: !prev[cat] }));
 
+  const [lifecycleBusy, setLifecycleBusy] = useState(false);
+  const refreshStatus = async () => {
+    try {
+      const { data } = await api.get(`/pos/${poId}/status`);
+      setData(data);
+    } catch (e) { /* swallow */ }
+  };
+  const confirmPO = async () => {
+    setLifecycleBusy(true);
+    try {
+      await api.post(`/pos/${poId}/confirm`);
+      toast.success("PO confirmed · now counted toward MRP demand");
+      await refreshStatus();
+    } catch (e) {
+      toast.error(e.response?.data?.detail || "Confirm failed");
+    } finally { setLifecycleBusy(false); }
+  };
+  const revertPO = async () => {
+    setLifecycleBusy(true);
+    try {
+      await api.post(`/pos/${poId}/revert-to-draft`);
+      toast.success("PO reverted to draft · no longer reserves inventory");
+      await refreshStatus();
+    } catch (e) {
+      toast.error(e.response?.data?.detail || "Revert failed");
+    } finally { setLifecycleBusy(false); }
+  };
+
   useEffect(() => {
     (async () => {
       try {
@@ -208,15 +237,34 @@ export default function PODetail() {
             <div className="mono text-[10px] uppercase tracking-[0.3em] text-slate-500">
               Client · {po.client_code ? `${po.client_code} — ${po.client_name}` : (po.client_name || "—")} · Delivery {po.delivery_date || "—"}
             </div>
-            <h1 className="display text-3xl lg:text-4xl font-black tracking-tighter text-slate-900 mt-1">
-              {po.po_number}
-            </h1>
+            <div className="flex items-center gap-3 mt-1 flex-wrap">
+              <h1 className="display text-3xl lg:text-4xl font-black tracking-tighter text-slate-900">
+                {po.po_number}
+              </h1>
+              <PoStatusBadge status={po.status} />
+            </div>
           </div>
-          <Link to={`/scanner?po=${poId}`}>
-            <Button className="rounded-none bg-slate-900 hover:bg-slate-800 h-11" data-testid="po-open-scanner">
-              <Camera className="h-4 w-4 mr-2" /> Check on Scanner
-            </Button>
-          </Link>
+          <div className="flex items-center gap-2 flex-wrap">
+            {po.status === "draft" && (
+              <Button onClick={confirmPO} disabled={lifecycleBusy}
+                className="rounded-none bg-emerald-600 hover:bg-emerald-700 h-11" data-testid="po-confirm-btn">
+                {lifecycleBusy ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : <CheckCircle2 className="h-4 w-4 mr-2" />}
+                Confirm PO
+              </Button>
+            )}
+            {po.status === "confirmed" && (
+              <Button onClick={revertPO} disabled={lifecycleBusy} variant="outline"
+                className="rounded-none h-11" data-testid="po-revert-btn">
+                {lifecycleBusy ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : <Undo2 className="h-4 w-4 mr-2" />}
+                Revert to Draft
+              </Button>
+            )}
+            <Link to={`/scanner?po=${poId}`}>
+              <Button className="rounded-none bg-slate-900 hover:bg-slate-800 h-11" data-testid="po-open-scanner">
+                <Camera className="h-4 w-4 mr-2" /> Check on Scanner
+              </Button>
+            </Link>
+          </div>
         </div>
       </div>
 
@@ -819,3 +867,20 @@ function SimpleRequirementTable({ rows }) {
     </>
   );
 }
+
+function PoStatusBadge({ status }) {
+  const meta = ({
+    draft:       { label: "Draft",       cls: "bg-slate-200 text-slate-800" },
+    confirmed:   { label: "Confirmed",   cls: "bg-emerald-100 text-emerald-800 border border-emerald-300" },
+    in_progress: { label: "In Progress", cls: "bg-blue-100 text-blue-800 border border-blue-300" },
+    completed:   { label: "Completed",   cls: "bg-violet-100 text-violet-800 border border-violet-300" },
+    cancelled:   { label: "Cancelled",   cls: "bg-red-100 text-red-800 border border-red-300" },
+  })[status] || { label: status || "—", cls: "bg-slate-100 text-slate-700" };
+  return (
+    <span className={`mono text-[10px] uppercase tracking-widest px-2 py-1 font-bold ${meta.cls}`}
+      data-testid={`po-status-${status}`}>
+      {meta.label}
+    </span>
+  );
+}
+

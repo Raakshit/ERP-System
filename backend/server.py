@@ -103,6 +103,13 @@ async def on_startup():
     if res.modified_count:
         logger.info(f"Migrated {res.modified_count} production entries: final_check → assembly")
 
+    # One-time migration: legacy POs using status "open" become "confirmed" so
+    # they continue to count toward MRP demand. New POs created post-migration
+    # start as "draft" and require explicit confirmation.
+    open_res = await db.pos.update_many({"status": "open"}, {"$set": {"status": "confirmed"}})
+    if open_res.modified_count:
+        logger.info(f"Migrated {open_res.modified_count} POs: open → confirmed")
+
     # Seed default component subtypes (idempotent)
     await _seed_component_subtypes(db)
 
@@ -1805,7 +1812,7 @@ async def upload_po_excel(
             "client_code": client_code,
             "client_name": client_name or "",
             "items": po_items,
-            "status": "open",
+            "status": "draft",
             "delivery_date": delivery_date or None,
             "created_at": now_iso(),
         }
@@ -1828,6 +1835,35 @@ async def delete_po(po_id: str, _user=Depends(require_role("admin"))):
     await db.pos.delete_one({"id": po_id})
     await db.production_entries.delete_many({"po_id": po_id})
     return {"ok": True}
+
+
+# ---- PO lifecycle: draft → confirmed → in_progress → completed/cancelled ----
+# A PO must be CONFIRMED to start counting toward MRP demand / reservations.
+# Drafts are visible but ignored by the planning engine.
+
+@api.post("/pos/{po_id}/confirm")
+async def confirm_po(po_id: str, _user=Depends(require_role("admin", "supervisor"))):
+    po = await db.pos.find_one({"id": po_id}, {"_id": 0})
+    if not po:
+        raise HTTPException(status_code=404, detail="PO not found")
+    if po.get("status") not in ("draft", "open"):
+        raise HTTPException(status_code=400, detail=f"Cannot confirm PO in status '{po.get('status')}'")
+    await db.pos.update_one({"id": po_id}, {"$set": {"status": "confirmed", "confirmed_at": now_iso()}})
+    return {"id": po_id, "status": "confirmed"}
+
+
+@api.post("/pos/{po_id}/revert-to-draft")
+async def revert_po(po_id: str, _user=Depends(require_role("admin", "supervisor"))):
+    po = await db.pos.find_one({"id": po_id}, {"_id": 0})
+    if not po:
+        raise HTTPException(status_code=404, detail="PO not found")
+    if po.get("status") not in ("confirmed",):
+        raise HTTPException(status_code=400, detail="Only confirmed POs (without production yet) can be reverted")
+    has_entries = await db.production_entries.find_one({"po_id": po_id, "voided_at": None})
+    if has_entries:
+        raise HTTPException(status_code=400, detail="Cannot revert: production has already started on this PO")
+    await db.pos.update_one({"id": po_id}, {"$set": {"status": "draft"}, "$unset": {"confirmed_at": ""}})
+    return {"id": po_id, "status": "draft"}
 
 
 @api.get("/pos/{po_id}/status")
@@ -2226,8 +2262,8 @@ async def create_entry(payload: ProductionEntryCreate, user: dict = Depends(auth
     }
     await db.production_entries.insert_one(doc)
 
-    # update PO status to in_progress
-    if po.get("status") == "open":
+    # auto-advance PO status when first production entry lands
+    if po.get("status") in ("draft", "confirmed", "open"):
         await db.pos.update_one({"id": payload.po_id}, {"$set": {"status": "in_progress"}})
 
     return strip_id(doc)
@@ -2964,8 +3000,8 @@ async def create_inventory_adjustment(
     cid = payload.component_id.strip()
     store = payload.store.strip().lower()
     kind = (payload.type or "adjustment").strip().lower()
-    if store not in ("machine", "polish"):
-        raise HTTPException(status_code=400, detail="store must be 'machine' or 'polish'")
+    if store not in ("machine", "polish", "main"):
+        raise HTTPException(status_code=400, detail="store must be 'machine', 'polish', or 'main'")
     if kind not in ("receipt", "adjustment"):
         raise HTTPException(status_code=400, detail="type must be 'receipt' or 'adjustment'")
     if not cc or not cid:
@@ -3303,33 +3339,88 @@ async def component_inventory(client_code: str, _user=Depends(auth_dependency)):
 # ============================================================
 # MRP — Material Requirements Planning
 # ============================================================
-# v0 (Phase 1c — Shortages Dashboard): for every component used by an active PO,
-# compute remaining demand vs current on-hand stock and surface a shortage row
-# with the affected POs and earliest required-by date.
-#
-# Scope rules (per user decision):
-#   - Hardware components → per-client scope (each client uses unique hardware)
-#   - Non-Hardware (Assembly / Fasteners / Packaging) → GLOBAL scope (shared pool
-#     across clients — screws, boxes, labels etc. are commodity).
-#
-# Demand math: for each (component_id, scope), sum over every active PO line item
-#   remaining_skus     = max(0, po_line.qty − already_packed_for_this_PO_and_SKU)
-#   remaining_demand  += remaining_skus × bom_line.qty_per_sku
-# Already-packed is read from production_entries (voided excluded).
-#
-# On-hand math:
-#   - Hardware:  machine_store + polish_store (the existing /wip/component-inventory
-#                live math, which already nets all WIP flow and rejects).
-#   - Non-HW:    opening_machine_seed + sum(adjustments.qty)
-#                (non-HW has no production-flow tracking in this app's model.)
-#
-# Shortage = max(0, remaining_demand − on_hand_available)
+
+# ---- Global (non-HW) component inventory --------------------------------
+# Assembly / Fasteners / Packaging components share ONE global pool across
+# clients (commodity items — screws, boxes, labels…). This endpoint gives the
+# Component Inventory · Global page a per-component live balance:
+#   on_hand = opening_seed + sum(adjustments where client_code="GLOBAL")
+#           − consumed (assembly_items+fasteners_items at "assembly" stage;
+#                       packaging_items at "packing" stage)
+
+@api.get("/inventory/global-components")
+async def inventory_global_components(_user=Depends(auth_dependency)):
+    NON_HW = {"Assembly", "Fasteners", "Packaging"}
+    comps = await db.components.find({"category": {"$in": list(NON_HW)}}, {"_id": 0}).sort([("category", 1), ("code", 1)]).to_list(20000)
+    if not comps:
+        return []
+
+    # Opening seeds & adjustments — keyed by GLOBAL client_code
+    openings = await db.inventory_openings.find({"client_code": "GLOBAL"}, {"_id": 0}).to_list(20000)
+    opening_by_cid = {o["component_id"]: (o.get("opening_machine") or 0) + (o.get("opening_polish") or 0) for o in openings}
+    open_dates = {o["component_id"]: o.get("effective_date") or "" for o in openings}
+
+    adj_pipeline = [
+        {"$match": {"client_code": "GLOBAL"}},
+        {"$group": {"_id": "$component_id", "qty": {"$sum": "$qty"}}},
+    ]
+    adj_by_cid: dict[str, float] = {}
+    async for d in db.inventory_adjustments.aggregate(adj_pipeline):
+        adj_by_cid[d["_id"]] = d.get("qty", 0) or 0
+
+    # Consumption from production entries (assembly + packing stages)
+    sku_pipeline = [
+        {"$match": {"sku_id": {"$ne": None}, "stage": {"$in": ["assembly", "packing"]}, "voided_at": None}},
+        {"$group": {"_id": {"sid": "$sku_id", "stage": "$stage"}, "qty": {"$sum": {"$add": ["$qty_accepted", "$qty_rejected"]}}}},
+    ]
+    sku_totals = [d async for d in db.production_entries.aggregate(sku_pipeline)]
+    sku_ids = list({d["_id"]["sid"] for d in sku_totals})
+    skus = await db.skus.find({"id": {"$in": sku_ids}}, {"_id": 0}).to_list(10000)
+    sku_by_id = {s["id"]: s for s in skus}
+    consumed_by_cid: dict[str, float] = {}
+    for d in sku_totals:
+        sid = d["_id"]["sid"]
+        stg = d["_id"]["stage"]
+        sd = sku_by_id.get(sid)
+        if not sd:
+            continue
+        q = d.get("qty", 0) or 0
+        if stg == "assembly":
+            for bucket_key in ("assembly_items", "fasteners_items"):
+                for bom in (sd.get(bucket_key) or []):
+                    consumed_by_cid[bom["component_id"]] = consumed_by_cid.get(bom["component_id"], 0) + q * bom["qty_per_sku"]
+        elif stg == "packing":
+            for bom in (sd.get("packaging_items") or []):
+                consumed_by_cid[bom["component_id"]] = consumed_by_cid.get(bom["component_id"], 0) + q * bom["qty_per_sku"]
+
+    rows = []
+    for c in comps:
+        cid = c["id"]
+        op = opening_by_cid.get(cid, 0)
+        ad = adj_by_cid.get(cid, 0)
+        co = consumed_by_cid.get(cid, 0)
+        rows.append({
+            "component_id": cid,
+            "component_code": c["code"],
+            "component_name": c["name"],
+            "category": c.get("category", ""),
+            "subtype": c.get("subtype", ""),
+            "opening": op,
+            "adjustments": ad,
+            "consumed": co,
+            "on_hand": max(0.0, op + ad - co),
+            "effective_date": open_dates.get(cid, ""),
+        })
+    return rows
+
 
 @api.get("/mrp/shortages")
 async def mrp_shortages(_user=Depends(auth_dependency)):
-    # 1) Active POs (anything still open or in progress)
+    # Only POs that have been EXPLICITLY confirmed (or already in production)
+    # count toward MRP demand. Drafts are deliberately ignored so the planning
+    # team has a clear go/no-go gate.
     active_pos = await db.pos.find(
-        {"status": {"$nin": ["closed", "cancelled", "completed"]}},
+        {"status": {"$in": ["confirmed", "in_progress"]}},
         {"_id": 0},
     ).to_list(10000)
 
@@ -3445,6 +3536,7 @@ async def mrp_shortages(_user=Depends(auth_dependency)):
     ]
     adj_machine_by_key: dict[tuple, float] = {}
     adj_polish_by_key: dict[tuple, float] = {}
+    adj_main_by_key: dict[tuple, float] = {}
     async for d in db.inventory_adjustments.aggregate(adj_pipeline):
         cc = d["_id"].get("cc")
         cid = d["_id"].get("cid")
@@ -3455,6 +3547,8 @@ async def mrp_shortages(_user=Depends(auth_dependency)):
             adj_machine_by_key[(cc, cid)] = d["qty"]
         elif store == "polish":
             adj_polish_by_key[(cc, cid)] = d["qty"]
+        elif store == "main":
+            adj_main_by_key[(cc, cid)] = d["qty"]
 
     # ---- NON-HARDWARE (GLOBAL) ----
     # No production-flow tracking — on_hand = sum(opening across all clients) + sum(adjustments across all clients).
@@ -3518,12 +3612,17 @@ async def mrp_shortages(_user=Depends(auth_dependency)):
             on_hand = machine_store + polish_store
             on_hand_detail = {"machine_store": machine_store, "polish_store": polish_store}
         else:
-            # Non-HW: opening + adjustments (across all clients) − consumption
-            opn_total = sum((o.get("opening_machine", 0) or 0) for k, o in openings_by_key.items() if k[1] == cid)
-            adj_total = sum(adj_machine_by_key.get((cc_cid_pair[0], cid), 0)
-                            + adj_polish_by_key.get((cc_cid_pair[0], cid), 0)
-                            for cc_cid_pair in {(k[0], cid) for k in adj_machine_by_key.keys() if k[1] == cid}
-                                                | {(k[0], cid) for k in adj_polish_by_key.keys() if k[1] == cid})
+            # Non-HW: opening + adjustments from the GLOBAL-sentinel inventory rows
+            opn_global = openings_by_key.get(("GLOBAL", cid), {})
+            opn_total = (opn_global.get("opening_machine") or 0) + (opn_global.get("opening_polish") or 0)
+            # All non-HW adjustments are stored with client_code="GLOBAL"; collect every store bucket
+            adj_total = sum(
+                q for (cc, kcid), q in (
+                    list(adj_machine_by_key.items())
+                    + list(adj_polish_by_key.items())
+                    + list(adj_main_by_key.items())
+                ) if cc == "GLOBAL" and kcid == cid
+            )
             consumed = consumed_nonhw.get(cid, 0) or 0
             on_hand = max(0.0, opn_total + adj_total - consumed)
             on_hand_detail = {"opening_seeded": opn_total, "adjustments": adj_total, "consumed": consumed}

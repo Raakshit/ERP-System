@@ -25,6 +25,7 @@ import {
   History,
   AlertTriangle,
   Table2,
+  Globe,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 
@@ -59,6 +60,7 @@ const NAV_SECTIONS = [
       { to: "/wip/packing",         label: "Packing",           icon: Package2,      roles: ["admin", "supervisor", "manager", "checker"] },
       { to: "/wip/component-life",  label: "Component Life",    icon: History,       roles: ["admin", "supervisor", "manager"] },
       { to: "/wip/component-inventory", label: "Component Inventory", icon: Boxes,    roles: ["admin", "supervisor", "manager"] },
+      { to: "/inventory/global", label: "Global Inventory", icon: Globe,    roles: ["admin", "supervisor", "manager"] },
     ],
   },
   {

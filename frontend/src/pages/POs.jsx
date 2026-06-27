@@ -86,13 +86,16 @@ export default function POs() {
 
   const statusBadge = (s) => {
     const map = {
+      draft: "bg-slate-200 text-slate-800",
+      confirmed: "bg-emerald-100 text-emerald-800",
       open: "bg-slate-100 text-slate-700",
       in_progress: "bg-blue-100 text-blue-700",
-      completed: "bg-emerald-100 text-emerald-700",
+      completed: "bg-violet-100 text-violet-800",
+      cancelled: "bg-red-100 text-red-700",
     };
     return (
-      <span className={`mono text-[10px] uppercase tracking-widest px-2 py-1 ${map[s] || map.open}`}>
-        {s.replace("_", " ")}
+      <span className={`mono text-[10px] uppercase tracking-widest px-2 py-1 font-bold ${map[s] || map.draft}`}>
+        {(s || "—").replace("_", " ")}
       </span>
     );
   };
