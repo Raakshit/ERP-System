@@ -568,8 +568,10 @@ export default function Components() {
           </DialogHeader>
           <div className="space-y-3">
             <div className="bg-slate-50 border border-slate-200 p-3 text-xs text-slate-700 mono leading-relaxed">
-              4-tab workbook: <span className="font-bold">Hardware · Assembly · Fasteners · Packaging</span><br />
-              Subtype required on the non-Hardware tabs. Extra columns become free-form attributes. Training photos must be uploaded individually after import.
+              <div className="font-bold mb-1">Minimal 4-tab workbook — only identification fields:</div>
+              <div>• <span className="font-bold">Hardware</span> · Code · Name</div>
+              <div>• <span className="font-bold">Assembly · Fasteners · Packaging</span> · Code · Name · Subtype</div>
+              <div className="mt-2 text-slate-600">All other details (description, material, weight, dimensions, subtype-specific attributes, photos) are filled in via the app's UI after import.</div>
             </div>
             <div>
               <Label className="mono text-[10px] uppercase tracking-widest mb-2 block">Upload Mode</Label>

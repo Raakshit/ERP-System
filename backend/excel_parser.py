@@ -631,63 +631,69 @@ def parse_component_excel(file_bytes: bytes) -> List[dict]:
 
 
 def build_component_sample_template() -> bytes:
-    """4-tab Component Master workbook: Hardware · Assembly · Fasteners · Packaging."""
+    """Minimal 4-tab Component Master workbook: Hardware · Assembly · Fasteners · Packaging.
+
+    Only Code + Name (+ Subtype on non-Hardware tabs) — all other fields (description,
+    material, weight, dimensions, attributes) are filled in via the app's UI.
+    """
     wb = openpyxl.Workbook()
 
     # ─── Tab 1: Hardware (no subtype column) ───
     ws1 = wb.active
     ws1.title = "Hardware"
-    ws1.append(["Code", "Name", "Description", "Material", "Weight (kg)", "Length (mm)", "Width (mm)", "Height (mm)"])
-    ws1.append(["CMP-PLT-DH", "Door Handle Plate", "Cast brass plate", "Brass", 0.250, 150, 40, 6])
-    ws1.append(["CMP-LVR-CP", "Cabinet Pull Lever", "Forged brass lever", "Brass", 0.080, 100, 18, 18])
-    ws1.append(["CMP-KNB-RD", "Round Knob 30mm", "Solid brass round knob", "Brass", 0.060, 30, 30, 28])
-    for i, w in enumerate([18, 26, 32, 14, 12, 12, 12, 12], start=1):
+    ws1.append(["Code", "Name"])
+    ws1.append(["CMP-PLT-DH", "Door Handle Plate"])
+    ws1.append(["CMP-LVR-CP", "Cabinet Pull Lever"])
+    ws1.append(["CMP-KNB-RD", "Round Knob 30mm"])
+    for i, w in enumerate([22, 32], start=1):
         ws1.column_dimensions[openpyxl.utils.get_column_letter(i)].width = w
 
-    # ─── Tab 2: Assembly (with Subtype column + free-form attribute columns) ───
+    # ─── Tab 2: Assembly (with Subtype column) ───
     ws2 = wb.create_sheet("Assembly")
-    ws2.append(["Code", "Name", "Subtype", "Description", "Material", "Weight (kg)", "Length (mm)", "Width (mm)", "Height (mm)"])
-    ws2.append(["CMP-WSR-12", "Washer 12mm", "Washer", "Flat washer 12mm ID", "Stainless Steel", 0.004, 0, 0, 1.5])
-    ws2.append(["CMP-SPRG-S", "Spring Small", "Spring", "Compression spring 10mm OD", "Spring Steel", 0.003, 25, 0, 0])
-    ws2.append(["CMP-CLIP-M", "Circlip Medium", "Circlip", "External circlip 8mm shaft", "Steel", 0.001, 0, 0, 0])
-    for i, w in enumerate([18, 26, 16, 32, 14, 12, 12, 12, 12], start=1):
+    ws2.append(["Code", "Name", "Subtype"])
+    ws2.append(["CMP-WSR-12", "Washer 12mm", "Washer"])
+    ws2.append(["CMP-SPRG-S", "Spring Small", "Spring"])
+    ws2.append(["CMP-CLIP-M", "Circlip Medium", "Circlip"])
+    for i, w in enumerate([22, 32, 18], start=1):
         ws2.column_dimensions[openpyxl.utils.get_column_letter(i)].width = w
 
     # ─── Tab 3: Fasteners (with Subtype column) ───
     ws3 = wb.create_sheet("Fasteners")
-    ws3.append(["Code", "Name", "Subtype", "Description", "Material", "Weight (kg)", "Length (mm)", "Width (mm)", "Height (mm)"])
-    ws3.append(["CMP-SCR-PH-4x20", "Phillips Screw 4x20", "Wood Screw", "Phillips head wood screw", "Brass-plated Steel", 0.002, 20, 4, 0])
-    ws3.append(["CMP-BOLT-M6-25", "Bolt M6×25", "Machine Bolt", "Hex bolt M6 × 25mm", "Stainless Steel", 0.008, 25, 6, 0])
-    ws3.append(["CMP-NUT-M6", "Nut M6", "Hex Nut", "Hex nut M6", "Stainless Steel", 0.002, 0, 10, 5])
-    for i, w in enumerate([18, 26, 16, 32, 16, 12, 12, 12, 12], start=1):
+    ws3.append(["Code", "Name", "Subtype"])
+    ws3.append(["CMP-SCR-PH-4x20", "Phillips Screw 4x20", "Wood Screw"])
+    ws3.append(["CMP-BOLT-M6-25", "Bolt M6×25", "Hex Bolt"])
+    ws3.append(["CMP-NUT-M6", "Nut M6", "Hex Nut"])
+    for i, w in enumerate([22, 32, 18], start=1):
         ws3.column_dimensions[openpyxl.utils.get_column_letter(i)].width = w
 
-    # ─── Tab 4: Packaging (with Subtype column + extra Dimensions attribute) ───
+    # ─── Tab 4: Packaging (with Subtype column) ───
     ws4 = wb.create_sheet("Packaging")
-    ws4.append(["Code", "Name", "Subtype", "Description", "Material", "Weight (kg)", "Length (mm)", "Width (mm)", "Height (mm)", "Dimensions"])
-    ws4.append(["PKG-HMBAG-S", "HM Bag Small", "HM Bag", "Heat-sealed bag for small fittings", "HDPE", 0.005, 150, 200, 0, "15×20 cm"])
-    ws4.append(["PKG-LDPB-M", "LD Polybag Medium", "LD Polybag", "Clear LDPE polybag", "LDPE", 0.008, 200, 300, 0, "20×30 cm"])
-    ws4.append(["PKG-INBOX-DH", "Inner Box — Door Handle", "Inner Box", "Single-piece inner carton", "Corrugated Board", 0.080, 300, 100, 50, "30×10×5 cm"])
-    ws4.append(["PKG-CTN-20", "Master Carton — 20pc", "Carton", "Holds 20 inner boxes", "5-ply Corrugated", 0.850, 600, 400, 300, "60×40×30 cm"])
-    ws4.append(["PKG-BWRAP", "Bubble Wrap Roll", "Bubble Wrap", "Cut to wrap individual pieces", "PE", 0, 0, 0, 0, "—"])
-    for i, w in enumerate([18, 26, 16, 32, 18, 12, 12, 12, 12, 16], start=1):
+    ws4.append(["Code", "Name", "Subtype"])
+    ws4.append(["PKG-HMBAG-S", "HM Bag Small", "HM Bag"])
+    ws4.append(["PKG-LDPB-M", "LD Polybag Medium", "LD Polybag"])
+    ws4.append(["PKG-INBOX-DH", "Inner Box — Door Handle", "Inner Box"])
+    ws4.append(["PKG-CTN-20", "Master Carton — 20pc", "Carton"])
+    for i, w in enumerate([22, 32, 18], start=1):
         ws4.column_dimensions[openpyxl.utils.get_column_letter(i)].width = w
 
     # ─── Tab 5: Instructions ───
     note_ws = wb.create_sheet("Instructions")
     instructions = [
+        ["MINIMAL TEMPLATE — only essential identification fields here. All other details (description, material, weight, dimensions, subtype-specific attributes, photos) are filled in via the app's Component Master UI after import."],
+        [""],
         ["This workbook has 4 data tabs — one per Component Category."],
         [""],
-        ["TAB 1 — Hardware:   primary forged/cast/machined items. No subtype required."],
-        ["TAB 2 — Assembly:   sub-assembly parts (Washers, Springs, Circlips, etc.). Subtype is REQUIRED."],
-        ["TAB 3 — Fasteners:  screws / bolts / nuts. Subtype is REQUIRED (Wood Screw, Machine Bolt, …)."],
-        ["TAB 4 — Packaging:  HM Bag, LD Polybag, Inner Box, Carton, etc. Subtype is REQUIRED."],
+        ["TAB 1 — Hardware:   Code · Name. (no subtype required)"],
+        ["TAB 2 — Assembly:   Code · Name · Subtype. (Subtype REQUIRED — e.g. Washer / Spring / Circlip)"],
+        ["TAB 3 — Fasteners:  Code · Name · Subtype. (Subtype REQUIRED — e.g. Wood Screw / Hex Bolt / Hex Nut)"],
+        ["TAB 4 — Packaging:  Code · Name · Subtype. (Subtype REQUIRED — e.g. HM Bag / LD Polybag / Carton)"],
         [""],
         ["For Assembly / Fasteners / Packaging the Subtype MUST already exist in Component Master → Manage Subtypes for that category."],
-        ["Any extra column you add (beyond the standard ones) will be stored as a free-form attribute on the component — useful for subtype-specific fields like Thread, Size, GSM, Pitch, etc."],
         [""],
-        ["MERGE BEHAVIOUR: Each row is matched by Code. New codes are CREATED, existing codes are MERGED — empty cells are PRESERVED (do not overwrite existing values). Same applies to attribute columns."],
-        ["Photos cannot be uploaded via Excel — add training photos individually from the Components page after import."],
+        ["MERGE MODE: New codes are CREATED, existing codes are MERGED — empty cells are PRESERVED (do not overwrite existing values)."],
+        ["REPLACE MODE: File content fully overwrites each matched component — leaves only the fields in this file populated, blanks wipe other values, attributes are replaced entirely."],
+        [""],
+        ["After import, open each component card in the app to fill in: Description, Material, Weight (kg), Length / Width / Height (mm), subtype-specific attributes, and photos."],
     ]
     for row in instructions:
         note_ws.append(row)
