@@ -429,7 +429,6 @@ function SkuProgressCard({ skuRows }) {
         [s.sku_code, s.sku_name, s.finish].some((v) => (v || "").toString().toLowerCase().includes(q))
       )
     : skuRows;
-  const starvedCount = skuRows.filter((s) => s.starved).length;
   return (
     <Card className="rounded-none border-slate-200 overflow-hidden">
       <div className="px-4 py-3 border-b border-slate-200 bg-slate-50">
@@ -445,12 +444,6 @@ function SkuProgressCard({ skuRows }) {
             <div className="mono text-[10px] uppercase tracking-[0.2em] text-slate-500 mt-1">
               Tracked per SKU once finish is applied
             </div>
-            {starvedCount > 0 && (
-              <div className="mt-2 mono text-[10px] uppercase tracking-widest text-red-700 flex items-center gap-1.5" data-testid="starved-banner">
-                <AlertTriangle className="h-3 w-3" strokeWidth={2.5} />
-                {starvedCount} SKU{starvedCount !== 1 ? "s" : ""} STARVED · waiting on finished components
-              </div>
-            )}
           </div>
           <SkuSearchBar
             testid="sku-progress-search"
@@ -498,21 +491,16 @@ function SkuProgressCard({ skuRows }) {
               const fcPct = s.qty > 0 ? Math.min(100, ((s.finalChecked || 0) / s.qty) * 100) : 0;
               const pPct = s.qty > 0 ? Math.min(100, (s.packed / s.qty) * 100) : 0;
               const fullyAssembled = s.assembled >= s.qty;
-              const rowBg = s.starved
-                ? "bg-red-50/60 border-l-4 border-red-500"
-                : (i % 2 ? "bg-slate-50/40" : "");
+              const rowBg = i % 2 ? "bg-slate-50/40" : "";
               return (
                 <tr key={i} className={`border-b border-slate-100 ${rowBg}`} data-testid={`sku-row-${s.sku_code}`}>
                   <td className="px-3 py-2">
                     <div className="flex items-center gap-2">
                       <div className="mono font-bold text-slate-800">{s.sku_code}</div>
-                      {s.starved && (
-                        <span className="mono text-[9px] uppercase tracking-widest px-1.5 py-0.5 bg-red-600 text-white font-bold">STARVED</span>
-                      )}
-                      {!s.starved && !fullyAssembled && s.readyToAssemble > 0 && (
+                      {!fullyAssembled && s.readyToAssemble > 0 && (
                         <span className="mono text-[9px] uppercase tracking-widest px-1.5 py-0.5 bg-emerald-600 text-white font-bold">+{s.readyToAssemble} READY</span>
                       )}
-                      {!s.starved && !fullyAssembled && s.readyToAssemble === 0 && !s.hasActivity && (
+                      {!fullyAssembled && s.readyToAssemble === 0 && !s.hasActivity && (
                         <span className="mono text-[9px] uppercase tracking-widest px-1.5 py-0.5 bg-slate-200 text-slate-600 font-bold">PENDING</span>
                       )}
                       {fullyAssembled && (
@@ -520,18 +508,6 @@ function SkuProgressCard({ skuRows }) {
                       )}
                     </div>
                     <div className="text-[10px] text-slate-500">{s.sku_name}</div>
-                    {s.starved && s.bottleneck && (
-                      <div className="mono text-[10px] text-red-700 mt-1 flex items-center gap-1" data-testid={`bottleneck-${s.sku_code}`}>
-                        <AlertTriangle className="h-3 w-3" strokeWidth={2.5} />
-                        Waiting: <span className="font-bold">{s.bottleneck.code}</span> ({s.bottleneck.accepted} finished, needs {s.bottleneck.qty_per_sku}/SKU)
-                      </div>
-                    )}
-                    {s.capped && s.bottleneck && (
-                      <div className="mono text-[10px] text-amber-700 mt-1 flex items-center gap-1" data-testid={`cap-${s.sku_code}`}>
-                        <AlertTriangle className="h-3 w-3" strokeWidth={2.5} />
-                        Capped by <span className="font-bold">{s.bottleneck.code}</span> ({s.bottleneck.accepted} finished ÷ {s.bottleneck.qty_per_sku}/SKU = {s.bottleneck.ready} sets)
-                      </div>
-                    )}
                   </td>
                   <td className="px-3 py-2 mono text-[11px] text-slate-700">{s.finish || "—"}</td>
                   <td className="px-3 py-2 text-right mono tabular-nums font-bold">{s.qty}</td>
@@ -545,7 +521,7 @@ function SkuProgressCard({ skuRows }) {
                   <td className="px-2 py-2 text-right mono tabular-nums text-emerald-700 border-l border-slate-200">
                     <div className="font-bold">{s.finalChecked || 0}</div>
                     <div className="h-1 bg-slate-200 mt-1 overflow-hidden">
-                      <div className="h-full bg-rose-500" style={{ width: `${fcPct}%` }} />
+                      <div className="h-full bg-emerald-500" style={{ width: `${fcPct}%` }} />
                     </div>
                   </td>
                   <td className="px-2 py-2 text-right mono tabular-nums text-red-700">{s.finalCheckNG || "·"}</td>
