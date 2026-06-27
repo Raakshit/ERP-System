@@ -96,6 +96,13 @@ async def on_startup():
     # One-time data migration: rename weight_grams → weight_kg (÷1000), net_weight_grams → net_weight_kg (÷1000)
     await _migrate_weight_units(db)
 
+    # Migration: rename legacy production stage key `final_check` → `assembly`
+    res = await db.production_entries.update_many(
+        {"stage": "final_check"}, {"$set": {"stage": "assembly"}}
+    )
+    if res.modified_count:
+        logger.info(f"Migrated {res.modified_count} production entries: final_check → assembly")
+
     # Seed default component subtypes (idempotent)
     await _seed_component_subtypes(db)
 

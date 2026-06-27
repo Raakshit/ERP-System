@@ -221,17 +221,19 @@ PRODUCTION_STAGES = [
     "machining_check",
     "polishing_check",
     "finishing_check",
-    "final_check",
+    "assembly",
     "packing",
+    "final_checking",
 ]
 
 STAGE_LABELS = {
-    "forging_check": "Forging Check",
-    "machining_check": "Machining Check",
-    "polishing_check": "Polishing Check",
-    "finishing_check": "Finishing Check",
-    "final_check": "Final Check (Assembly)",
+    "forging_check": "Forging / Casting",
+    "machining_check": "Machining",
+    "polishing_check": "Polishing",
+    "finishing_check": "Finishing",
+    "assembly": "Assembly",
     "packing": "Packing",
+    "final_checking": "Final Checking",
 }
 
 

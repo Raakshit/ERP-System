@@ -9,12 +9,13 @@ import { Button } from "@/components/ui/button";
 import { COMPONENT_CATEGORIES } from "@/lib/constants";
 
 const STAGES = [
-  { key: "forging_check", label: "Forging" },
+  { key: "forging_check", label: "Forging / Casting" },
   { key: "machining_check", label: "Machining" },
   { key: "polishing_check", label: "Polishing" },
   { key: "finishing_check", label: "Finishing" },
-  { key: "final_check", label: "Assembly" },
+  { key: "assembly", label: "Assembly" },
   { key: "packing", label: "Packing" },
+  { key: "final_checking", label: "Final Checking" },
 ];
 
 // Bulk stages (aggregated across SKUs by component)
@@ -106,13 +107,13 @@ function perSkuProgress(breakdown, poItems) {
     let hasActivity = false;
     for (const r of rows) {
       const qps = r.qty_per_sku || 1;
-      const a = Math.floor(r.stages.final_check.accepted / qps);
+      const a = Math.floor(r.stages.assembly.accepted / qps);
       const p = Math.floor(r.stages.packing.accepted / qps);
       const ready = Math.floor(r.stages.finishing_check.accepted / qps);
       assembled = Math.min(assembled, a);
       packed = Math.min(packed, p);
       readyMin = Math.min(readyMin, ready);
-      assemblyNG += r.stages.final_check.rejected;
+      assemblyNG += r.stages.assembly.rejected;
       packingNG += r.stages.packing.rejected;
       for (const stage of Object.keys(r.stages)) {
         if (r.stages[stage].accepted > 0 || r.stages[stage].rejected > 0) hasActivity = true;

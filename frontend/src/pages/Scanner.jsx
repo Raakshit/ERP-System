@@ -8,12 +8,13 @@ import {
 import { toast } from "sonner";
 
 const STAGES = [
-  { key: "forging_check", label: "Forging" },
+  { key: "forging_check", label: "Forging / Casting" },
   { key: "machining_check", label: "Machining" },
   { key: "polishing_check", label: "Polishing" },
   { key: "finishing_check", label: "Finishing" },
-  { key: "final_check", label: "Final (Assembly)" },
+  { key: "assembly", label: "Assembly" },
   { key: "packing", label: "Packing" },
+  { key: "final_checking", label: "Final Checking" },
 ];
 
 // Steps: setup -> capture -> identify -> quantity -> done

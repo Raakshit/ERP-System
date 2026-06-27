@@ -15,6 +15,13 @@ import {
   Factory,
   ChevronDown,
   ChevronRight,
+  Flame,
+  Cog,
+  Sparkles,
+  Brush,
+  Boxes,
+  Package2,
+  ClipboardCheck,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 
@@ -34,6 +41,18 @@ const NAV_SECTIONS = [
       { to: "/components", label: "Components", icon: Wrench, roles: ["admin", "supervisor", "manager"] },
       { to: "/bom-templates", label: "BOM Templates", icon: Layers, roles: ["admin", "supervisor", "manager"] },
       { to: "/finishes", label: "Finishes", icon: Palette, roles: ["admin", "supervisor", "manager"] },
+    ],
+  },
+  {
+    label: "Production WIP",
+    items: [
+      { to: "/wip/forging",         label: "Forging / Casting", icon: Flame,         roles: ["admin", "supervisor", "manager", "checker"] },
+      { to: "/wip/machining",       label: "Machining",         icon: Cog,           roles: ["admin", "supervisor", "manager", "checker"] },
+      { to: "/wip/polishing",       label: "Polishing",         icon: Sparkles,      roles: ["admin", "supervisor", "manager", "checker"] },
+      { to: "/wip/finishing",       label: "Finishing",         icon: Brush,         roles: ["admin", "supervisor", "manager", "checker"] },
+      { to: "/wip/assembly",        label: "Assembly",          icon: Boxes,         roles: ["admin", "supervisor", "manager", "checker"] },
+      { to: "/wip/packing",         label: "Packing",           icon: Package2,      roles: ["admin", "supervisor", "manager", "checker"] },
+      { to: "/wip/final-checking",  label: "Final Checking",    icon: ClipboardCheck, roles: ["admin", "supervisor", "manager", "checker"] },
     ],
   },
   {
