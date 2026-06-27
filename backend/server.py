@@ -3351,7 +3351,10 @@ async def mrp_shortages(_user=Depends(auth_dependency)):
         packed_map[(d["_id"].get("po"), d["_id"].get("sku"))] = d["qty"]
 
     BUCKETS = [
-        ("bom",             "Hardware"),
+        # Hardware bucket intentionally excluded — Hardware components have their
+        # own dedicated WIP + per-client store tracking on the Component Inventory
+        # page, so they were noisy here. MRP shortages focuses on purchased items
+        # (Assembly / Fasteners / Packaging) where there's no WIP flow.
         ("assembly_items",  "Assembly"),
         ("fasteners_items", "Fasteners"),
         ("packaging_items", "Packaging"),
