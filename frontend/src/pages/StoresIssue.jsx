@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
-  PackageMinus, Loader2, Search, FileDown,
+  PackageMinus, Loader2, FileDown,
 } from "lucide-react";
 import { toast } from "sonner";
 import { useAuth } from "@/context/AuthContext";
@@ -44,7 +44,10 @@ export default function StoresIssue() {
 
   // register filters
   const [range, setRange] = useState({ start: todayISO(), end: todayISO() });
-  const [filterPerson, setFilterPerson] = useState("");
+  const [filterClient, setFilterClient] = useState("");
+  const [filterPO, setFilterPO] = useState("");
+  const [filterCategory, setFilterCategory] = useState("");
+  const [filterSubtype, setFilterSubtype] = useState("");
   const [includeProd, setIncludeProd] = useState(true);
 
   const load = async () => {
@@ -136,10 +139,39 @@ export default function StoresIssue() {
 
   const filteredRows = useMemo(() => {
     if (!data?.rows) return [];
-    if (!filterPerson) return data.rows;
-    const q = filterPerson.trim().toLowerCase();
-    return data.rows.filter((r) => (r.issued_to || "").toLowerCase().includes(q));
-  }, [data, filterPerson]);
+    const compById = {};
+    components.forEach((c) => { compById[c.id] = c; });
+    return data.rows.filter((r) => {
+      if (filterClient && r.client_for_code !== filterClient) return false;
+      if (filterPO) {
+        const want = filterPO.toLowerCase();
+        if (!(r.po_number || "").toLowerCase().includes(want)) return false;
+      }
+      if (filterCategory || filterSubtype) {
+        const c = compById[r.component_id];
+        if (!c) return false;
+        if (filterCategory && c.category !== filterCategory) return false;
+        if (filterSubtype && filterSubtype !== "(all)") {
+          const s = (c.subtype || "").trim();
+          if (filterSubtype === "(no subtype)" ? s !== "" : s !== filterSubtype) return false;
+        }
+      }
+      return true;
+    });
+  }, [data, components, filterClient, filterPO, filterCategory, filterSubtype]);
+
+  // Subtypes available within the filter category
+  const filterSubtypes = useMemo(() => {
+    if (!filterCategory) return ["(all)"];
+    const set = new Set(
+      components
+        .filter((c) => c.category === filterCategory)
+        .map((c) => (c.subtype || "").trim())
+    );
+    const present = Array.from(set);
+    const named = present.filter(Boolean).sort();
+    return ["(all)", ...named, ...(present.includes("") ? ["(no subtype)"] : [])];
+  }, [components, filterCategory]);
 
   const openPrint = async () => {
     try {
@@ -356,21 +388,64 @@ export default function StoresIssue() {
               {includeProd ? "✓ " : ""}Include production
             </button>
           </div>
-          <div className="relative w-72">
-            <Search className="h-3.5 w-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400" />
-            <Input data-testid="register-search-person" placeholder="Filter by person / dept…" value={filterPerson} onChange={(e) => setFilterPerson(e.target.value)} className="rounded-none pl-8 h-8 text-xs" />
-          </div>
         </div>
 
-        {/* KPIs */}
-        {data && (
-          <div className="grid grid-cols-2 md:grid-cols-4 border-b border-slate-200">
-            <Kpi label="Total Issues" value={data.totals.rows} />
-            <Kpi label="Total Pieces" value={Math.round(data.totals.qty).toLocaleString()} />
-            <Kpi label="Manual" value={data.totals.manual} accent="text-blue-700" />
-            <Kpi label="Production-driven" value={data.totals.production} accent="text-emerald-700" />
+        {/* Secondary filter bar */}
+        <div className="px-4 py-3 border-b border-slate-200 bg-white flex items-center gap-3 flex-wrap">
+          <span className="mono text-[10px] uppercase tracking-widest text-slate-500">Filter by</span>
+          <select
+            value={filterClient}
+            onChange={(e) => { setFilterClient(e.target.value); setFilterPO(""); }}
+            className="h-8 border border-slate-300 px-2 text-xs bg-white rounded-none mono"
+            data-testid="filter-client"
+          >
+            <option value="">All clients</option>
+            {clients.map((cl) => <option key={cl.id} value={cl.code}>{cl.code} · {cl.name}</option>)}
+          </select>
+          <select
+            value={filterPO}
+            onChange={(e) => setFilterPO(e.target.value)}
+            className="h-8 border border-slate-300 px-2 text-xs bg-white rounded-none mono"
+            data-testid="filter-po"
+          >
+            <option value="">All POs</option>
+            {(filterClient ? pos.filter((p) => p.client_code === filterClient) : pos)
+              .slice().sort((a, b) => (b.po_number || "").localeCompare(a.po_number || ""))
+              .map((p) => <option key={p.id} value={p.po_number}>{p.po_number}</option>)}
+          </select>
+          <div className="flex border border-slate-300">
+            <button
+              onClick={() => { setFilterCategory(""); setFilterSubtype(""); }}
+              className={`px-3 h-8 mono text-[10px] uppercase tracking-widest ${filterCategory === "" ? "bg-slate-900 text-white font-bold" : "bg-white text-slate-600 hover:bg-slate-50"}`}
+              data-testid="filter-cat-all"
+            >All cats</button>
+            {CATEGORIES.map((c) => (
+              <button
+                key={c}
+                onClick={() => { setFilterCategory(c); setFilterSubtype(""); }}
+                className={`px-3 h-8 mono text-[10px] uppercase tracking-widest border-l border-slate-300 ${filterCategory === c ? "bg-slate-900 text-white font-bold" : "bg-white text-slate-600 hover:bg-slate-50"}`}
+                data-testid={`filter-cat-${c}`}
+              >{c}</button>
+            ))}
           </div>
-        )}
+          {filterCategory && (
+            <select
+              value={filterSubtype || "(all)"}
+              onChange={(e) => setFilterSubtype(e.target.value === "(all)" ? "" : e.target.value)}
+              className="h-8 border border-slate-300 px-2 text-xs bg-white rounded-none mono"
+              data-testid="filter-subtype"
+            >
+              {filterSubtypes.map((s) => <option key={s} value={s}>{s}</option>)}
+            </select>
+          )}
+          {(filterClient || filterPO || filterCategory || filterSubtype) && (
+            <button
+              onClick={() => { setFilterClient(""); setFilterPO(""); setFilterCategory(""); setFilterSubtype(""); }}
+              className="mono text-[10px] uppercase tracking-widest text-slate-500 hover:text-red-600 ml-auto"
+              data-testid="filter-clear"
+            >✕ Clear filters</button>
+          )}
+        </div>
 
         {/* Combined log */}
         {loading ? (
@@ -424,15 +499,6 @@ export default function StoresIssue() {
       </Card>
 
       {/* Component picker */}
-    </div>
-  );
-}
-
-function Kpi({ label, value, accent = "text-slate-900" }) {
-  return (
-    <div className="px-4 py-3 border-r border-slate-200 last:border-r-0">
-      <div className="mono text-[10px] uppercase tracking-[0.2em] text-slate-500">{label}</div>
-      <div className={`display text-2xl font-black tracking-tighter tabular-nums mt-1 ${accent}`}>{value}</div>
     </div>
   );
 }
