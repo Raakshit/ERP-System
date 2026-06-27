@@ -104,69 +104,46 @@ function groupByComponent(rows, skuFinish) {
 }
 
 /**
- * Per-SKU Assembly + Packing progress + starvation analysis.
- * - `assembled` / `packed`: how many complete SKU sets have been processed
- * - `readyToAssemble`: how many SKU sets could still be assembled with currently
- *   finished components (i.e. floor(finishing_accepted / qty_per_sku), minus what's
- *   already assembled, taken as MIN across all BOM components)
- * - `starved`: SKU has unfinished qty but ZERO additional sets can be built right
- *   now — at least one component (the `bottleneck`) is missing finished stock.
+ * Per-SKU Assembly + Final-Checking + Packing progress, sourced directly from the
+ * backend `sku_progress[]` payload — same data the dedicated entry pages use
+ * (Assembly / Final Checking / Packing summary endpoints).
+ *
+ * Fallback to per-SKU breakdown rows is no longer needed because hardware entries
+ * are bulk-per-component (sku_code="*") in the breakdown.
  */
-function perSkuProgress(breakdown, poItems) {
+function perSkuProgress(skuProgress, poItems) {
+  const byCode = new Map((skuProgress || []).map((s) => [s.sku_code, s]));
   return poItems.map((it) => {
-    const rows = breakdown.filter((b) => b.sku_code === it.sku_code);
-    if (rows.length === 0) {
+    const sp = byCode.get(it.sku_code);
+    if (!sp) {
       return {
         ...it, assembled: 0, finalChecked: 0, packed: 0,
         assemblyNG: 0, finalCheckNG: 0, packingNG: 0,
-        readyToAssemble: 0, starved: false, bottleneck: null, noBom: true,
+        readyToAssemble: 0, starved: false, capped: false, bottleneck: null,
+        remaining: it.qty, hasActivity: false, noBom: true,
       };
     }
-    let assembled = Infinity, finalChecked = Infinity, packed = Infinity, readyMin = Infinity;
-    let assemblyNG = 0, finalCheckNG = 0, packingNG = 0;
-    let bottleneck = null;
-    let bottleneckReady = Infinity; // smallest ready value found
-    let hasActivity = false;
-    for (const r of rows) {
-      const qps = r.qty_per_sku || 1;
-      const a = Math.floor(r.stages.assembly.accepted / qps);
-      const fc = Math.floor((r.stages.final_checking?.accepted || 0) / qps);
-      const p = Math.floor(r.stages.packing.accepted / qps);
-      const ready = Math.floor(r.stages.finishing_check.accepted / qps);
-      assembled = Math.min(assembled, a);
-      finalChecked = Math.min(finalChecked, fc);
-      packed = Math.min(packed, p);
-      readyMin = Math.min(readyMin, ready);
-      assemblyNG += r.stages.assembly.rejected;
-      finalCheckNG += r.stages.final_checking?.rejected || 0;
-      packingNG += r.stages.packing.rejected;
-      for (const stage of Object.keys(r.stages)) {
-        if (r.stages[stage].accepted > 0 || r.stages[stage].rejected > 0) hasActivity = true;
-      }
-      // Track the component with the lowest assemblable capacity (the cap)
-      if (ready < bottleneckReady) {
-        bottleneckReady = ready;
-        bottleneck = {
-          code: r.component_code,
-          name: r.component_name,
-          ready,
-          accepted: r.stages.finishing_check.accepted,
-          qty_per_sku: qps,
-          required: r.required,
-        };
-      }
-    }
-    if (assembled === Infinity) assembled = 0;
-    if (finalChecked === Infinity) finalChecked = 0;
-    if (packed === Infinity) packed = 0;
-    if (readyMin === Infinity) readyMin = 0;
-    const readyToAssemble = Math.max(0, readyMin - assembled);
+    const assembled = sp.assembled_ok || 0;
+    const finalChecked = sp.final_checked_ok || 0;
+    const packed = sp.packed_ok || 0;
     const remaining = Math.max(0, it.qty - assembled);
-    const starved = remaining > 0 && readyToAssemble === 0 && hasActivity;
-    // Capped = ready capacity exists but can't reach full SKU qty because of bottleneck
-    const capped = !starved && readyToAssemble > 0 && (readyMin + assembled) < it.qty;
+    // `max_assemblable_now` is the live ceiling computed by the backend
+    // (min of available_in_finish / qty_per_sku across all BOM components).
+    const maxNow = sp.max_assemblable_now || 0;
+    const readyToAssemble = Math.max(0, maxNow);
+    const hasActivity = assembled + finalChecked + packed + (sp.assembled_ng||0) + (sp.final_checked_ng||0) + (sp.packed_ng||0) > 0;
+    const shortCodes = sp.short_components || [];
+    const starved = remaining > 0 && readyToAssemble === 0;
+    const capped = !starved && remaining > 0 && readyToAssemble < remaining;
+    const bottleneck = shortCodes.length > 0
+      ? { code: shortCodes.join(", "), ready: maxNow }
+      : null;
     return {
-      ...it, assembled, finalChecked, packed, assemblyNG, finalCheckNG, packingNG,
+      ...it,
+      assembled, finalChecked, packed,
+      assemblyNG: sp.assembled_ng || 0,
+      finalCheckNG: sp.final_checked_ng || 0,
+      packingNG: sp.packed_ng || 0,
       readyToAssemble, starved, capped, bottleneck, remaining, hasActivity, noBom: false,
     };
   });
@@ -204,7 +181,7 @@ export default function PODetail() {
   if (loading) return <div className="p-10 text-slate-500 mono text-xs">Loading…</div>;
   if (!data) return null;
 
-  const { po, breakdown, total_required, total_packed, completion_pct } = data;
+  const { po, breakdown, sku_progress, total_required, total_packed, completion_pct } = data;
 
   return (
     <div data-testid="po-detail-page">
@@ -293,7 +270,7 @@ export default function PODetail() {
             // --- Build helpers ---
             const skuFinish = {};
             for (const it of po.items) skuFinish[it.sku_code] = it.finish || "—";
-            const skuRows = perSkuProgress(breakdown, po.items);
+            const skuRows = perSkuProgress(sku_progress, po.items);
 
             return (
               <div className="space-y-6">

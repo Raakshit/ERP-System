@@ -1793,10 +1793,97 @@ async def po_status(po_id: str, _user=Depends(auth_dependency)):
                     "packed": 0,
                 })
 
+    # ---- Per-SKU progress (Assembly / Final Checking / Packing) ----
+    # Same logic as the dedicated /wip/*-summary endpoints so PO Detail aligns
+    # with the entry pages. Pools are global per (component, finish).
+    finished_pool: dict[tuple, float] = {}
+    finishing_pipeline = [
+        {"$match": {"stage": "finishing_check"}},
+        {"$group": {"_id": {"cid": "$component_id", "finish": "$finish"}, "qty": {"$sum": "$qty_accepted"}}},
+    ]
+    async for doc in db.production_entries.aggregate(finishing_pipeline):
+        cid = doc["_id"].get("cid")
+        f = doc["_id"].get("finish") or "—"
+        if cid:
+            finished_pool[(cid, f)] = doc["qty"]
+
+    consumed_pool: dict[tuple, float] = {}
+    asm_entries_all = await db.production_entries.find({"stage": "assembly"}, {"_id": 0}).to_list(100000)
+    sku_cache: dict[str, dict] = {}
+    for e in asm_entries_all:
+        sid = e.get("sku_id")
+        if not sid:
+            continue
+        sd = sku_cache.get(sid)
+        if sd is None:
+            sd = await db.skus.find_one({"id": sid}, {"_id": 0}) or {}
+            sku_cache[sid] = sd
+        sf = (sd.get("finish") or "—").strip() or "—"
+        q = e.get("qty_accepted", 0) or 0
+        for bom in sd.get("bom", []) or []:
+            consumed_pool[(bom["component_id"], sf)] = consumed_pool.get((bom["component_id"], sf), 0) + q * bom["qty_per_sku"]
+
+    def _avail(cid: str, finish: str) -> float:
+        return max(0.0, finished_pool.get((cid, finish), 0) - consumed_pool.get((cid, finish), 0))
+
+    # Per-this-PO cumulative entries by sku × stage
+    my_entries = await db.production_entries.find(
+        {"po_id": po_id, "sku_id": {"$ne": None}, "stage": {"$in": ["assembly", "final_checking", "packing"]}},
+        {"_id": 0},
+    ).to_list(100000)
+    by_sku_stage: dict[tuple, dict] = {}
+    for e in my_entries:
+        k = (e.get("sku_id"), e["stage"])
+        d = by_sku_stage.setdefault(k, {"ok": 0.0, "ng": 0.0})
+        d["ok"] += e.get("qty_accepted", 0) or 0
+        d["ng"] += e.get("qty_rejected", 0) or 0
+
+    sku_progress = []
+    for item in po["items"]:
+        sd = await db.skus.find_one({"code": item["sku_code"]}, {"_id": 0})
+        if not sd:
+            continue
+        sf = (sd.get("finish") or "—").strip() or "—"
+        sid = sd["id"]
+
+        asm = by_sku_stage.get((sid, "assembly"), {"ok": 0.0, "ng": 0.0})
+        fc = by_sku_stage.get((sid, "final_checking"), {"ok": 0.0, "ng": 0.0})
+        pk = by_sku_stage.get((sid, "packing"), {"ok": 0.0, "ng": 0.0})
+
+        max_now = None
+        bom_avail = []
+        for bom in sd.get("bom", []) or []:
+            avail = _avail(bom["component_id"], sf)
+            qps = bom["qty_per_sku"] or 1
+            max_here = avail / qps if qps > 0 else 0
+            bom_avail.append({"code": bom["component_code"], "max_from_this": max_here})
+            if max_now is None or max_here < max_now:
+                max_now = max_here
+        max_now = int(max_now) if max_now is not None else 0
+        remaining_qty = max(0, item["qty"] - asm["ok"])
+        short_components = [b["code"] for b in bom_avail if b["max_from_this"] < remaining_qty]
+
+        sku_progress.append({
+            "sku_id": sid,
+            "sku_code": item["sku_code"],
+            "sku_name": item["sku_name"],
+            "finish": sf,
+            "qty": item["qty"],
+            "assembled_ok": asm["ok"],
+            "assembled_ng": asm["ng"],
+            "final_checked_ok": fc["ok"],
+            "final_checked_ng": fc["ng"],
+            "packed_ok": pk["ok"],
+            "packed_ng": pk["ng"],
+            "max_assemblable_now": max_now,
+            "short_components": short_components,
+        })
+
     completion = (total_packed / total_required * 100) if total_required > 0 else 0
     return {
         "po": po,
         "breakdown": breakdown,
+        "sku_progress": sku_progress,
         "total_required": total_required,
         "total_packed": total_packed,
         "completion_pct": round(completion, 2),
