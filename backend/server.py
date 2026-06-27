@@ -1424,6 +1424,11 @@ async def create_component(payload: ComponentCreate, _user: dict = Depends(requi
         "width_mm": float(payload.width_mm or 0),
         "height_mm": float(payload.height_mm or 0),
         "attributes": payload.attributes or {},
+        "safety_stock": float(payload.safety_stock or 0),
+        "reorder_point": float(payload.reorder_point or 0),
+        "reorder_qty": float(payload.reorder_qty or 0),
+        "lead_time_days": int(payload.lead_time_days or 0),
+        "preferred_supplier_id": payload.preferred_supplier_id or "",
         "primary_photo": None,
         "training_photos": [],
         "created_at": now_iso(),
@@ -1448,6 +1453,41 @@ async def update_component(component_id: str, payload: ComponentCreate, _user=De
             "width_mm": float(payload.width_mm or 0),
             "height_mm": float(payload.height_mm or 0),
             "attributes": payload.attributes or {},
+            "safety_stock": float(payload.safety_stock or 0),
+            "reorder_point": float(payload.reorder_point or 0),
+            "reorder_qty": float(payload.reorder_qty or 0),
+            "lead_time_days": int(payload.lead_time_days or 0),
+            "preferred_supplier_id": payload.preferred_supplier_id or "",
+        }},
+    )
+    if res.matched_count == 0:
+        raise HTTPException(status_code=404, detail="Component not found")
+    return strip_id(await db.components.find_one({"id": component_id}))
+
+
+class ReorderPolicyPayload(BaseModel):
+    safety_stock: Optional[float] = 0
+    reorder_point: Optional[float] = 0
+    reorder_qty: Optional[float] = 0
+    lead_time_days: Optional[int] = 0
+    preferred_supplier_id: Optional[str] = ""
+
+
+@api.patch("/components/{component_id}/reorder-policy")
+async def update_reorder_policy(
+    component_id: str,
+    payload: ReorderPolicyPayload,
+    _user=Depends(require_role("admin", "supervisor")),
+):
+    """Lightweight policy-only update — used by the Reorder Planning page inline editor."""
+    res = await db.components.update_one(
+        {"id": component_id},
+        {"$set": {
+            "safety_stock": float(payload.safety_stock or 0),
+            "reorder_point": float(payload.reorder_point or 0),
+            "reorder_qty": float(payload.reorder_qty or 0),
+            "lead_time_days": int(payload.lead_time_days or 0),
+            "preferred_supplier_id": payload.preferred_supplier_id or "",
         }},
     )
     if res.matched_count == 0:
@@ -4352,6 +4392,190 @@ async def mrp_shortages(_user=Depends(auth_dependency)):
     # Critical first (largest shortage), then by category, then code
     rows.sort(key=lambda r: (-r["shortage"], r["category"] or "", r["component_code"]))
     return {"rows": rows, "po_count": len(active_pos)}
+
+
+# ============================================================
+# MRP Phase 3 — Reorder Planning (forecasting + on-order + suggestions)
+# ============================================================
+@api.get("/mrp/reorder-planning")
+async def mrp_reorder_planning(
+    lookback_days: int = 30,
+    _user=Depends(auth_dependency),
+):
+    """
+    For every non-Hardware component, compute:
+      • avg_daily_use over last `lookback_days` (from production_entries, voided excluded)
+      • on_hand (global pool — opening + GLOBAL adjustments − consumption)
+      • on_order (Σ remaining qty across sent + partial SPO lines)
+      • days_cover (on_hand ÷ avg_daily_use)
+      • stockout_date (today + days_cover) — None when avg=0
+      • recommended_qty (when needs_reorder):
+            max(reorder_qty, ceil(avg_daily_use × lead_time_days) + safety_stock − on_hand − on_order)
+      • needs_reorder = (on_hand + on_order) ≤ reorder_point  (requires reorder_point > 0)
+    Hardware components are intentionally excluded — they're WIP-tracked, not procured.
+    """
+    from collections import defaultdict
+    from datetime import timedelta as _td
+
+    lookback_days = max(1, min(int(lookback_days or 30), 365))
+    cutoff = (datetime.now(timezone.utc) - _td(days=lookback_days)).date().isoformat()
+
+    NON_HW = {"Assembly", "Fasteners", "Packaging"}
+    comps = await db.components.find({"category": {"$in": list(NON_HW)}}, {"_id": 0}).to_list(20000)
+    if not comps:
+        return {"rows": [], "lookback_days": lookback_days}
+
+    cid_set = {c["id"] for c in comps}
+
+    # ---- Avg daily consumption: from SKU-level entries (assembly + packing) ----
+    entries_pipeline = [
+        {"$match": {
+            "sku_id": {"$ne": None},
+            "stage": {"$in": ["assembly", "packing"]},
+            "voided_at": None,
+            "created_at": {"$gte": f"{cutoff}T00:00:00"},
+        }},
+        {"$group": {"_id": {"sid": "$sku_id", "stage": "$stage"}, "qty": {"$sum": {"$add": ["$qty_accepted", "$qty_rejected"]}}}},
+    ]
+    sku_totals = [d async for d in db.production_entries.aggregate(entries_pipeline)]
+    sku_ids = list({d["_id"]["sid"] for d in sku_totals})
+    skus = await db.skus.find({"id": {"$in": sku_ids}}, {"_id": 0}).to_list(10000)
+    sku_by_id = {s["id"]: s for s in skus}
+
+    consumed_total: dict[str, float] = defaultdict(float)
+    for d in sku_totals:
+        sid = d["_id"]["sid"]
+        stg = d["_id"]["stage"]
+        sd = sku_by_id.get(sid)
+        if not sd:
+            continue
+        q = d.get("qty", 0) or 0
+        if stg == "assembly":
+            for bucket_key in ("assembly_items", "fasteners_items"):
+                for bom in (sd.get(bucket_key) or []):
+                    consumed_total[bom["component_id"]] += q * bom["qty_per_sku"]
+        elif stg == "packing":
+            for bom in (sd.get("packaging_items") or []):
+                consumed_total[bom["component_id"]] += q * bom["qty_per_sku"]
+
+    # ---- On-hand: opening (GLOBAL) + GLOBAL adjustments − consumption (all-time) ----
+    openings = await db.inventory_openings.find({"client_code": "GLOBAL"}, {"_id": 0}).to_list(20000)
+    opening_by_cid = {o["component_id"]: (o.get("opening_machine") or 0) + (o.get("opening_polish") or 0) for o in openings}
+    adj_by_cid: dict[str, float] = defaultdict(float)
+    async for d in db.inventory_adjustments.aggregate([
+        {"$match": {"client_code": "GLOBAL"}},
+        {"$group": {"_id": "$component_id", "qty": {"$sum": "$qty"}}},
+    ]):
+        adj_by_cid[d["_id"]] = d.get("qty", 0) or 0
+
+    consumed_all_time: dict[str, float] = defaultdict(float)
+    async for d in db.production_entries.aggregate([
+        {"$match": {"sku_id": {"$ne": None}, "stage": {"$in": ["assembly", "packing"]}, "voided_at": None}},
+        {"$group": {"_id": {"sid": "$sku_id", "stage": "$stage"}, "qty": {"$sum": {"$add": ["$qty_accepted", "$qty_rejected"]}}}},
+    ]):
+        sd = sku_by_id.get(d["_id"]["sid"]) or await db.skus.find_one({"id": d["_id"]["sid"]}, {"_id": 0})
+        if not sd:
+            continue
+        sku_by_id[sd["id"]] = sd
+        q = d.get("qty", 0) or 0
+        if d["_id"]["stage"] == "assembly":
+            for bk in ("assembly_items", "fasteners_items"):
+                for bom in (sd.get(bk) or []):
+                    consumed_all_time[bom["component_id"]] += q * bom["qty_per_sku"]
+        else:
+            for bom in (sd.get("packaging_items") or []):
+                consumed_all_time[bom["component_id"]] += q * bom["qty_per_sku"]
+
+    # ---- On-order: Σ remaining qty across sent + partial SPOs ----
+    on_order_by_cid: dict[str, float] = defaultdict(float)
+    on_order_pos_by_cid: dict[str, list] = defaultdict(list)
+    open_prs = await db.purchase_requisitions.find(
+        {"status": {"$in": ["sent", "partial"]}}, {"_id": 0}
+    ).to_list(5000)
+    for pr in open_prs:
+        for li in (pr.get("lines") or []):
+            cid = li.get("component_id")
+            if cid not in cid_set:
+                continue
+            remaining = max(0.0, float(li.get("qty") or 0) - float(li.get("received_qty") or 0))
+            if remaining <= 0:
+                continue
+            on_order_by_cid[cid] += remaining
+            on_order_pos_by_cid[cid].append({
+                "pr_number": pr.get("pr_number"),
+                "supplier_name": pr.get("supplier_name"),
+                "qty": remaining,
+            })
+
+    # ---- Suppliers cache (for preferred_supplier display + lead-time fallback) ----
+    sup_ids = list({(c.get("preferred_supplier_id") or "") for c in comps if c.get("preferred_supplier_id")})
+    suppliers = await db.suppliers.find({"id": {"$in": sup_ids}}, {"_id": 0}).to_list(2000) if sup_ids else []
+    sup_by_id = {s["id"]: s for s in suppliers}
+
+    rows = []
+    for c in comps:
+        cid = c["id"]
+        opening = opening_by_cid.get(cid, 0) or 0
+        adj = adj_by_cid.get(cid, 0) or 0
+        consumed = consumed_all_time.get(cid, 0) or 0
+        on_hand = max(0.0, opening + adj - consumed)
+        on_order = on_order_by_cid.get(cid, 0) or 0
+        used_in_window = consumed_total.get(cid, 0) or 0
+        avg_daily = used_in_window / lookback_days if lookback_days else 0
+        days_cover = (on_hand / avg_daily) if avg_daily > 0 else None
+        stockout_date = None
+        if days_cover is not None and days_cover < 365:
+            stockout_date = (datetime.now(timezone.utc) + _td(days=int(days_cover))).date().isoformat()
+
+        safety = float(c.get("safety_stock") or 0)
+        rop = float(c.get("reorder_point") or 0)
+        rqty = float(c.get("reorder_qty") or 0)
+        comp_lt = int(c.get("lead_time_days") or 0)
+        sup = sup_by_id.get(c.get("preferred_supplier_id") or "")
+        eff_lead = comp_lt if comp_lt > 0 else int((sup or {}).get("lead_time_days") or 0)
+
+        needs_reorder = rop > 0 and (on_hand + on_order) <= rop
+        recommended_qty = 0.0
+        if needs_reorder:
+            lead_consumption = math.ceil(avg_daily * eff_lead) if (avg_daily > 0 and eff_lead > 0) else 0
+            target = lead_consumption + safety - on_hand - on_order
+            recommended_qty = max(rqty, target) if target > 0 else rqty
+
+        rows.append({
+            "component_id": cid,
+            "component_code": c["code"],
+            "component_name": c["name"],
+            "category": c.get("category", ""),
+            "subtype": c.get("subtype", ""),
+            "on_hand": round(on_hand, 2),
+            "on_order": round(on_order, 2),
+            "avg_daily_use": round(avg_daily, 3),
+            "used_in_window": round(used_in_window, 2),
+            "days_cover": round(days_cover, 1) if days_cover is not None else None,
+            "stockout_date": stockout_date,
+            "safety_stock": safety,
+            "reorder_point": rop,
+            "reorder_qty": rqty,
+            "lead_time_days": comp_lt,
+            "effective_lead_time_days": eff_lead,
+            "preferred_supplier_id": c.get("preferred_supplier_id") or "",
+            "preferred_supplier_code": (sup or {}).get("code", ""),
+            "preferred_supplier_name": (sup or {}).get("name", ""),
+            "needs_reorder": needs_reorder,
+            "recommended_qty": round(recommended_qty, 2),
+            "on_order_breakup": on_order_pos_by_cid.get(cid, []),
+        })
+
+    # Sort: needs_reorder first (and within that, lowest days_cover first), then alpha
+    def _sort_key(r):
+        return (
+            0 if r["needs_reorder"] else 1,
+            r["days_cover"] if r["days_cover"] is not None else 9999,
+            r["category"] or "",
+            r["component_code"],
+        )
+    rows.sort(key=_sort_key)
+    return {"rows": rows, "lookback_days": lookback_days}
 
 
 # ============================================================

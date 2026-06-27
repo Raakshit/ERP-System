@@ -20,7 +20,7 @@ import { toast } from "sonner";
  *  - prefillLines: [{component_id, qty, scope}] — optional starting lines
  *  - onCreated(pr): called after successful create
  */
-export default function CreatePRDialog({ open, onOpenChange, prefillLines = [], onCreated }) {
+export default function CreatePRDialog({ open, onOpenChange, prefillLines = [], prefillSupplierId = "", onCreated }) {
   const [suppliers, setSuppliers] = useState([]);
   const [components, setComponents] = useState([]);
   const [supplierId, setSupplierId] = useState("");
@@ -51,7 +51,7 @@ export default function CreatePRDialog({ open, onOpenChange, prefillLines = [], 
   // Apply prefill once each time the dialog opens
   useEffect(() => {
     if (!open) return;
-    setSupplierId("");
+    setSupplierId(prefillSupplierId || "");
     setExpectedDate("");
     setNotes("");
     setLines(prefillLines.map((l) => ({

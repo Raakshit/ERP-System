@@ -146,3 +146,27 @@ Build a full-stack production tracking app for a factory. After receiving a Purc
   - Terms & Conditions multi-line editor.
   - Read-only banner for non-admin roles.
 - **Sidebar**: added "Company Settings" under Admin (admin-only).
+
+## v7 Updates (2026-06-27) — MRP Phase 3 (Forecasting & Reorder Planning)
+- **New reorder-policy fields on `Component`**: `safety_stock`, `reorder_point`, `reorder_qty`, `lead_time_days`, `preferred_supplier_id`. Persisted via existing create/update + new lightweight `PATCH /api/components/{id}/reorder-policy` endpoint (admin/supervisor) for inline edits.
+- **New endpoint `GET /api/mrp/reorder-planning?lookback_days=30`** — for every non-Hardware component computes:
+  - `avg_daily_use` (from production_entries in window, voided excluded)
+  - `on_hand` (GLOBAL opening + adjustments − all-time consumption)
+  - `on_order` (Σ remaining qty across `sent` + `partial` SPO lines, plus a per-component breakup of which SPOs)
+  - `days_cover` = on_hand ÷ avg_daily_use
+  - `stockout_date` (today + days_cover, capped at 365)
+  - `effective_lead_time_days` = component override OR preferred-supplier lead time
+  - `needs_reorder` = (on_hand + on_order) ≤ reorder_point (only when ROP > 0)
+  - `recommended_qty` = max(reorder_qty, ceil(avg_daily × lead) + safety − on_hand − on_order) — Phase 3 default formula
+  - Rows sorted: needs-reorder first, then ascending days_cover.
+- **New `/mrp/reorder-planning` page** (ReorderPlanning.jsx):
+  - 4 KPIs (Tracked · Need Reorder · Missing Policy · Total Recommended Qty)
+  - Need-Reorder / All toggle · Category chips · Search
+  - Lookback selector (7/14/30/60/90/180 d)
+  - Per-row days-cover color-coding (red if < lead time, amber if < 2× lead time, green otherwise)
+  - Expandable per-row drilldown: Consumption (used, avg/day, days cover, stock-out date), Policy (safety, ROP, lot, lead, preferred supplier), Open SPOs list
+  - 1-click "Create SPO" button per row → opens existing CreatePRDialog pre-filled with recommended qty + preferred supplier
+  - Inline Policy editor dialog (safety, ROP, lot qty, lead-time override, preferred supplier dropdown)
+- **CreatePRDialog**: now accepts `prefillSupplierId` prop for pre-selecting supplier from a context (Phase 3 reorder action).
+- **Sidebar**: new "Reorder Planning" entry under MRP · Planning.
+- **Verified E2E via screenshot**: configured CTN 101 with ROP=500, Safety=100, Lot=1000, Lead=7d → row appeared at top, flagged red, with 1,000 recommended qty.

@@ -28,6 +28,7 @@ import GlobalInventory from "@/pages/GlobalInventory";
 import MRPShortages from "@/pages/MRPShortages";
 import Suppliers from "@/pages/Suppliers";
 import PurchaseRequisitions from "@/pages/PurchaseRequisitions";
+import ReorderPlanning from "@/pages/ReorderPlanning";
 import BulkBomEditor from "@/pages/BulkBomEditor";
 import Users from "@/pages/Users";
 import Settings from "@/pages/Settings";
@@ -82,6 +83,7 @@ function App() {
             <Route path="mrp/shortages" element={<MRPShortages />} />
             <Route path="mrp/suppliers" element={<Suppliers />} />
             <Route path="mrp/purchase-requisitions" element={<PurchaseRequisitions />} />
+            <Route path="mrp/reorder-planning" element={<ReorderPlanning />} />
             <Route path="bulk-bom-editor" element={<BulkBomEditor />} />
             <Route
               path="users"

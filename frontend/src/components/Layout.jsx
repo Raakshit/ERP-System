@@ -28,6 +28,7 @@ import {
   Globe,
   Truck,
   FileText,
+  TrendingDown,
   Settings as SettingsIcon,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -69,6 +70,7 @@ const NAV_SECTIONS = [
     label: "MRP · Planning",
     items: [
       { to: "/mrp/shortages", label: "Shortages", icon: AlertTriangle, roles: ["admin", "supervisor", "manager"] },
+      { to: "/mrp/reorder-planning", label: "Reorder Planning", icon: TrendingDown, roles: ["admin", "supervisor", "manager"] },
       { to: "/inventory/global", label: "Global Inventory", icon: Globe, roles: ["admin", "supervisor", "manager"] },
       { to: "/mrp/suppliers", label: "Suppliers", icon: Truck, roles: ["admin", "supervisor", "manager"] },
       { to: "/mrp/purchase-requisitions", label: "Supplier Purchase Orders", icon: FileText, roles: ["admin", "supervisor", "manager"] },

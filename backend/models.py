@@ -58,6 +58,12 @@ class ComponentBase(BaseModel):
     height_mm: Optional[float] = 0
     # Free-form subtype-specific fields (used for Assembly/Fasteners/Packaging)
     attributes: dict = Field(default_factory=dict)
+    # ── MRP Phase 3 — Reorder policy (per-component, mainly non-HW) ──
+    safety_stock: Optional[float] = 0          # minimum buffer to always keep on hand
+    reorder_point: Optional[float] = 0         # when (on_hand + on_order) ≤ this → suggest reorder
+    reorder_qty: Optional[float] = 0           # default lot size to order
+    lead_time_days: Optional[int] = 0          # override; falls back to preferred supplier
+    preferred_supplier_id: Optional[str] = ""  # default supplier for SPO pre-fill
 
 
 class ComponentCreate(ComponentBase):
