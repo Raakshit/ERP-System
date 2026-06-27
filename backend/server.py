@@ -1665,44 +1665,63 @@ async def po_status(po_id: str, _user=Depends(auth_dependency)):
     total_required = 0.0
     total_packed = 0.0
 
+    # Each BOM bucket on the SKU is iterated; only the Hardware bucket flows through
+    # production stages — Assembly / Fasteners / Packaging items are sourced ready-to-use
+    # so they get a simple "requirement-only" breakdown with empty stage data.
+    BOM_BUCKETS = [
+        ("bom",              "Hardware"),
+        ("assembly_items",   "Assembly"),
+        ("fasteners_items",  "Fasteners"),
+        ("packaging_items",  "Packaging"),
+    ]
+
     for item in po["items"]:
         sku = await db.skus.find_one({"code": item["sku_code"]}, {"_id": 0})
         if not sku:
             continue
-        for bom in sku.get("bom", []):
-            required = bom["qty_per_sku"] * item["qty"]
-            total_required += required
+        for bucket_key, fallback_category in BOM_BUCKETS:
+            for bom in sku.get(bucket_key, []) or []:
+                required = bom["qty_per_sku"] * item["qty"]
+                # Only Hardware contributes to total_required (capacity/completion math is hardware-driven)
+                if bucket_key == "bom":
+                    total_required += required
 
-            # entries for this PO+SKU+component
-            entries = await db.production_entries.find({
-                "po_id": po_id, "sku_id": sku["id"], "component_id": bom["component_id"],
-            }, {"_id": 0}).to_list(10000)
+                # Production entries only exist for the Hardware path; for other buckets we still
+                # populate the stage scaffolding with zeros so the frontend can render uniformly.
+                if bucket_key == "bom":
+                    entries = await db.production_entries.find({
+                        "po_id": po_id, "sku_id": sku["id"], "component_id": bom["component_id"],
+                    }, {"_id": 0}).to_list(10000)
+                else:
+                    entries = []
 
-            stages_data = {}
-            for stage in PRODUCTION_STAGES:
-                stage_entries = [e for e in entries if e["stage"] == stage]
-                stages_data[stage] = {
-                    "checked": sum(e["qty_checked"] for e in stage_entries),
-                    "accepted": sum(e["qty_accepted"] for e in stage_entries),
-                    "rejected": sum(e["qty_rejected"] for e in stage_entries),
-                    "rework": sum(e["qty_rework"] for e in stage_entries),
-                    "moved": sum(e["qty_moved_forward"] for e in stage_entries),
-                }
-            packed = stages_data["packing"]["accepted"]
-            total_packed += packed
-            breakdown.append({
-                "sku_code": item["sku_code"],
-                "sku_name": item["sku_name"],
-                "sku_qty": item["qty"],
-                "component_id": bom["component_id"],
-                "component_code": bom["component_code"],
-                "component_name": bom["component_name"],
-                "component_category": id_to_category.get(bom["component_id"], "Uncategorized"),
-                "qty_per_sku": bom["qty_per_sku"],
-                "required": required,
-                "stages": stages_data,
-                "packed": packed,
-            })
+                stages_data = {}
+                for stage in PRODUCTION_STAGES:
+                    stage_entries = [e for e in entries if e["stage"] == stage]
+                    stages_data[stage] = {
+                        "checked": sum(e["qty_checked"] for e in stage_entries),
+                        "accepted": sum(e["qty_accepted"] for e in stage_entries),
+                        "rejected": sum(e["qty_rejected"] for e in stage_entries),
+                        "rework": sum(e["qty_rework"] for e in stage_entries),
+                        "moved": sum(e["qty_moved_forward"] for e in stage_entries),
+                    }
+                packed = stages_data["packing"]["accepted"]
+                if bucket_key == "bom":
+                    total_packed += packed
+                breakdown.append({
+                    "sku_code": item["sku_code"],
+                    "sku_name": item["sku_name"],
+                    "sku_qty": item["qty"],
+                    "component_id": bom["component_id"],
+                    "component_code": bom["component_code"],
+                    "component_name": bom["component_name"],
+                    "component_category": id_to_category.get(bom["component_id"]) or fallback_category,
+                    "bom_bucket": bucket_key,
+                    "qty_per_sku": bom["qty_per_sku"],
+                    "required": required,
+                    "stages": stages_data,
+                    "packed": packed,
+                })
 
     completion = (total_packed / total_required * 100) if total_required > 0 else 0
     return {

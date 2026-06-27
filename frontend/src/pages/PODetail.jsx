@@ -20,9 +20,22 @@ const STAGES = [
 const BULK_STAGES = ["forging_check", "machining_check", "polishing_check"];
 
 const CATEGORY_ACCENTS = {
+  "Hardware":  { bar: "bg-[#0052CC]",     chip: "bg-[#0052CC]/10 text-[#0052CC] border-[#0052CC]/30" },
+  "Assembly":  { bar: "bg-emerald-600",   chip: "bg-emerald-50 text-emerald-700 border-emerald-200" },
+  "Fasteners": { bar: "bg-amber-600",     chip: "bg-amber-50 text-amber-800 border-amber-200" },
+  "Packaging": { bar: "bg-blue-600",      chip: "bg-blue-50 text-blue-800 border-blue-200" },
+  // Back-compat for any legacy category names that may still appear in older data
   "Hardware Items": { bar: "bg-[#0052CC]", chip: "bg-[#0052CC]/10 text-[#0052CC] border-[#0052CC]/30" },
   "Assembly Items": { bar: "bg-emerald-600", chip: "bg-emerald-50 text-emerald-700 border-emerald-200" },
-  "Packing Items": { bar: "bg-amber-600", chip: "bg-amber-50 text-amber-800 border-amber-200" },
+  "Packing Items":  { bar: "bg-amber-600", chip: "bg-amber-50 text-amber-800 border-amber-200" },
+};
+
+// Category labels (shown next to "Requirement" in the section header)
+const CATEGORY_LABELS = {
+  "Hardware":  "Hardware Requirement",
+  "Assembly":  "Assembly Item Requirement",
+  "Fasteners": "Fastener Requirement",
+  "Packaging": "Packaging Requirement",
 };
 
 function emptyStage() { return { accepted: 0, rejected: 0 }; }
@@ -367,16 +380,18 @@ export default function PODetail() {
                   </Card>
                 </div>
 
-                {/* ============ RIGHT: Components (Forging → Finishing) ============ */}
+                {/* ============ RIGHT: Components (Hardware: full stages · others: requirement only) ============ */}
                 <div className="xl:col-span-7 space-y-6">
-                  {[...COMPONENT_CATEGORIES, "Uncategorized"].filter((c) => c !== "Packing Items").map((category) => {
+                  {[...COMPONENT_CATEGORIES, "Uncategorized"].map((category) => {
                     const rows = breakdown.filter((b) => (b.component_category || "Uncategorized") === category);
                     if (rows.length === 0) return null;
+                    const isHardware = category === "Hardware" || category === "Hardware Items";
                     const groups = groupByComponent(rows, skuFinish);
                     const catReq = rows.reduce((a, b) => a + b.required, 0);
                     const finishedAccepted = rows.reduce((a, b) => a + b.stages.finishing_check.accepted, 0);
                     const finishPct = catReq > 0 ? (finishedAccepted / catReq) * 100 : 0;
                     const accent = CATEGORY_ACCENTS[category] || { bar: "bg-slate-500", chip: "bg-slate-100 text-slate-700 border-slate-300" };
+                    const headerLabel = CATEGORY_LABELS[category] || `${category} Requirement`;
                     return (
                       <Card key={category} className="rounded-none border-slate-200 overflow-hidden" data-testid={`breakdown-${category.replace(/\s+/g, "-").toLowerCase()}`}>
                         <div className="px-4 py-3 border-b border-slate-200 bg-slate-50 flex items-center justify-between flex-wrap gap-3">
@@ -384,7 +399,7 @@ export default function PODetail() {
                             <span className={`mono text-[10px] uppercase tracking-[0.2em] px-2 py-1 border ${accent.chip}`}>
                               {category}
                             </span>
-                            <span className="display text-base font-bold text-slate-900">{category} Requirement</span>
+                            <span className="display text-base font-bold text-slate-900">{headerLabel}</span>
                             <span className="mono text-[11px] text-slate-500">
                               {groups.length} component{groups.length !== 1 ? "s" : ""}
                             </span>
@@ -394,135 +409,37 @@ export default function PODetail() {
                               <span className="text-slate-400">Req:</span>{" "}
                               <span className="tabular-nums font-bold text-slate-900">{catReq.toLocaleString()}</span>
                             </div>
-                            <div className="mono text-[11px] text-slate-600">
-                              <span className="text-slate-400">Finished:</span>{" "}
-                              <span className="tabular-nums font-bold text-emerald-700">{finishedAccepted.toLocaleString()}</span>
-                            </div>
-                            <div className="flex items-center gap-2">
-                              <div className="w-24 h-1.5 bg-slate-200 overflow-hidden">
-                                <div className={`h-full ${accent.bar}`} style={{ width: `${Math.min(100, finishPct)}%` }} />
+                            {isHardware && (
+                              <>
+                                <div className="mono text-[11px] text-slate-600">
+                                  <span className="text-slate-400">Finished:</span>{" "}
+                                  <span className="tabular-nums font-bold text-emerald-700">{finishedAccepted.toLocaleString()}</span>
+                                </div>
+                                <div className="flex items-center gap-2">
+                                  <div className="w-24 h-1.5 bg-slate-200 overflow-hidden">
+                                    <div className={`h-full ${accent.bar}`} style={{ width: `${Math.min(100, finishPct)}%` }} />
+                                  </div>
+                                  <span className="mono text-[11px] font-bold tabular-nums text-slate-700 w-12 text-right">
+                                    {finishPct.toFixed(1)}%
+                                  </span>
+                                </div>
+                              </>
+                            )}
+                          </div>
+                        </div>
+
+                        {isHardware ? (
+                          <>
+                            <div className="px-4 py-2 bg-slate-50 border-b border-slate-200">
+                              <div className="mono text-[10px] uppercase tracking-[0.2em] text-slate-500">
+                                Forging → Polishing rolled up by Component · Finishing split by Finish type
                               </div>
-                              <span className="mono text-[11px] font-bold tabular-nums text-slate-700 w-12 text-right">
-                                {finishPct.toFixed(1)}%
-                              </span>
                             </div>
-                          </div>
-                        </div>
-
-                        <div className="px-4 py-2 bg-slate-50 border-b border-slate-200">
-                          <div className="mono text-[10px] uppercase tracking-[0.2em] text-slate-500">
-                            Forging → Polishing rolled up by Component · Finishing split by Finish type
-                          </div>
-                        </div>
-
-                        <div className="overflow-x-auto">
-                          <table className="w-full text-xs">
-                            <thead className="bg-white border-b border-slate-200">
-                              <tr className="text-left mono text-[10px] uppercase tracking-widest text-slate-600">
-                                <th className="px-3 py-3">Component / Finish</th>
-                                <th className="px-3 py-3 text-right">Req.</th>
-                                {BULK_STAGES.map((s) => (
-                                  <th key={s} className="px-3 py-3 text-center border-l border-slate-200" colSpan={2}>
-                                    {STAGES.find((x) => x.key === s).label}
-                                  </th>
-                                ))}
-                                <th className="px-3 py-3 text-center border-l-2 border-slate-300" colSpan={2}>Finishing</th>
-                              </tr>
-                              <tr className="text-left mono text-[9px] uppercase tracking-widest text-slate-400 border-b border-slate-200">
-                                <th className="px-3 pb-2"></th>
-                                <th className="px-3 pb-2"></th>
-                                {BULK_STAGES.flatMap((s) => [
-                                  <th key={`${s}-ok`} className="px-2 pb-2 text-right border-l border-slate-200 text-emerald-600">OK</th>,
-                                  <th key={`${s}-nok`} className="px-2 pb-2 text-right text-red-600">NG</th>,
-                                ])}
-                                <th className="px-2 pb-2 text-right border-l-2 border-slate-300 text-emerald-600">OK</th>
-                                <th className="px-2 pb-2 text-right text-red-600">NG</th>
-                              </tr>
-                            </thead>
-                            <tbody>
-                              {groups.map((g, gi) => {
-                                const finishList = Object.values(g.finishGroups);
-                                const multiFinish = finishList.length > 1;
-                                const finishingAgg = finishList.reduce((acc, f) => ({
-                                  accepted: acc.accepted + f.accepted, rejected: acc.rejected + f.rejected,
-                                }), { accepted: 0, rejected: 0 });
-                                // Standardised single-finish label: always show finish code
-                                const singleFinishLabel = !multiFinish && finishList[0] ? finishList[0].finish : "";
-                                return (
-                                  <Fragment key={`${category}-grp-${gi}`}>
-                                    {/* Component bulk row */}
-                                    <tr className="bg-slate-100/60 border-t-2 border-slate-300">
-                                      <td className="px-3 py-2.5">
-                                        <div className="mono font-bold text-slate-900">{g.component_code}</div>
-                                        <div className="text-[11px] text-slate-600">{g.component_name}</div>
-                                        <div className="mono text-[9px] uppercase tracking-widest text-slate-400 mt-0.5 flex items-center gap-1.5 flex-wrap">
-                                          <span>Bulk</span>
-                                          <span className="text-slate-300">·</span>
-                                          {multiFinish ? (
-                                            <span className="text-amber-700 font-bold">{finishList.length} finishes</span>
-                                          ) : (
-                                            <span className="px-1.5 py-0.5 bg-amber-50 border border-amber-200 text-amber-800 font-bold normal-case tracking-normal">
-                                              {singleFinishLabel}
-                                            </span>
-                                          )}
-                                        </div>
-                                      </td>
-                                      <td className="px-3 py-2.5 text-right mono tabular-nums font-bold text-slate-900">{g.total_required.toLocaleString()}</td>
-                                      {BULK_STAGES.flatMap((s) => [
-                                        <td key={`${gi}-${s}-ok`} className="px-2 py-2.5 text-right mono tabular-nums text-emerald-700 font-bold border-l border-slate-200">
-                                          {g.bulk[s].accepted || "·"}
-                                        </td>,
-                                        <td key={`${gi}-${s}-nok`} className="px-2 py-2.5 text-right mono tabular-nums text-red-700 font-bold">
-                                          {g.bulk[s].rejected || "·"}
-                                        </td>,
-                                      ])}
-                                      {multiFinish ? (
-                                        <td className="px-2 py-2.5 text-right mono text-slate-400 border-l-2 border-slate-300" colSpan={2}>
-                                          <span className="text-[10px] mono uppercase tracking-widest">split ↓</span>
-                                        </td>
-                                      ) : (
-                                        <>
-                                          <td className="px-2 py-2.5 text-right mono tabular-nums text-emerald-700 font-bold border-l-2 border-slate-300">
-                                            {finishingAgg.accepted || "·"}
-                                          </td>
-                                          <td className="px-2 py-2.5 text-right mono tabular-nums text-red-700 font-bold">
-                                            {finishingAgg.rejected || "·"}
-                                          </td>
-                                        </>
-                                      )}
-                                    </tr>
-
-                                    {/* Per-finish sub-rows (only when multiple finishes) */}
-                                    {multiFinish && finishList.map((f, fi) => (
-                                      <tr key={`${category}-grp-${gi}-finish-${fi}`} className="border-b border-slate-100">
-                                        <td className="px-3 py-2 pl-8">
-                                          <div className="flex items-center gap-2">
-                                            <span className="text-slate-300">↳</span>
-                                            <div>
-                                              <div className="mono font-bold text-slate-700">{f.finish}</div>
-                                              <div className="text-[10px] text-slate-500 mono">{f.sku_codes.join(" · ")}</div>
-                                            </div>
-                                          </div>
-                                        </td>
-                                        <td className="px-3 py-2 text-right mono tabular-nums text-slate-600">{f.required.toLocaleString()}</td>
-                                        {BULK_STAGES.flatMap((s) => [
-                                          <td key={`f-${gi}-${fi}-${s}-ok`} className="px-2 py-2 text-right mono text-slate-300 border-l border-slate-200">·</td>,
-                                          <td key={`f-${gi}-${fi}-${s}-nok`} className="px-2 py-2 text-right mono text-slate-300">·</td>,
-                                        ])}
-                                        <td className="px-2 py-2 text-right mono tabular-nums text-emerald-700 border-l-2 border-slate-300">
-                                          {f.accepted || "·"}
-                                        </td>
-                                        <td className="px-2 py-2 text-right mono tabular-nums text-red-700">
-                                          {f.rejected || "·"}
-                                        </td>
-                                      </tr>
-                                    ))}
-                                  </Fragment>
-                                );
-                              })}
-                            </tbody>
-                          </table>
-                        </div>
+                            <HardwareBreakdownTable groups={groups} />
+                          </>
+                        ) : (
+                          <SimpleRequirementTable rows={rows} />
+                        )}
                       </Card>
                     );
                   })}
@@ -532,6 +449,192 @@ export default function PODetail() {
           })()}
         </div>
       </div>
+    </div>
+  );
+}
+
+// ----------------- Helper components -----------------
+
+function HardwareBreakdownTable({ groups }) {
+  return (
+    <div className="overflow-x-auto">
+      <table className="w-full text-xs">
+        <thead className="bg-white border-b border-slate-200">
+          <tr className="text-left mono text-[10px] uppercase tracking-widest text-slate-600">
+            <th className="px-3 py-3">Component / Finish</th>
+            <th className="px-3 py-3 text-right">Req.</th>
+            {BULK_STAGES.map((s) => (
+              <th key={s} className="px-3 py-3 text-center border-l border-slate-200" colSpan={2}>
+                {STAGES.find((x) => x.key === s).label}
+              </th>
+            ))}
+            <th className="px-3 py-3 text-center border-l-2 border-slate-300" colSpan={2}>Finishing</th>
+          </tr>
+          <tr className="text-left mono text-[9px] uppercase tracking-widest text-slate-400 border-b border-slate-200">
+            <th className="px-3 pb-2"></th>
+            <th className="px-3 pb-2"></th>
+            {BULK_STAGES.flatMap((s) => [
+              <th key={`${s}-ok`} className="px-2 pb-2 text-right border-l border-slate-200 text-emerald-600">OK</th>,
+              <th key={`${s}-nok`} className="px-2 pb-2 text-right text-red-600">NG</th>,
+            ])}
+            <th className="px-2 pb-2 text-right border-l-2 border-slate-300 text-emerald-600">OK</th>
+            <th className="px-2 pb-2 text-right text-red-600">NG</th>
+          </tr>
+        </thead>
+        <tbody>
+          {groups.map((g, gi) => {
+            const finishList = Object.values(g.finishGroups);
+            const multiFinish = finishList.length > 1;
+            const finishingAgg = finishList.reduce((acc, f) => ({
+              accepted: acc.accepted + f.accepted, rejected: acc.rejected + f.rejected,
+            }), { accepted: 0, rejected: 0 });
+            const singleFinishLabel = !multiFinish && finishList[0] ? finishList[0].finish : "";
+            return (
+              <Fragment key={`grp-${gi}`}>
+                <tr className="bg-slate-100/60 border-t-2 border-slate-300">
+                  <td className="px-3 py-2.5">
+                    <div className="mono font-bold text-slate-900">{g.component_code}</div>
+                    <div className="text-[11px] text-slate-600">{g.component_name}</div>
+                    <div className="mono text-[9px] uppercase tracking-widest text-slate-400 mt-0.5 flex items-center gap-1.5 flex-wrap">
+                      <span>Bulk</span>
+                      <span className="text-slate-300">·</span>
+                      {multiFinish ? (
+                        <span className="text-amber-700 font-bold">{finishList.length} finishes</span>
+                      ) : (
+                        <span className="px-1.5 py-0.5 bg-amber-50 border border-amber-200 text-amber-800 font-bold normal-case tracking-normal">
+                          {singleFinishLabel}
+                        </span>
+                      )}
+                    </div>
+                  </td>
+                  <td className="px-3 py-2.5 text-right mono tabular-nums font-bold text-slate-900">{g.total_required.toLocaleString()}</td>
+                  {BULK_STAGES.flatMap((s) => [
+                    <td key={`${gi}-${s}-ok`} className="px-2 py-2.5 text-right mono tabular-nums text-emerald-700 font-bold border-l border-slate-200">
+                      {g.bulk[s].accepted || "·"}
+                    </td>,
+                    <td key={`${gi}-${s}-nok`} className="px-2 py-2.5 text-right mono tabular-nums text-red-700 font-bold">
+                      {g.bulk[s].rejected || "·"}
+                    </td>,
+                  ])}
+                  {multiFinish ? (
+                    <td className="px-2 py-2.5 text-right mono text-slate-400 border-l-2 border-slate-300" colSpan={2}>
+                      <span className="text-[10px] mono uppercase tracking-widest">split ↓</span>
+                    </td>
+                  ) : (
+                    <>
+                      <td className="px-2 py-2.5 text-right mono tabular-nums text-emerald-700 font-bold border-l-2 border-slate-300">
+                        {finishingAgg.accepted || "·"}
+                      </td>
+                      <td className="px-2 py-2.5 text-right mono tabular-nums text-red-700 font-bold">
+                        {finishingAgg.rejected || "·"}
+                      </td>
+                    </>
+                  )}
+                </tr>
+
+                {multiFinish && finishList.map((f, fi) => (
+                  <tr key={`grp-${gi}-finish-${fi}`} className="border-b border-slate-100">
+                    <td className="px-3 py-2 pl-8">
+                      <div className="flex items-center gap-2">
+                        <span className="text-slate-300">↳</span>
+                        <div>
+                          <div className="mono font-bold text-slate-700">{f.finish}</div>
+                          <div className="text-[10px] text-slate-500 mono">{f.sku_codes.join(" · ")}</div>
+                        </div>
+                      </div>
+                    </td>
+                    <td className="px-3 py-2 text-right mono tabular-nums text-slate-600">{f.required.toLocaleString()}</td>
+                    {BULK_STAGES.flatMap((s) => [
+                      <td key={`f-${gi}-${fi}-${s}-ok`} className="px-2 py-2 text-right mono text-slate-300 border-l border-slate-200">·</td>,
+                      <td key={`f-${gi}-${fi}-${s}-nok`} className="px-2 py-2 text-right mono text-slate-300">·</td>,
+                    ])}
+                    <td className="px-2 py-2 text-right mono tabular-nums text-emerald-700 border-l-2 border-slate-300">
+                      {f.accepted || "·"}
+                    </td>
+                    <td className="px-2 py-2 text-right mono tabular-nums text-red-700">
+                      {f.rejected || "·"}
+                    </td>
+                  </tr>
+                ))}
+              </Fragment>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function SimpleRequirementTable({ rows }) {
+  // Group rows by component_id and aggregate qty_per_sku across SKUs
+  const grouped = {};
+  rows.forEach((r) => {
+    const key = r.component_id;
+    if (!grouped[key]) {
+      grouped[key] = {
+        component_id: r.component_id,
+        component_code: r.component_code,
+        component_name: r.component_name,
+        total_required: 0,
+        per_sku: [],
+      };
+    }
+    grouped[key].total_required += r.required;
+    grouped[key].per_sku.push({
+      sku_code: r.sku_code,
+      sku_name: r.sku_name,
+      sku_qty: r.sku_qty,
+      qty_per_sku: r.qty_per_sku,
+      required: r.required,
+    });
+  });
+  const groups = Object.values(grouped).sort((a, b) => b.total_required - a.total_required);
+  return (
+    <div className="overflow-x-auto">
+      <table className="w-full text-xs">
+        <thead className="bg-white border-b border-slate-200">
+          <tr className="text-left mono text-[10px] uppercase tracking-widest text-slate-600">
+            <th className="px-3 py-3">Component / SKU breakdown</th>
+            <th className="px-3 py-3 text-right">Qty / SKU</th>
+            <th className="px-3 py-3 text-right">SKU Qty</th>
+            <th className="px-3 py-3 text-right">Required</th>
+          </tr>
+        </thead>
+        <tbody>
+          {groups.map((g, gi) => (
+            <Fragment key={`simple-grp-${gi}`}>
+              <tr className="bg-slate-100/60 border-t-2 border-slate-300">
+                <td className="px-3 py-2.5">
+                  <div className="mono font-bold text-slate-900">{g.component_code}</div>
+                  <div className="text-[11px] text-slate-600">{g.component_name}</div>
+                  <div className="mono text-[9px] uppercase tracking-widest text-slate-400 mt-0.5">
+                    used in {g.per_sku.length} SKU{g.per_sku.length === 1 ? "" : "s"}
+                  </div>
+                </td>
+                <td className="px-3 py-2.5 text-right mono text-slate-400">·</td>
+                <td className="px-3 py-2.5 text-right mono text-slate-400">·</td>
+                <td className="px-3 py-2.5 text-right mono tabular-nums font-bold text-slate-900">{g.total_required.toLocaleString()}</td>
+              </tr>
+              {g.per_sku.map((s, si) => (
+                <tr key={`simple-grp-${gi}-${si}`} className="border-b border-slate-100">
+                  <td className="px-3 py-2 pl-8">
+                    <div className="flex items-center gap-2">
+                      <span className="text-slate-300">↳</span>
+                      <div>
+                        <div className="mono font-bold text-slate-700">{s.sku_code}</div>
+                        <div className="text-[10px] text-slate-500">{s.sku_name}</div>
+                      </div>
+                    </div>
+                  </td>
+                  <td className="px-3 py-2 text-right mono tabular-nums text-slate-600">{s.qty_per_sku}</td>
+                  <td className="px-3 py-2 text-right mono tabular-nums text-slate-600">{s.sku_qty.toLocaleString()}</td>
+                  <td className="px-3 py-2 text-right mono tabular-nums text-slate-700">{s.required.toLocaleString()}</td>
+                </tr>
+              ))}
+            </Fragment>
+          ))}
+        </tbody>
+      </table>
     </div>
   );
 }
