@@ -36,6 +36,7 @@ export default function Components() {
   const [uploading, setUploading] = useState(false);
   const [uploadResult, setUploadResult] = useState(null);
   const [filter, setFilter] = useState("All");
+  const [subtypeFilter, setSubtypeFilter] = useState("All");
   const [subtypesOpen, setSubtypesOpen] = useState(false);
 
   const load = async () => {
@@ -216,8 +217,8 @@ export default function Components() {
 
       <div className="p-6 lg:p-10">
         {/* Category filter chips */}
-        <div className="flex flex-wrap items-center gap-2 mb-6">
-          <div className="mono text-[10px] uppercase tracking-[0.2em] text-slate-500 mr-2">Filter:</div>
+        <div className="flex flex-wrap items-center gap-2 mb-3">
+          <div className="mono text-[10px] uppercase tracking-[0.2em] text-slate-500 mr-2">Category:</div>
           {["All", ...COMPONENT_CATEGORIES].map((cat) => {
             const count = cat === "All"
               ? items.length
@@ -227,7 +228,7 @@ export default function Components() {
               <button
                 key={cat}
                 data-testid={`filter-${cat.replace(/\s+/g, "-").toLowerCase()}`}
-                onClick={() => setFilter(cat)}
+                onClick={() => { setFilter(cat); setSubtypeFilter("All"); }}
                 className={`mono text-[11px] uppercase tracking-widest px-3 py-2 border transition-colors ${
                   active
                     ? "bg-[#0052CC] border-[#0052CC] text-white"
@@ -240,8 +241,83 @@ export default function Components() {
           })}
         </div>
 
+        {/* Subtype filter chips — appear only when a specific category is selected */}
+        {filter !== "All" && (() => {
+          const itemsInCat = items.filter((c) => (c.category || "") === filter);
+          const masterSubtypes = subtypes
+            .filter((s) => s.category === filter)
+            .map((s) => s.name);
+          const seenInItems = [
+            ...new Set(itemsInCat.map((c) => (c.subtype || "").trim()).filter(Boolean)),
+          ];
+          // Union: master subtypes (canonical order) + any extra subtypes found only in items
+          const allSubs = [
+            ...masterSubtypes,
+            ...seenInItems.filter((s) => !masterSubtypes.includes(s)),
+          ];
+          if (allSubs.length === 0) return null;
+          const noSubtypeCount = itemsInCat.filter((c) => !c.subtype).length;
+          return (
+            <div className="flex flex-wrap items-center gap-2 mb-6 pl-3 border-l-2 border-l-[#0052CC]" data-testid="subtype-filter-row">
+              <div className="mono text-[10px] uppercase tracking-[0.2em] text-slate-500 mr-2">Subtype:</div>
+              <button
+                data-testid="subfilter-all"
+                onClick={() => setSubtypeFilter("All")}
+                className={`mono text-[11px] uppercase tracking-widest px-3 py-2 border transition-colors ${
+                  subtypeFilter === "All"
+                    ? "bg-slate-900 border-slate-900 text-white"
+                    : "bg-white border-slate-300 text-slate-700 hover:bg-slate-50"
+                }`}
+              >
+                All <span className="ml-1 tabular-nums opacity-75">{itemsInCat.length}</span>
+              </button>
+              {allSubs.map((sub) => {
+                const count = itemsInCat.filter((c) => (c.subtype || "") === sub).length;
+                const active = subtypeFilter === sub;
+                return (
+                  <button
+                    key={sub}
+                    data-testid={`subfilter-${sub.replace(/\s+/g, "-").toLowerCase()}`}
+                    onClick={() => setSubtypeFilter(sub)}
+                    className={`mono text-[11px] uppercase tracking-widest px-3 py-2 border transition-colors ${
+                      active
+                        ? "bg-slate-900 border-slate-900 text-white"
+                        : count === 0
+                          ? "bg-slate-50 border-slate-200 text-slate-400 hover:bg-slate-100"
+                          : "bg-white border-slate-300 text-slate-700 hover:bg-slate-50"
+                    }`}
+                  >
+                    {sub} <span className="ml-1 tabular-nums opacity-75">{count}</span>
+                  </button>
+                );
+              })}
+              {noSubtypeCount > 0 && (
+                <button
+                  data-testid="subfilter-none"
+                  onClick={() => setSubtypeFilter("__none__")}
+                  className={`mono text-[11px] uppercase tracking-widest px-3 py-2 border transition-colors ${
+                    subtypeFilter === "__none__"
+                      ? "bg-slate-900 border-slate-900 text-white"
+                      : "bg-white border-slate-300 text-slate-500 italic hover:bg-slate-50"
+                  }`}
+                  title="Items in this category that have no subtype assigned"
+                >
+                  No subtype <span className="ml-1 tabular-nums opacity-75">{noSubtypeCount}</span>
+                </button>
+              )}
+            </div>
+          );
+        })()}
+
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-          {items.filter((c) => filter === "All" || (c.category || "") === filter).map((c) => (
+          {items
+            .filter((c) => filter === "All" || (c.category || "") === filter)
+            .filter((c) => {
+              if (filter === "All" || subtypeFilter === "All") return true;
+              if (subtypeFilter === "__none__") return !c.subtype;
+              return (c.subtype || "") === subtypeFilter;
+            })
+            .map((c) => (
             <Card key={c.id} data-testid={`component-card-${c.code}`} className="rounded-none border-slate-200 overflow-hidden flex flex-col">
               <div className="aspect-video bg-slate-100 relative">
                 {c.primary_photo ? (
@@ -256,7 +332,14 @@ export default function Components() {
                 </div>
               </div>
               <div className="p-4 flex-1 flex flex-col">
-                <div className="mono text-[10px] uppercase tracking-widest text-slate-500">{c.category || "Uncategorized"}</div>
+                <div className="flex items-center gap-2">
+                  <div className="mono text-[10px] uppercase tracking-widest text-slate-500">{c.category || "Uncategorized"}</div>
+                  {c.subtype && (
+                    <div className="mono text-[9px] uppercase tracking-widest border border-slate-300 text-slate-600 px-1.5 py-0.5">
+                      {c.subtype}
+                    </div>
+                  )}
+                </div>
                 <div className="display font-bold text-base text-slate-900 mt-1">{c.code}</div>
                 <div className="text-sm text-slate-700 mt-0.5">{c.name}</div>
                 {c.description && <div className="text-xs text-slate-500 mt-2 line-clamp-2">{c.description}</div>}

@@ -59,6 +59,7 @@ Build a full-stack production tracking app for a factory. After receiving a Purc
 - **BOM Templates (new master page)**: create reusable, single-category BOM templates (Hardware / Assembly / Fasteners / Packaging) with component lines + per-SKU quantities. Apply one template to many SKUs in one action — choose **Merge** (additive, overwrites qty for matching component_id) or **Replace** (wipes the SKU's bucket and sets template lines). Apply dialog includes a multi-SKU picker with search + Client filter + "Select all visible". Carton gross weight auto-recomputes on each affected SKU.
   - Backend: `bom_templates` collection · `BOMTemplate` model · CRUD + `POST /api/bom-templates/{id}/apply`.
   - Sidebar: new "BOM Templates" nav under Master Data.
+- **Subtype filter chips on Component Master**: when a specific category is selected (e.g. Packaging), a second filter row appears showing every subtype as a chip (Dibbi · Carton · HM Bag · LD Polybag · …) with live counts. Includes a "No subtype" chip when applicable. Subtypes are pulled from the canonical master list and any extras seen on existing items. Each component card now also shows a subtype badge beside the category.
 
 ## Backlog (P1/P2)
 - P1: AI Image Recognition Checker flow (Gemini 3 Flash vision + Emergent Object Storage) — checkers upload mobile photos, AI suggests component with confidence (CORE REQUIREMENT still unbuilt)
