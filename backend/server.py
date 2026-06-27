@@ -2510,24 +2510,18 @@ async def wip_packing_summary(po_id: str, _user=Depends(auth_dependency)):
 
 
 @api.get("/wip/component-life")
-async def wip_component_life(_user=Depends(auth_dependency)):
+async def wip_component_life(po_id: Optional[str] = None, _user=Depends(auth_dependency)):
     """
-    "Life of each Hardware component" — one row per component aggregating every
-    stage across all POs. Stores between stages show where qty currently sits:
-
-        forged  ─►  Machining Store  ─►  machined  ─►  Polishing Store  ─►  polished
-              ─►  Finishing Store  ─►  finished  ─►  Assembly Store  ─►  assembled
-              ─►  Final-Check Store  ─►  final_checked  ─►  Packing Store  ─►  packed
-
-    For the SKU-level stages (assembly / final_checking / packing), the "qty per
-    component" = qty_accepted at that SKU × qty_per_sku from its hardware BOM,
-    summed across every SKU that uses this component. This rolls the SKU-level
-    OK qty back into a per-component "how many pieces of this component were
-    consumed" number, so the chain stays component-centric end to end.
+    "Life of each Hardware component". Without `po_id`, aggregates across ALL POs.
+    With `po_id`, scopes every stage to entries tagged to that PO (and lists every
+    Hardware component required by the PO even if no entries exist yet).
     """
     # 1) Component-level stage totals (forging / machining / polishing / finishing)
+    match_stage = {"stage": {"$in": ["forging_check", "machining_check", "polishing_check", "finishing_check"]}}
+    if po_id:
+        match_stage["po_id"] = po_id
     pipeline = [
-        {"$match": {"stage": {"$in": ["forging_check", "machining_check", "polishing_check", "finishing_check"]}}},
+        {"$match": match_stage},
         {"$group": {
             "_id": {"cid": "$component_id", "stage": "$stage"},
             "qty": {"$sum": "$qty_accepted"},
@@ -2541,10 +2535,10 @@ async def wip_component_life(_user=Depends(auth_dependency)):
             stage_qty[(cid, stg)] = doc["qty"]
 
     # 2) SKU-level stages → component consumption
-    sku_stage_entries = await db.production_entries.find(
-        {"sku_id": {"$ne": None}, "stage": {"$in": ["assembly", "final_checking", "packing"]}},
-        {"_id": 0},
-    ).to_list(200000)
+    sku_filter: dict = {"sku_id": {"$ne": None}, "stage": {"$in": ["assembly", "final_checking", "packing"]}}
+    if po_id:
+        sku_filter["po_id"] = po_id
+    sku_stage_entries = await db.production_entries.find(sku_filter, {"_id": 0}).to_list(200000)
 
     sku_cache: dict[str, dict] = {}
     sku_consume: dict[tuple, float] = {}  # (cid, stage) -> qty
@@ -2561,12 +2555,27 @@ async def wip_component_life(_user=Depends(auth_dependency)):
             key = (bom["component_id"], e["stage"])
             sku_consume[key] = sku_consume.get(key, 0) + q * bom["qty_per_sku"]
 
-    # 3) Collect every component that appears anywhere, build life rows
+    # 3) Component set. When PO is given, also include every Hardware component
+    # required by the PO even if no entries exist yet.
     cids: set[str] = set()
     for (cid, _) in stage_qty:
         cids.add(cid)
     for (cid, _) in sku_consume:
         cids.add(cid)
+
+    po_required_by_cid: dict[str, float] = {}
+    if po_id:
+        po = await db.pos.find_one({"id": po_id}, {"_id": 0})
+        if not po:
+            raise HTTPException(status_code=404, detail="PO not found")
+        for item in po["items"]:
+            sd = await db.skus.find_one({"code": item["sku_code"]}, {"_id": 0})
+            if not sd:
+                continue
+            for bom in sd.get("bom", []) or []:
+                cids.add(bom["component_id"])
+                po_required_by_cid[bom["component_id"]] = po_required_by_cid.get(bom["component_id"], 0) + bom["qty_per_sku"] * item["qty"]
+
     if not cids:
         return []
 
@@ -2587,6 +2596,7 @@ async def wip_component_life(_user=Depends(auth_dependency)):
             "component_name": c["name"],
             "category": c.get("category", ""),
             "subtype": c.get("subtype", ""),
+            "po_required": po_required_by_cid.get(cid, 0) if po_id else None,
             "forged": forged,
             "machining_store": max(0.0, forged - machined),
             "machined": machined,

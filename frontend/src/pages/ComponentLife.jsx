@@ -2,32 +2,50 @@ import { useEffect, useMemo, useState } from "react";
 import api from "@/lib/api";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Search, Loader2, History, Warehouse, ChevronDown, ChevronRight, RotateCcw } from "lucide-react";
 import { toast } from "sonner";
 
 /**
  * "Life of each Hardware component" — read-only board showing every component's
  * full journey across all 7 stages, plus the qty currently sitting in each
- * inter-stage store (where qty "got lost" between stages).
+ * inter-stage store.
  *
- * Stages and the stores feeding them:
- *   forged → [Machining Store] → machined → [Polishing Store] → polished →
- *   [Finishing Store] → finished → [Assembly Store] → assembled →
- *   [Final-Check Store] → final_checked → [Packing Store] → packed
- *
- * Note: store qty between Finishing and Packing eventually re-enters the
- * Polishing flow when those pieces are reused for future POs (re-polishing).
+ * View modes:
+ *   - Global (no PO selected): aggregates across ALL POs
+ *   - PO-scoped (client + PO chosen): every stage filtered to entries tagged to that PO,
+ *     and the table lists every Hardware component required by the PO even if 0 entries yet.
  */
 export default function ComponentLife() {
   const [rows, setRows] = useState([]);
   const [loading, setLoading] = useState(true);
   const [query, setQuery] = useState("");
 
+  const [clients, setClients] = useState([]);
+  const [pos, setPos] = useState([]);
+  const [clientCode, setClientCode] = useState("");
+  const [poId, setPoId] = useState("");
+
+  // load clients + POs once
+  useEffect(() => {
+    (async () => {
+      try {
+        const [cl, p] = await Promise.all([api.get("/clients"), api.get("/pos")]);
+        setClients(cl.data || []);
+        setPos((p.data || []).filter((x) => (x.status || "open") !== "closed"));
+      } catch (e) {
+        toast.error(e.response?.data?.detail || "Failed to load");
+      }
+    })();
+  }, []);
+
+  // refetch life rows whenever poId changes (empty = global view)
   useEffect(() => {
     (async () => {
       setLoading(true);
       try {
-        const { data } = await api.get("/wip/component-life");
+        const url = poId ? `/wip/component-life?po_id=${poId}` : "/wip/component-life";
+        const { data } = await api.get(url);
         setRows(data || []);
       } catch (e) {
         toast.error(e.response?.data?.detail || "Failed to load");
@@ -35,7 +53,19 @@ export default function ComponentLife() {
         setLoading(false);
       }
     })();
-  }, []);
+  }, [poId]);
+
+  const activeClients = useMemo(() => {
+    const codes = new Set(pos.map((p) => p.client_code).filter(Boolean));
+    return clients.filter((c) => codes.has(c.code));
+  }, [clients, pos]);
+
+  const clientPos = useMemo(
+    () => pos.filter((p) => !clientCode || p.client_code === clientCode),
+    [pos, clientCode],
+  );
+
+  const selectedPo = useMemo(() => pos.find((p) => p.id === poId), [pos, poId]);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -68,13 +98,64 @@ export default function ComponentLife() {
           <div className="mono text-[10px] uppercase tracking-[0.2em] text-slate-500">Production WIP · Traceability</div>
           <h1 className="display font-bold tracking-tight text-2xl text-slate-900">Component Life</h1>
           <div className="mono text-[11px] text-slate-500 mt-1">
-            Every Hardware component, end to end. Store columns show the qty currently sitting between two stages.
+            {poId
+              ? <>Filtered to <span className="font-bold text-slate-700">PO {selectedPo?.po_number}</span> · {selectedPo?.client_code} {selectedPo?.client_name}.</>
+              : <>Every Hardware component, end to end (across all POs).</>}
             <span className="inline-flex items-center gap-1 ml-2 text-amber-700"><RotateCcw className="h-3 w-3" />
               Finish/Assembly/FinalCheck/Packing store qty eventually re-enters the Polishing flow when reused.
             </span>
           </div>
         </div>
       </div>
+
+      {/* Scope pickers */}
+      <Card className="rounded-none border-slate-200">
+        <div className="p-4 grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div>
+            <label className="mono text-[10px] uppercase tracking-[0.2em] text-slate-500 mb-1.5 block">Client Code (optional)</label>
+            <Select
+              value={clientCode || "__all__"}
+              onValueChange={(v) => {
+                if (v === "__all__") { setClientCode(""); setPoId(""); return; }
+                setClientCode(v); setPoId("");
+              }}
+            >
+              <SelectTrigger data-testid="life-client-select" className="rounded-none h-10">
+                <SelectValue placeholder="All clients" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="__all__">All clients (global view)</SelectItem>
+                {activeClients.map((c) => (
+                  <SelectItem key={c.id} value={c.code} data-testid={`life-client-option-${c.code}`}>
+                    <span className="mono font-bold">{c.code}</span> · {c.name}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+          <div>
+            <label className="mono text-[10px] uppercase tracking-[0.2em] text-slate-500 mb-1.5 block">PO Number (optional)</label>
+            <Select
+              value={poId || "__all__"}
+              onValueChange={(v) => setPoId(v === "__all__" ? "" : v)}
+              disabled={!clientCode}
+            >
+              <SelectTrigger data-testid="life-po-select" className="rounded-none h-10">
+                <SelectValue placeholder={!clientCode ? "Pick a client to scope to a PO…" : "All POs for this client"} />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="__all__">All POs (client-wide)</SelectItem>
+                {clientPos.map((p) => (
+                  <SelectItem key={p.id} value={p.id} data-testid={`life-po-option-${p.po_number}`}>
+                    <span className="mono font-bold">{p.po_number}</span>
+                    <span className="text-slate-500 ml-2">· {(p.items || []).length} SKU{(p.items || []).length === 1 ? "" : "s"}</span>
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+        </div>
+      </Card>
 
       {/* Roll-up strip */}
       <Card className="rounded-none border-slate-200" data-testid="component-life-summary">
@@ -126,6 +207,7 @@ export default function ComponentLife() {
                 <tr className="mono text-[10px] uppercase tracking-widest text-slate-600">
                   <th className="px-3 py-3 text-left w-8"></th>
                   <th className="px-3 py-3 text-left">Component</th>
+                  {poId && <th className="px-3 py-3 text-right bg-slate-100">PO Req.</th>}
                   <th className="px-3 py-3 text-right">Forged</th>
                   <th className="px-2 py-3 text-center bg-amber-50/50">Mach. Store</th>
                   <th className="px-3 py-3 text-right">Machined</th>
@@ -142,7 +224,7 @@ export default function ComponentLife() {
                 </tr>
               </thead>
               <tbody>
-                {filtered.map((r) => <LifeRow key={r.component_id} row={r} />)}
+                {filtered.map((r) => <LifeRow key={r.component_id} row={r} scoped={!!poId} />)}
               </tbody>
             </table>
           </div>
@@ -163,7 +245,7 @@ function SummaryTile({ label, value, accent, icon }) {
   );
 }
 
-function LifeRow({ row }) {
+function LifeRow({ row, scoped }) {
   const [open, setOpen] = useState(false);
   const totalInStores = row.machining_store + row.polishing_store + row.finishing_store
                       + row.assembly_store + row.final_check_store + row.packing_store;
@@ -188,6 +270,11 @@ function LifeRow({ row }) {
             <div className="mono text-[9px] uppercase tracking-widest text-slate-400 mt-0.5">{row.subtype}</div>
           )}
         </td>
+        {scoped && (
+          <td className="px-3 py-3 text-right mono tabular-nums font-bold text-slate-900 bg-slate-50/60">
+            {row.po_required ? row.po_required.toLocaleString() : "·"}
+          </td>
+        )}
         <StageCell qty={row.forged} />
         <StoreCell qty={row.machining_store} label="Forged − Machined" />
         <StageCell qty={row.machined} />
@@ -205,7 +292,7 @@ function LifeRow({ row }) {
       {open && (
         <tr className="bg-slate-50/50 border-b border-slate-100">
           <td></td>
-          <td colSpan={14} className="px-6 py-3">
+          <td colSpan={scoped ? 15 : 14} className="px-6 py-3">
             <div className="grid grid-cols-2 lg:grid-cols-4 gap-6">
               <Math3
                 title="Where qty got 'lost' between stages"
