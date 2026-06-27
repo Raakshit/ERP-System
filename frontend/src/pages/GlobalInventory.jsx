@@ -161,9 +161,9 @@ export default function GlobalInventory() {
               <thead className="bg-white border-b border-slate-200">
                 <tr className="text-left mono text-[10px] uppercase tracking-widest text-slate-600">
                   <th className="px-3 py-3 w-8"></th>
-                  <th className="px-3 py-3">Component</th>
+                  <th className="px-3 py-3 min-w-[320px]">Component</th>
                   <th className="px-3 py-3">Category</th>
-                  <th className="px-3 py-3 text-center">Opening · Effective Date</th>
+                  <th className="px-2 py-3 text-center w-[260px]">Opening · Date</th>
                   <th className="px-3 py-3 text-right border-l border-slate-200">Opening</th>
                   <th className="px-3 py-3 text-right">Adjustments</th>
                   <th className="px-3 py-3 text-right">Consumed</th>
@@ -219,22 +219,22 @@ function GlobalRow({ row, onSaved }) {
             {expanded ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
           </button>
         </td>
-        <td className="px-3 py-3">
-          <div className="mono font-bold text-slate-900">{row.component_code}</div>
-          <div className="text-[11px] text-slate-600">{row.component_name}</div>
+        <td className="px-3 py-3 min-w-[320px]">
+          <div className="mono font-bold text-slate-900 text-sm">{row.component_code}</div>
+          <div className="text-[12px] text-slate-700 leading-snug">{row.component_name}</div>
           {row.subtype && <div className="mono text-[9px] uppercase tracking-widest text-slate-400 mt-0.5">{row.subtype}</div>}
         </td>
         <td className="px-3 py-3">
           <span className="mono text-[10px] uppercase tracking-widest px-1.5 py-0.5 bg-slate-100 text-slate-700">{row.category}</span>
         </td>
-        <td className="px-3 py-3 text-center">
-          <div className="flex items-center justify-center gap-2">
+        <td className="px-2 py-3 text-center">
+          <div className="flex items-center justify-center gap-1.5">
             <Input data-testid={`gi-opening-${row.component_code}`} type="number" min="0" step="1" value={opening}
-              onChange={(e) => setOpening(e.target.value)} className="w-28 rounded-none text-right h-9" />
+              onChange={(e) => setOpening(e.target.value)} className="w-20 rounded-none text-right h-9 text-xs px-1.5" />
             <Input data-testid={`gi-opening-date-${row.component_code}`} type="date" value={date}
-              onChange={(e) => setDate(e.target.value)} className="w-40 rounded-none text-xs h-9" />
+              onChange={(e) => setDate(e.target.value)} className="w-32 rounded-none text-[10px] h-9 px-1.5" />
             <Button data-testid={`gi-save-opening-${row.component_code}`} size="sm" onClick={saveOpening}
-              disabled={savingOpening || !dirty} className="rounded-none bg-slate-900 hover:bg-slate-800 h-9">
+              disabled={savingOpening || !dirty} className="rounded-none bg-slate-900 hover:bg-slate-800 h-9 px-2">
               {savingOpening ? <Loader2 className="h-3 w-3 animate-spin" /> : <Save className="h-3 w-3" />}
             </Button>
           </div>
