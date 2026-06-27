@@ -224,7 +224,6 @@ function FinishingComponentBlock({ comp, store, poId, onRecorded }) {
             <thead>
               <tr className="text-left mono text-[10px] uppercase tracking-widest text-slate-600 bg-white border-b border-slate-200">
                 <th className="px-4 py-2.5">Finish</th>
-                <th className="px-3 py-2.5 text-right">Share</th>
                 <th className="px-3 py-2.5 text-right">Required</th>
                 <th className="px-3 py-2.5 text-right">OK Done</th>
                 <th className="px-3 py-2.5 text-right">Rejected</th>
@@ -307,7 +306,6 @@ function FinishRow({ comp, row, storeAvailable, poId, onRecorded }) {
           <span className="text-slate-900 font-medium">{row.finish}</span>
         </div>
       </td>
-      <td className="px-3 py-2.5 text-right mono tabular-nums text-slate-500">{row.pct}%</td>
       <td className="px-3 py-2.5 text-right mono tabular-nums font-bold text-slate-900">{row.required.toLocaleString()}</td>
       <td className="px-3 py-2.5 text-right">
         <div className="mono tabular-nums font-bold text-emerald-700">{row.accepted.toLocaleString()}</div>
