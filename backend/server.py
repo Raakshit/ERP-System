@@ -1682,39 +1682,77 @@ async def po_status(po_id: str, _user=Depends(auth_dependency)):
         ("packaging_items",  "Packaging"),
     ]
 
+    # ---- HARDWARE: aggregate per-component (no per-SKU split) ----
+    # Hardware production stages log entries per (po_id, component_id) — bulk, not per SKU.
+    hardware_agg: dict[str, dict] = {}
+    for item in po["items"]:
+        sku = await db.skus.find_one({"code": item["sku_code"]}, {"_id": 0})
+        if not sku:
+            continue
+        for bom in sku.get("bom", []) or []:
+            cid = bom["component_id"]
+            required = bom["qty_per_sku"] * item["qty"]
+            total_required += required
+            if cid not in hardware_agg:
+                hardware_agg[cid] = {
+                    "component_id": cid,
+                    "component_code": bom["component_code"],
+                    "component_name": bom["component_name"],
+                    "required": 0.0,
+                    "sku_breakup": [],  # for traceability: which SKUs/qty contribute
+                }
+            hardware_agg[cid]["required"] += required
+            hardware_agg[cid]["sku_breakup"].append({
+                "sku_code": item["sku_code"],
+                "sku_name": item["sku_name"],
+                "sku_qty": item["qty"],
+                "qty_per_sku": bom["qty_per_sku"],
+                "required": required,
+            })
+
+    for cid, agg in hardware_agg.items():
+        entries = await db.production_entries.find({
+            "po_id": po_id, "component_id": cid,
+        }, {"_id": 0}).to_list(10000)
+        stages_data = {}
+        for stage in PRODUCTION_STAGES:
+            stage_entries = [e for e in entries if e["stage"] == stage]
+            stages_data[stage] = {
+                "checked": sum(e["qty_checked"] for e in stage_entries),
+                "accepted": sum(e["qty_accepted"] for e in stage_entries),
+                "rejected": sum(e["qty_rejected"] for e in stage_entries),
+                "rework": sum(e["qty_rework"] for e in stage_entries),
+                "moved": sum(e["qty_moved_forward"] for e in stage_entries),
+            }
+        packed = stages_data["packing"]["accepted"]
+        total_packed += packed
+        breakdown.append({
+            "sku_code": "*",  # bulk row, not tied to a single SKU
+            "sku_name": "(bulk)",
+            "sku_qty": 0,
+            "component_id": cid,
+            "component_code": agg["component_code"],
+            "component_name": agg["component_name"],
+            "component_category": id_to_category.get(cid) or "Hardware",
+            "bom_bucket": "bom",
+            "qty_per_sku": 0,
+            "required": agg["required"],
+            "stages": stages_data,
+            "packed": packed,
+            "sku_breakup": agg["sku_breakup"],
+        })
+
+    # ---- Non-Hardware buckets: keep per-SKU rows (requirement-only) ----
     for item in po["items"]:
         sku = await db.skus.find_one({"code": item["sku_code"]}, {"_id": 0})
         if not sku:
             continue
         for bucket_key, fallback_category in BOM_BUCKETS:
+            if bucket_key == "bom":
+                continue  # already handled above
             for bom in sku.get(bucket_key, []) or []:
                 required = bom["qty_per_sku"] * item["qty"]
-                # Only Hardware contributes to total_required (capacity/completion math is hardware-driven)
-                if bucket_key == "bom":
-                    total_required += required
-
-                # Production entries only exist for the Hardware path; for other buckets we still
-                # populate the stage scaffolding with zeros so the frontend can render uniformly.
-                if bucket_key == "bom":
-                    entries = await db.production_entries.find({
-                        "po_id": po_id, "sku_id": sku["id"], "component_id": bom["component_id"],
-                    }, {"_id": 0}).to_list(10000)
-                else:
-                    entries = []
-
-                stages_data = {}
-                for stage in PRODUCTION_STAGES:
-                    stage_entries = [e for e in entries if e["stage"] == stage]
-                    stages_data[stage] = {
-                        "checked": sum(e["qty_checked"] for e in stage_entries),
-                        "accepted": sum(e["qty_accepted"] for e in stage_entries),
-                        "rejected": sum(e["qty_rejected"] for e in stage_entries),
-                        "rework": sum(e["qty_rework"] for e in stage_entries),
-                        "moved": sum(e["qty_moved_forward"] for e in stage_entries),
-                    }
-                packed = stages_data["packing"]["accepted"]
-                if bucket_key == "bom":
-                    total_packed += packed
+                stages_data = {s: {"checked": 0, "accepted": 0, "rejected": 0, "rework": 0, "moved": 0} for s in PRODUCTION_STAGES}
                 breakdown.append({
                     "sku_code": item["sku_code"],
                     "sku_name": item["sku_name"],
@@ -1727,7 +1765,7 @@ async def po_status(po_id: str, _user=Depends(auth_dependency)):
                     "qty_per_sku": bom["qty_per_sku"],
                     "required": required,
                     "stages": stages_data,
-                    "packed": packed,
+                    "packed": 0,
                 })
 
     completion = (total_packed / total_required * 100) if total_required > 0 else 0
@@ -1841,9 +1879,11 @@ async def create_entry(payload: ProductionEntryCreate, user: dict = Depends(auth
     po = await db.pos.find_one({"id": payload.po_id}, {"_id": 0})
     if not po:
         raise HTTPException(status_code=404, detail="PO not found")
-    sku = await db.skus.find_one({"id": payload.sku_id}, {"_id": 0})
-    if not sku:
-        raise HTTPException(status_code=404, detail="SKU not found")
+    sku_doc = None
+    if payload.sku_id:
+        sku_doc = await db.skus.find_one({"id": payload.sku_id}, {"_id": 0})
+        if not sku_doc:
+            raise HTTPException(status_code=404, detail="SKU not found")
     comp = await db.components.find_one({"id": payload.component_id}, {"_id": 0})
     if not comp:
         raise HTTPException(status_code=404, detail="Component not found")
@@ -1853,7 +1893,7 @@ async def create_entry(payload: ProductionEntryCreate, user: dict = Depends(auth
         "po_id": payload.po_id,
         "po_number": po["po_number"],
         "sku_id": payload.sku_id,
-        "sku_code": sku["code"],
+        "sku_code": sku_doc["code"] if sku_doc else None,
         "component_id": payload.component_id,
         "component_code": comp["code"],
         "component_name": comp["name"],
@@ -1878,6 +1918,148 @@ async def create_entry(payload: ProductionEntryCreate, user: dict = Depends(auth
         await db.pos.update_one({"id": payload.po_id}, {"$set": {"status": "in_progress"}})
 
     return strip_id(doc)
+
+
+# ============================================================
+# WIP STORE (component-level buffer between stages)
+# ============================================================
+# Stage flow for hardware: forging_check → machining_check → polishing_check → finishing_check
+# After a stage's OK qty is recorded, it becomes "input" for the next stage. The store balance
+# for a stage = sum(OK qty produced at PREV stage across all POs) − sum(OK qty consumed at THIS stage).
+# This balance is *not* tied to any specific PO — it represents component-level WIP available
+# for any current/future PO.
+HARDWARE_FLOW = [
+    "forging_check",
+    "machining_check",
+    "polishing_check",
+    "finishing_check",
+]
+
+
+@api.get("/wip/store/{stage}")
+async def wip_store(stage: str, _user=Depends(auth_dependency)):
+    """
+    Component-level WIP store *feeding* a given stage. Returns one row per component
+    with `available` = global(OK at prev_stage) − global(OK at this_stage).
+
+    Example: GET /api/wip/store/machining_check returns the Machining input store
+    (i.e., forged-but-not-yet-machined balance) per component.
+    """
+    if stage not in HARDWARE_FLOW:
+        raise HTTPException(status_code=400, detail=f"Stage must be one of {HARDWARE_FLOW}")
+    idx = HARDWARE_FLOW.index(stage)
+    if idx == 0:
+        raise HTTPException(status_code=400, detail="No upstream store for the first hardware stage")
+    prev_stage = HARDWARE_FLOW[idx - 1]
+
+    # Aggregate per-component across all POs
+    pipeline_prev = [
+        {"$match": {"stage": prev_stage}},
+        {"$group": {"_id": "$component_id", "qty": {"$sum": "$qty_accepted"}}},
+    ]
+    pipeline_curr = [
+        {"$match": {"stage": stage}},
+        {"$group": {"_id": "$component_id", "qty": {"$sum": "$qty_accepted"}}},
+    ]
+    prev_map = {d["_id"]: d["qty"] async for d in db.production_entries.aggregate(pipeline_prev)}
+    curr_map = {d["_id"]: d["qty"] async for d in db.production_entries.aggregate(pipeline_curr)}
+
+    comp_ids = set(prev_map.keys()) | set(curr_map.keys())
+    if not comp_ids:
+        return []
+
+    comps = await db.components.find({"id": {"$in": list(comp_ids)}}, {"_id": 0}).to_list(10000)
+    comp_by_id = {c["id"]: c for c in comps}
+
+    rows = []
+    for cid in comp_ids:
+        c = comp_by_id.get(cid)
+        if not c:
+            continue
+        produced = prev_map.get(cid, 0)
+        consumed = curr_map.get(cid, 0)
+        rows.append({
+            "component_id": cid,
+            "component_code": c["code"],
+            "component_name": c["name"],
+            "category": c.get("category", ""),
+            "subtype": c.get("subtype", ""),
+            "produced_upstream": produced,
+            "consumed_here": consumed,
+            "available": max(0, produced - consumed),
+        })
+    rows.sort(key=lambda r: r["component_code"])
+    return rows
+
+
+@api.get("/wip/hardware-summary")
+async def wip_hardware_summary(po_id: str, _user=Depends(auth_dependency)):
+    """
+    Per-component bulk summary for a PO's Hardware items. One row per component
+    with required qty + cumulative qty entered at every hardware stage (no SKU split).
+    Used by Forging / Machining / Polishing / Finishing entry pages.
+    """
+    po = await db.pos.find_one({"id": po_id}, {"_id": 0})
+    if not po:
+        raise HTTPException(status_code=404, detail="PO not found")
+
+    # Compute requirements per component from this PO's SKUs
+    required_by_cid: dict[str, dict] = {}
+    for item in po["items"]:
+        sku = await db.skus.find_one({"code": item["sku_code"]}, {"_id": 0})
+        if not sku:
+            continue
+        for bom in sku.get("bom", []) or []:
+            cid = bom["component_id"]
+            req = bom["qty_per_sku"] * item["qty"]
+            if cid not in required_by_cid:
+                required_by_cid[cid] = {
+                    "component_id": cid,
+                    "component_code": bom["component_code"],
+                    "component_name": bom["component_name"],
+                    "required": 0.0,
+                    "sku_breakup": [],
+                }
+            required_by_cid[cid]["required"] += req
+            required_by_cid[cid]["sku_breakup"].append({
+                "sku_code": item["sku_code"],
+                "sku_name": item["sku_name"],
+                "sku_qty": item["qty"],
+                "qty_per_sku": bom["qty_per_sku"],
+                "required": req,
+            })
+
+    if not required_by_cid:
+        return {"po": po, "components": []}
+
+    # Pull all entries for this PO + relevant components in one go
+    cids = list(required_by_cid.keys())
+    entries = await db.production_entries.find({
+        "po_id": po_id, "component_id": {"$in": cids},
+    }, {"_id": 0}).to_list(100000)
+
+    # Aggregate per (component_id, stage)
+    agg: dict[tuple, dict] = {}
+    for e in entries:
+        k = (e["component_id"], e["stage"])
+        if k not in agg:
+            agg[k] = {"accepted": 0.0, "rejected": 0.0, "checked": 0.0}
+        agg[k]["accepted"] += e.get("qty_accepted", 0)
+        agg[k]["rejected"] += e.get("qty_rejected", 0)
+        agg[k]["checked"] += e.get("qty_checked", 0)
+
+    out = []
+    for cid, info in required_by_cid.items():
+        stages = {}
+        for s in PRODUCTION_STAGES:
+            a = agg.get((cid, s), {"accepted": 0, "rejected": 0, "checked": 0})
+            stages[s] = a
+        out.append({
+            **info,
+            "stages": stages,
+        })
+    out.sort(key=lambda r: r["component_code"])
+    return {"po": po, "components": out}
 
 
 # ============================================================

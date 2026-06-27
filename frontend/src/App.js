@@ -16,9 +16,11 @@ import Clients from "@/pages/Clients";
 import Finishes from "@/pages/Finishes";
 import BOMTemplates from "@/pages/BOMTemplates";
 import {
-  ForgingPage, MachiningPage, PolishingPage, FinishingPage,
+  PolishingPage, FinishingPage,
   AssemblyPage, PackingPage, FinalCheckingPage,
 } from "@/pages/WIPStage";
+import WIPForging from "@/pages/WIPForging";
+import WIPMachining from "@/pages/WIPMachining";
 import Users from "@/pages/Users";
 import Scanner from "@/pages/Scanner";
 
@@ -58,8 +60,8 @@ function App() {
             <Route path="finishes" element={<Finishes />} />
             <Route path="bom-templates" element={<BOMTemplates />} />
             {/* Production WIP — one page per stage */}
-            <Route path="wip/forging" element={<ForgingPage />} />
-            <Route path="wip/machining" element={<MachiningPage />} />
+            <Route path="wip/forging" element={<WIPForging />} />
+            <Route path="wip/machining" element={<WIPMachining />} />
             <Route path="wip/polishing" element={<PolishingPage />} />
             <Route path="wip/finishing" element={<FinishingPage />} />
             <Route path="wip/assembly" element={<AssemblyPage />} />

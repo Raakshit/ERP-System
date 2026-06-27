@@ -77,7 +77,16 @@ Build a full-stack production tracking app for a factory. After receiving a Purc
 - P2: Replace confirm() with shadcn AlertDialog across master pages
 - P2: Add aria-describedby/DialogDescription to all dialogs for a11y
 
+## v4 Updates (2026-06-27) — WIP Forging & Machining (bulk-component model)
+- **Production-entry data model relaxed**: `sku_id` is now `Optional` on `ProductionEntryCreate` / `ProductionEntry`. Hardware-stage entries are logged at the **component level** (bulk, not per-SKU split). Assembly/Final-Checking/Packing entries can still carry a `sku_id` for traceability.
+- **New endpoint `GET /api/wip/hardware-summary?po_id=…`** — returns one row per unique Hardware component in a PO with cumulative qty at each production stage + per-SKU breakup (for traceability). Replaces the old per-SKU breakdown for hardware stages.
+- **New endpoint `GET /api/wip/store/{stage}`** — returns the component-level WIP store *feeding* a hardware stage, computed as `sum(OK at prev_stage across all POs) − sum(OK at this_stage across all POs)`. Drives the "Machining Store / Polishing Store / Finishing Store" buffers — these balances are NOT tied to any specific PO and can be drawn against future POs.
+- **PO status endpoint `GET /api/pos/{po_id}/status` updated**: Hardware bucket now emits **one row per component** (not per SKU) — `sku_code="*"`, `sku_name="(bulk)"` — and includes a `sku_breakup[]` field for drill-down. Non-Hardware buckets remain per-SKU requirement-only rows.
+- **`WIPForging` page (new, replaces placeholder)** — 3-step flow: Client → PO → Hardware-component bulk table. Operator enters OK qty + Reject qty per component; OK flows to Machining. Each row has an expand chevron showing the SKU-breakup for that component.
+- **`WIPMachining` page (new, replaces placeholder)** — same flow but column set is component / PO Required / **Machining Store** (forged − machined) / Machined (this PO) / Rejected / Sent to Polishing / inputs. Submit is blocked when OK qty > store balance; over-production relative to PO is allowed (surplus auto-rolls into the Polishing store).
+- **Architecture note**: This implements the user's "store between stages" model: e.g., Forge 2000 → Machine 1500 → leaves 500 in Machining Store, no longer tied to the originating PO. Verified via curl test on the seeded PO 6092166 / ARK032-BASE.
+
 ## Next Tasks
-- Build AI Checker mobile flow (Gemini 3 Flash + Object Storage)
-- Surface row-level Excel validation errors
-- Add PDF export for PO completion report
+- Replicate the same bulk + store-balance flow for Polishing, Finishing (HARDWARE_FLOW already wired on backend; just need 2 new frontend pages mirroring Machining)
+- Assembly / Final-Checking / Packing pages — switch to per-SKU bulk entry (different model from hardware stages)
+- AI Image Recognition Checker flow (Gemini 3 Flash vision)
