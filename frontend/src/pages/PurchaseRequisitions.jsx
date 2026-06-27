@@ -1,0 +1,385 @@
+import { useEffect, useMemo, useState } from "react";
+import api from "@/lib/api";
+import { Card } from "@/components/ui/card";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
+import {
+  Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter,
+} from "@/components/ui/dialog";
+import { FileText, Loader2, ChevronDown, ChevronRight, Send, PackageCheck, Trash2, XCircle, Search, Plus } from "lucide-react";
+import { toast } from "sonner";
+import { useAuth } from "@/context/AuthContext";
+import CreatePRDialog from "@/components/CreatePRDialog";
+
+const STATUS_LABEL = {
+  draft:    { label: "Draft",    cls: "bg-slate-200 text-slate-700" },
+  sent:     { label: "Sent",     cls: "bg-blue-600 text-white" },
+  partial:  { label: "Partial",  cls: "bg-amber-500 text-white" },
+  received: { label: "Received", cls: "bg-emerald-600 text-white" },
+  closed:   { label: "Closed",   cls: "bg-slate-500 text-white" },
+};
+const STATUS_FILTERS = ["all", "draft", "sent", "partial", "received", "closed"];
+
+export default function PurchaseRequisitions() {
+  const { user } = useAuth();
+  const canEdit = ["admin", "supervisor"].includes(user?.role);
+  const [prs, setPrs] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [statusFilter, setStatusFilter] = useState("all");
+  const [search, setSearch] = useState("");
+  const [expanded, setExpanded] = useState(null);
+
+  // Receive dialog state
+  const [receivingPR, setReceivingPR] = useState(null);
+  const [receiveLines, setReceiveLines] = useState({}); // line_id -> qty
+  const [invoiceNo, setInvoiceNo] = useState("");
+
+  // Create dialog
+  const [createOpen, setCreateOpen] = useState(false);
+
+  const load = async () => {
+    setLoading(true);
+    try {
+      const { data } = await api.get("/purchase-requisitions");
+      setPrs(data);
+    } catch (e) {
+      toast.error(e.response?.data?.detail || "Failed to load PRs");
+    } finally { setLoading(false); }
+  };
+  useEffect(() => { load(); }, []);
+
+  const filtered = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return prs.filter((p) => {
+      if (statusFilter !== "all" && p.status !== statusFilter) return false;
+      if (q) {
+        const hay = `${p.pr_number} ${p.supplier_code} ${p.supplier_name} ${(p.lines || []).map(l => l.component_code).join(" ")}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [prs, statusFilter, search]);
+
+  const counts = useMemo(() => {
+    const map = { all: prs.length };
+    STATUS_FILTERS.slice(1).forEach((s) => { map[s] = prs.filter((p) => p.status === s).length; });
+    return map;
+  }, [prs]);
+
+  const sendPR = async (pr) => {
+    if (!confirm(`Mark ${pr.pr_number} as Sent to supplier?`)) return;
+    try {
+      await api.post(`/purchase-requisitions/${pr.id}/send`);
+      toast.success(`${pr.pr_number} sent`);
+      load();
+    } catch (e) {
+      toast.error(e.response?.data?.detail || "Failed to send");
+    }
+  };
+
+  const deletePR = async (pr) => {
+    if (!confirm(`Delete draft ${pr.pr_number}?`)) return;
+    try {
+      await api.delete(`/purchase-requisitions/${pr.id}`);
+      toast.success("Deleted");
+      load();
+    } catch (e) {
+      toast.error(e.response?.data?.detail || "Delete failed");
+    }
+  };
+
+  const closePR = async (pr) => {
+    if (!confirm(`Close ${pr.pr_number}? This freezes the PR.`)) return;
+    try {
+      await api.post(`/purchase-requisitions/${pr.id}/close`);
+      toast.success("Closed");
+      load();
+    } catch (e) {
+      toast.error(e.response?.data?.detail || "Close failed");
+    }
+  };
+
+  const openReceive = (pr) => {
+    setReceivingPR(pr);
+    const init = {};
+    (pr.lines || []).forEach((l) => {
+      const remaining = Math.max(0, (l.qty || 0) - (l.received_qty || 0));
+      init[l.id] = remaining;
+    });
+    setReceiveLines(init);
+    setInvoiceNo("");
+  };
+
+  const submitReceive = async () => {
+    if (!receivingPR) return;
+    const lines = Object.entries(receiveLines)
+      .filter(([, q]) => Number(q) > 0)
+      .map(([line_id, q]) => ({ line_id, qty_received: Number(q) }));
+    if (lines.length === 0) { toast.error("Enter at least one receipt qty"); return; }
+    try {
+      await api.post(`/purchase-requisitions/${receivingPR.id}/receive`, { lines, invoice_no: invoiceNo });
+      toast.success("Receipt recorded · inventory updated");
+      setReceivingPR(null);
+      load();
+    } catch (e) {
+      toast.error(e.response?.data?.detail || "Receipt failed");
+    }
+  };
+
+  return (
+    <div className="p-6 lg:p-10 space-y-6" data-testid="prs-page">
+      <div className="flex items-start justify-between gap-4 flex-wrap">
+        <div className="flex items-start gap-3">
+          <div className="h-10 w-10 flex items-center justify-center bg-blue-50 border border-blue-300 text-blue-700">
+            <FileText className="h-5 w-5" strokeWidth={2} />
+          </div>
+          <div>
+            <div className="mono text-[10px] uppercase tracking-[0.2em] text-slate-500">MRP · Procurement</div>
+            <h1 className="display font-bold tracking-tight text-2xl text-slate-900">Purchase Requisitions</h1>
+            <div className="mono text-[11px] text-slate-500 mt-1">
+              Vendor orders generated from MRP Shortages or created manually. Receipts auto-post to Global Inventory.
+            </div>
+          </div>
+        </div>
+        <div className="flex items-center gap-2">
+          {canEdit && (
+            <Button onClick={() => setCreateOpen(true)} className="rounded-none bg-[#0052CC] hover:bg-[#0043A6]" data-testid="prs-new-btn">
+              <Plus className="h-4 w-4 mr-2" /> New PR
+            </Button>
+          )}
+          <Button onClick={load} disabled={loading} variant="outline" className="rounded-none" data-testid="prs-refresh">
+            {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : "Refresh"}
+          </Button>
+        </div>
+      </div>
+
+      <Card className="rounded-none border-slate-200">
+        <div className="px-4 py-3 border-b border-slate-200 bg-slate-50 flex items-center justify-between flex-wrap gap-3">
+          <div className="flex border border-slate-300 bg-white">
+            {STATUS_FILTERS.map((s, i) => (
+              <button key={s} onClick={() => setStatusFilter(s)}
+                className={`px-3 py-1.5 mono text-[10px] uppercase tracking-widest ${statusFilter === s ? "bg-slate-900 text-white font-bold" : "text-slate-600 hover:bg-slate-50"} ${i > 0 ? "border-l border-slate-300" : ""}`}
+                data-testid={`prs-filter-${s}`}>
+                {s === "all" ? "All" : STATUS_LABEL[s]?.label || s}
+                <span className="ml-1.5 opacity-70">({counts[s] || 0})</span>
+              </button>
+            ))}
+          </div>
+          <div className="relative w-72">
+            <Search className="h-3.5 w-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400" />
+            <Input data-testid="prs-search" placeholder="Search PR, supplier, component…" value={search} onChange={(e) => setSearch(e.target.value)} className="rounded-none pl-8 h-9 text-sm" />
+          </div>
+        </div>
+
+        {loading ? (
+          <div className="p-10 flex items-center justify-center text-slate-400 mono text-xs">
+            <Loader2 className="h-4 w-4 animate-spin mr-2" /> Loading…
+          </div>
+        ) : filtered.length === 0 ? (
+          <div className="p-10 text-center text-sm text-slate-400 mono">
+            No PRs match the filters.
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead className="bg-white border-b border-slate-200">
+                <tr className="text-left mono text-[10px] uppercase tracking-widest text-slate-600">
+                  <th className="px-3 py-3 w-8"></th>
+                  <th className="px-3 py-3">PR #</th>
+                  <th className="px-3 py-3">Supplier</th>
+                  <th className="px-3 py-3">Created</th>
+                  <th className="px-3 py-3">Expected</th>
+                  <th className="px-3 py-3 text-right">Lines</th>
+                  <th className="px-3 py-3 text-right">Subtotal</th>
+                  <th className="px-3 py-3">Status</th>
+                  <th className="px-3 py-3 text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {filtered.map((pr) => (
+                  <PRRow
+                    key={pr.id}
+                    pr={pr}
+                    open={expanded === pr.id}
+                    onToggle={() => setExpanded(expanded === pr.id ? null : pr.id)}
+                    canEdit={canEdit}
+                    onSend={() => sendPR(pr)}
+                    onReceive={() => openReceive(pr)}
+                    onDelete={() => deletePR(pr)}
+                    onClose={() => closePR(pr)}
+                  />
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </Card>
+
+      {/* Receive dialog */}
+      <Dialog open={!!receivingPR} onOpenChange={(v) => !v && setReceivingPR(null)}>
+        <DialogContent className="rounded-none max-w-2xl max-h-[90vh] overflow-y-auto" data-testid="pr-receive-dialog">
+          <DialogHeader>
+            <DialogTitle className="display font-bold tracking-tight">
+              Receive against {receivingPR?.pr_number}
+            </DialogTitle>
+          </DialogHeader>
+          {receivingPR && (
+            <div className="space-y-4">
+              <div className="text-xs mono text-slate-600">
+                Supplier: <span className="font-bold text-slate-900">{receivingPR.supplier_name}</span>
+              </div>
+              <div>
+                <Label className="mono text-[10px] uppercase tracking-widest">Invoice / Challan No.</Label>
+                <Input data-testid="pr-receive-invoice" value={invoiceNo} onChange={(e) => setInvoiceNo(e.target.value)} className="mt-1 rounded-none mono" placeholder="optional" />
+              </div>
+              <table className="w-full text-xs">
+                <thead className="bg-slate-50 border-b border-slate-200">
+                  <tr className="text-left mono text-[10px] uppercase tracking-widest text-slate-600">
+                    <th className="px-2 py-2">Component</th>
+                    <th className="px-2 py-2 text-right">Ordered</th>
+                    <th className="px-2 py-2 text-right">Already</th>
+                    <th className="px-2 py-2 text-right">Remaining</th>
+                    <th className="px-2 py-2 text-right">Receive now</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {receivingPR.lines.map((li) => {
+                    const remaining = Math.max(0, (li.qty || 0) - (li.received_qty || 0));
+                    return (
+                      <tr key={li.id} className="border-b border-slate-100">
+                        <td className="px-2 py-1.5">
+                          <div className="mono font-bold text-slate-900">{li.component_code}</div>
+                          <div className="text-[11px] text-slate-700">{li.component_name}</div>
+                        </td>
+                        <td className="px-2 py-1.5 text-right mono tabular-nums">{li.qty}</td>
+                        <td className="px-2 py-1.5 text-right mono tabular-nums text-emerald-700">{li.received_qty || 0}</td>
+                        <td className="px-2 py-1.5 text-right mono tabular-nums text-amber-700">{remaining}</td>
+                        <td className="px-2 py-1.5 text-right">
+                          <Input
+                            type="number" min="0" max={remaining} step="any"
+                            value={receiveLines[li.id] ?? ""}
+                            onChange={(e) => setReceiveLines({ ...receiveLines, [li.id]: e.target.value })}
+                            className="rounded-none h-8 text-right mono w-24 ml-auto"
+                            data-testid={`pr-receive-qty-${li.component_code}`}
+                            disabled={remaining <= 0}
+                          />
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+          <DialogFooter>
+            <Button onClick={submitReceive} className="rounded-none bg-[#0052CC] hover:bg-[#0043A6] w-full h-11" data-testid="pr-receive-submit">
+              <PackageCheck className="h-4 w-4 mr-2" /> Confirm Receipt
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+      {/* Create dialog */}
+      <CreatePRDialog open={createOpen} onOpenChange={setCreateOpen} onCreated={load} />
+    </div>
+  );
+}
+
+function PRRow({ pr, open, onToggle, canEdit, onSend, onReceive, onDelete, onClose }) {
+  const st = STATUS_LABEL[pr.status] || { label: pr.status, cls: "bg-slate-200 text-slate-700" };
+  const totalRecv = (pr.lines || []).reduce((s, l) => s + (l.received_qty || 0), 0);
+  const totalOrd = (pr.lines || []).reduce((s, l) => s + (l.qty || 0), 0);
+  return (
+    <>
+      <tr className="border-b border-slate-100 hover:bg-slate-50/50" data-testid={`pr-row-${pr.pr_number}`}>
+        <td className="px-3 py-2.5 align-top">
+          <button onClick={onToggle} className="text-slate-400 hover:text-slate-700" data-testid={`pr-expand-${pr.pr_number}`}>
+            {open ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
+          </button>
+        </td>
+        <td className="px-3 py-2.5 mono font-bold text-slate-900">{pr.pr_number}</td>
+        <td className="px-3 py-2.5">
+          <div className="mono text-xs font-bold text-slate-900">{pr.supplier_code}</div>
+          <div className="text-[11px] text-slate-700">{pr.supplier_name}</div>
+        </td>
+        <td className="px-3 py-2.5 mono text-[11px] tabular-nums text-slate-600">{(pr.created_at || "").slice(0, 10)}</td>
+        <td className="px-3 py-2.5 mono text-[11px] tabular-nums text-slate-700">{pr.expected_date || "—"}</td>
+        <td className="px-3 py-2.5 text-right mono tabular-nums text-slate-800">{(pr.lines || []).length}</td>
+        <td className="px-3 py-2.5 text-right mono tabular-nums font-bold text-slate-900">{pr.subtotal ? `₹ ${pr.subtotal.toLocaleString()}` : "—"}</td>
+        <td className="px-3 py-2.5">
+          <span className={`mono text-[10px] uppercase tracking-widest px-1.5 py-0.5 font-bold ${st.cls}`}>{st.label}</span>
+          {pr.status === "partial" && (
+            <div className="mono text-[10px] text-slate-500 mt-0.5">{Math.round(totalRecv)}/{Math.round(totalOrd)}</div>
+          )}
+        </td>
+        <td className="px-3 py-2.5 text-right">
+          <div className="flex justify-end gap-1">
+            {canEdit && pr.status === "draft" && (
+              <button onClick={onSend} title="Send to supplier" className="p-1.5 text-blue-600 hover:text-blue-800" data-testid={`pr-send-${pr.pr_number}`}>
+                <Send className="h-4 w-4" />
+              </button>
+            )}
+            {canEdit && ["sent", "partial"].includes(pr.status) && (
+              <button onClick={onReceive} title="Record receipt" className="p-1.5 text-emerald-700 hover:text-emerald-900" data-testid={`pr-receive-${pr.pr_number}`}>
+                <PackageCheck className="h-4 w-4" />
+              </button>
+            )}
+            {canEdit && pr.status === "draft" && (
+              <button onClick={onDelete} title="Delete draft" className="p-1.5 text-slate-500 hover:text-red-600" data-testid={`pr-delete-${pr.pr_number}`}>
+                <Trash2 className="h-4 w-4" />
+              </button>
+            )}
+            {canEdit && !["closed", "draft"].includes(pr.status) && (
+              <button onClick={onClose} title="Close PR" className="p-1.5 text-slate-500 hover:text-slate-900" data-testid={`pr-close-${pr.pr_number}`}>
+                <XCircle className="h-4 w-4" />
+              </button>
+            )}
+          </div>
+        </td>
+      </tr>
+      {open && (
+        <tr className="border-b border-slate-100 bg-slate-50/50">
+          <td></td>
+          <td colSpan={8} className="px-3 py-3">
+            <div className="mono text-[10px] uppercase tracking-widest text-slate-500 mb-2">Lines ({(pr.lines || []).length})</div>
+            <table className="w-full text-xs">
+              <thead>
+                <tr className="text-left text-slate-500 mono text-[10px] uppercase tracking-widest border-b border-slate-200">
+                  <th className="py-1 pr-3">Component</th>
+                  <th className="py-1 pr-3">Cat · Subtype</th>
+                  <th className="py-1 pr-3">Scope</th>
+                  <th className="py-1 pr-3 text-right">Qty</th>
+                  <th className="py-1 pr-3 text-right">Received</th>
+                  <th className="py-1 pr-3 text-right">Rate</th>
+                  <th className="py-1 pr-3 text-right">Amount</th>
+                </tr>
+              </thead>
+              <tbody>
+                {(pr.lines || []).map((li) => (
+                  <tr key={li.id} className="border-b border-slate-100">
+                    <td className="py-1 pr-3">
+                      <div className="mono font-bold text-slate-900">{li.component_code}</div>
+                      <div className="text-[11px] text-slate-700">{li.component_name}</div>
+                    </td>
+                    <td className="py-1 pr-3 mono text-[10px] uppercase tracking-widest text-slate-600">{li.category}{li.subtype ? ` · ${li.subtype}` : ""}</td>
+                    <td className="py-1 pr-3 mono text-[10px] text-slate-700">{li.scope}</td>
+                    <td className="py-1 pr-3 text-right mono tabular-nums font-bold">{li.qty}</td>
+                    <td className="py-1 pr-3 text-right mono tabular-nums text-emerald-700">{li.received_qty || 0}</td>
+                    <td className="py-1 pr-3 text-right mono tabular-nums">{li.rate ? `₹ ${li.rate}` : "—"}</td>
+                    <td className="py-1 pr-3 text-right mono tabular-nums font-bold">{li.amount ? `₹ ${li.amount.toLocaleString()}` : "—"}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            {pr.notes && (
+              <div className="mt-3 text-[11px] text-slate-600">
+                <span className="mono uppercase tracking-widest text-slate-500">Notes: </span>{pr.notes}
+              </div>
+            )}
+          </td>
+        </tr>
+      )}
+    </>
+  );
+}

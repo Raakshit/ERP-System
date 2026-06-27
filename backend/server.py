@@ -747,6 +747,368 @@ async def delete_finish(finish_id: str, _user=Depends(require_role("admin"))):
 
 
 # ============================================================
+# SUPPLIERS (MRP Phase 2)
+# ============================================================
+class SupplierCreate(BaseModel):
+    code: str
+    name: str
+    contact_person: Optional[str] = ""
+    email: Optional[str] = ""
+    phone: Optional[str] = ""
+    address: Optional[str] = ""
+    gst_number: Optional[str] = ""
+    lead_time_days: Optional[int] = 0
+    payment_terms: Optional[str] = ""
+    components_supplied: List[str] = []  # list of component_id
+    notes: Optional[str] = ""
+
+
+@api.get("/suppliers")
+async def list_suppliers(_user=Depends(auth_dependency)):
+    return await list_docs(db.suppliers, sort=[("name", 1)], limit=100000)
+
+
+@api.post("/suppliers")
+async def create_supplier(payload: SupplierCreate, _user=Depends(require_role("admin", "supervisor"))):
+    code = payload.code.strip().upper()
+    if not code or not payload.name.strip():
+        raise HTTPException(status_code=400, detail="Code and name required")
+    if await db.suppliers.find_one({"code": code}):
+        raise HTTPException(status_code=409, detail="Supplier code already exists")
+    doc = {
+        "id": new_id(),
+        "code": code,
+        "name": payload.name.strip(),
+        "contact_person": payload.contact_person or "",
+        "email": payload.email or "",
+        "phone": payload.phone or "",
+        "address": payload.address or "",
+        "gst_number": payload.gst_number or "",
+        "lead_time_days": int(payload.lead_time_days or 0),
+        "payment_terms": payload.payment_terms or "",
+        "components_supplied": list(payload.components_supplied or []),
+        "notes": payload.notes or "",
+        "created_at": now_iso(),
+    }
+    await db.suppliers.insert_one(doc)
+    return strip_id(doc)
+
+
+@api.put("/suppliers/{supplier_id}")
+async def update_supplier(supplier_id: str, payload: SupplierCreate, _user=Depends(require_role("admin", "supervisor"))):
+    code = payload.code.strip().upper()
+    existing = await db.suppliers.find_one({"code": code})
+    if existing and existing["id"] != supplier_id:
+        raise HTTPException(status_code=409, detail="Supplier code already exists")
+    res = await db.suppliers.update_one(
+        {"id": supplier_id},
+        {"$set": {
+            "code": code,
+            "name": payload.name.strip(),
+            "contact_person": payload.contact_person or "",
+            "email": payload.email or "",
+            "phone": payload.phone or "",
+            "address": payload.address or "",
+            "gst_number": payload.gst_number or "",
+            "lead_time_days": int(payload.lead_time_days or 0),
+            "payment_terms": payload.payment_terms or "",
+            "components_supplied": list(payload.components_supplied or []),
+            "notes": payload.notes or "",
+        }},
+    )
+    if res.matched_count == 0:
+        raise HTTPException(status_code=404, detail="Supplier not found")
+    return strip_id(await db.suppliers.find_one({"id": supplier_id}))
+
+
+@api.delete("/suppliers/{supplier_id}")
+async def delete_supplier(supplier_id: str, _user=Depends(require_role("admin"))):
+    in_use = await db.purchase_requisitions.count_documents({"supplier_id": supplier_id})
+    if in_use:
+        raise HTTPException(status_code=400, detail=f"Supplier used by {in_use} PR(s); cannot delete")
+    res = await db.suppliers.delete_one({"id": supplier_id})
+    if res.deleted_count == 0:
+        raise HTTPException(status_code=404, detail="Supplier not found")
+    return {"ok": True}
+
+
+# ============================================================
+# PURCHASE REQUISITIONS (MRP Phase 2)
+# ============================================================
+# Statuses: draft → sent → partial → received | closed
+PR_STATUSES = ["draft", "sent", "partial", "received", "closed"]
+
+
+class PRLineIn(BaseModel):
+    component_id: str
+    qty: float
+    rate: Optional[float] = 0
+    scope: Optional[str] = "GLOBAL"   # GLOBAL or client_code (Hardware items)
+    store: Optional[str] = "main"     # main | machine | polish (only relevant for HW)
+    notes: Optional[str] = ""
+
+
+class PRCreate(BaseModel):
+    supplier_id: str
+    expected_date: Optional[str] = None
+    notes: Optional[str] = ""
+    lines: List[PRLineIn]
+    source: Optional[str] = "manual"  # "manual" | "shortages"
+
+
+class PRReceiveLine(BaseModel):
+    line_id: str
+    qty_received: float
+    store: Optional[str] = None       # override store if needed
+    client_code: Optional[str] = None # override scope for HW (else use line.scope)
+
+
+class PRReceive(BaseModel):
+    lines: List[PRReceiveLine]
+    invoice_no: Optional[str] = ""
+    received_date: Optional[str] = None
+
+
+async def _next_pr_number() -> str:
+    """Atomic per-year counter: PR-YYYY-#### (4 digits, zero-padded)."""
+    year = datetime.now(timezone.utc).strftime("%Y")
+    res = await db.counters.find_one_and_update(
+        {"_id": f"pr_seq_{year}"},
+        {"$inc": {"seq": 1}},
+        upsert=True,
+        return_document=True,
+    )
+    seq = (res or {}).get("seq", 1)
+    return f"PR-{year}-{seq:04d}"
+
+
+async def _enrich_pr_lines(lines_in: List[PRLineIn]) -> List[dict]:
+    """Resolve component metadata for each line; assign per-line ids."""
+    cids = [li.component_id for li in lines_in if li.component_id]
+    comps = await db.components.find({"id": {"$in": cids}}, {"_id": 0}).to_list(len(cids))
+    by_id = {c["id"]: c for c in comps}
+    enriched: List[dict] = []
+    for li in lines_in:
+        c = by_id.get(li.component_id)
+        if not c:
+            raise HTTPException(status_code=400, detail=f"Component not found: {li.component_id}")
+        if li.qty is None or li.qty <= 0:
+            raise HTTPException(status_code=400, detail=f"Line qty must be > 0 for {c.get('code')}")
+        enriched.append({
+            "id": new_id(),
+            "component_id": c["id"],
+            "component_code": c.get("code", ""),
+            "component_name": c.get("name", ""),
+            "category": c.get("category", ""),
+            "subtype": c.get("subtype", ""),
+            "scope": (li.scope or "GLOBAL").strip() or "GLOBAL",
+            "store": (li.store or "main").strip().lower() or "main",
+            "qty": float(li.qty),
+            "rate": float(li.rate or 0),
+            "amount": float(li.qty) * float(li.rate or 0),
+            "received_qty": 0.0,
+            "notes": li.notes or "",
+        })
+    return enriched
+
+
+@api.get("/purchase-requisitions")
+async def list_prs(
+    status: Optional[str] = None,
+    supplier_id: Optional[str] = None,
+    _user=Depends(auth_dependency),
+):
+    q: dict = {}
+    if status and status != "all":
+        if status not in PR_STATUSES:
+            raise HTTPException(status_code=400, detail=f"Invalid status. Must be one of {PR_STATUSES}")
+        q["status"] = status
+    if supplier_id:
+        q["supplier_id"] = supplier_id
+    return await list_docs(db.purchase_requisitions, q, sort=[("created_at", -1)], limit=5000)
+
+
+@api.get("/purchase-requisitions/{pr_id}")
+async def get_pr(pr_id: str, _user=Depends(auth_dependency)):
+    doc = await db.purchase_requisitions.find_one({"id": pr_id}, {"_id": 0})
+    if not doc:
+        raise HTTPException(status_code=404, detail="PR not found")
+    return doc
+
+
+@api.post("/purchase-requisitions")
+async def create_pr(payload: PRCreate, user=Depends(require_role("admin", "supervisor"))):
+    supplier = await db.suppliers.find_one({"id": payload.supplier_id}, {"_id": 0})
+    if not supplier:
+        raise HTTPException(status_code=404, detail="Supplier not found")
+    if not payload.lines:
+        raise HTTPException(status_code=400, detail="At least one line is required")
+    lines = await _enrich_pr_lines(payload.lines)
+    pr_no = await _next_pr_number()
+    doc = {
+        "id": new_id(),
+        "pr_number": pr_no,
+        "supplier_id": supplier["id"],
+        "supplier_code": supplier["code"],
+        "supplier_name": supplier["name"],
+        "supplier_lead_time_days": supplier.get("lead_time_days", 0),
+        "status": "draft",
+        "expected_date": payload.expected_date or "",
+        "notes": payload.notes or "",
+        "source": payload.source or "manual",
+        "lines": lines,
+        "subtotal": round(sum(li["amount"] for li in lines), 2),
+        "created_at": now_iso(),
+        "created_by": user["id"],
+        "created_by_name": user["name"],
+        "sent_at": None,
+        "last_received_at": None,
+    }
+    await db.purchase_requisitions.insert_one(doc)
+    return strip_id(doc)
+
+
+@api.put("/purchase-requisitions/{pr_id}")
+async def update_pr(pr_id: str, payload: PRCreate, _user=Depends(require_role("admin", "supervisor"))):
+    pr = await db.purchase_requisitions.find_one({"id": pr_id}, {"_id": 0})
+    if not pr:
+        raise HTTPException(status_code=404, detail="PR not found")
+    if pr["status"] != "draft":
+        raise HTTPException(status_code=400, detail="Only draft PRs can be edited")
+    supplier = await db.suppliers.find_one({"id": payload.supplier_id}, {"_id": 0})
+    if not supplier:
+        raise HTTPException(status_code=404, detail="Supplier not found")
+    if not payload.lines:
+        raise HTTPException(status_code=400, detail="At least one line is required")
+    lines = await _enrich_pr_lines(payload.lines)
+    await db.purchase_requisitions.update_one(
+        {"id": pr_id},
+        {"$set": {
+            "supplier_id": supplier["id"],
+            "supplier_code": supplier["code"],
+            "supplier_name": supplier["name"],
+            "supplier_lead_time_days": supplier.get("lead_time_days", 0),
+            "expected_date": payload.expected_date or "",
+            "notes": payload.notes or "",
+            "lines": lines,
+            "subtotal": round(sum(li["amount"] for li in lines), 2),
+        }},
+    )
+    return strip_id(await db.purchase_requisitions.find_one({"id": pr_id}))
+
+
+@api.post("/purchase-requisitions/{pr_id}/send")
+async def send_pr(pr_id: str, _user=Depends(require_role("admin", "supervisor"))):
+    pr = await db.purchase_requisitions.find_one({"id": pr_id}, {"_id": 0})
+    if not pr:
+        raise HTTPException(status_code=404, detail="PR not found")
+    if pr["status"] != "draft":
+        raise HTTPException(status_code=400, detail=f"PR is already {pr['status']}")
+    await db.purchase_requisitions.update_one(
+        {"id": pr_id}, {"$set": {"status": "sent", "sent_at": now_iso()}}
+    )
+    return strip_id(await db.purchase_requisitions.find_one({"id": pr_id}))
+
+
+@api.post("/purchase-requisitions/{pr_id}/receive")
+async def receive_pr(pr_id: str, payload: PRReceive, user=Depends(require_role("admin", "supervisor"))):
+    pr = await db.purchase_requisitions.find_one({"id": pr_id}, {"_id": 0})
+    if not pr:
+        raise HTTPException(status_code=404, detail="PR not found")
+    if pr["status"] not in ("sent", "partial"):
+        raise HTTPException(status_code=400, detail=f"Cannot receive against a {pr['status']} PR")
+    if not payload.lines:
+        raise HTTPException(status_code=400, detail="At least one receipt line is required")
+
+    line_by_id = {li["id"]: li for li in pr.get("lines", [])}
+    recv_date = (payload.received_date or now_iso()[:10])
+    inv_no = (payload.invoice_no or "").strip()
+
+    inventory_docs: list[dict] = []
+    for rcv in payload.lines:
+        line = line_by_id.get(rcv.line_id)
+        if not line:
+            raise HTTPException(status_code=400, detail=f"Unknown line_id: {rcv.line_id}")
+        if rcv.qty_received is None or rcv.qty_received <= 0:
+            continue  # skip zero/blank
+        remaining = float(line["qty"]) - float(line.get("received_qty", 0) or 0)
+        if rcv.qty_received > remaining + 1e-6:
+            raise HTTPException(status_code=400, detail=f"Receipt exceeds remaining qty for {line['component_code']} (remaining {remaining})")
+        line["received_qty"] = float(line.get("received_qty", 0) or 0) + float(rcv.qty_received)
+
+        # Build inventory_adjustment doc — store=main for non-HW; HW goes to selected store
+        cc = (rcv.client_code or line.get("scope") or "GLOBAL").strip() or "GLOBAL"
+        store = (rcv.store or line.get("store") or "main").strip().lower()
+        if store not in ("machine", "polish", "main"):
+            store = "main"
+        inventory_docs.append({
+            "id": new_id(),
+            "client_code": cc,
+            "component_id": line["component_id"],
+            "component_code": line.get("component_code", ""),
+            "component_name": line.get("component_name", ""),
+            "store": store,
+            "type": "receipt",
+            "qty": float(rcv.qty_received),
+            "reason": f"PR {pr['pr_number']} · supplier {pr['supplier_code']}" + (f" · inv {inv_no}" if inv_no else ""),
+            "vendor_name": pr["supplier_name"],
+            "invoice_no": inv_no,
+            "effective_date": recv_date,
+            "created_at": now_iso(),
+            "created_by": user["id"],
+            "created_by_name": user["name"],
+            "pr_id": pr["id"],
+            "pr_number": pr["pr_number"],
+            "pr_line_id": line["id"],
+        })
+
+    if inventory_docs:
+        await db.inventory_adjustments.insert_many(inventory_docs)
+
+    # Recompute PR status
+    all_full = all(
+        float(li.get("received_qty", 0) or 0) >= float(li["qty"]) - 1e-6
+        for li in pr["lines"]
+    )
+    any_received = any(float(li.get("received_qty", 0) or 0) > 0 for li in pr["lines"])
+    new_status = "received" if all_full else ("partial" if any_received else pr["status"])
+
+    await db.purchase_requisitions.update_one(
+        {"id": pr_id},
+        {"$set": {
+            "lines": pr["lines"],
+            "status": new_status,
+            "last_received_at": now_iso(),
+        }},
+    )
+    return strip_id(await db.purchase_requisitions.find_one({"id": pr_id}))
+
+
+@api.post("/purchase-requisitions/{pr_id}/close")
+async def close_pr(pr_id: str, _user=Depends(require_role("admin", "supervisor"))):
+    pr = await db.purchase_requisitions.find_one({"id": pr_id}, {"_id": 0})
+    if not pr:
+        raise HTTPException(status_code=404, detail="PR not found")
+    if pr["status"] == "closed":
+        return strip_id(pr)
+    await db.purchase_requisitions.update_one(
+        {"id": pr_id}, {"$set": {"status": "closed"}}
+    )
+    return strip_id(await db.purchase_requisitions.find_one({"id": pr_id}))
+
+
+@api.delete("/purchase-requisitions/{pr_id}")
+async def delete_pr(pr_id: str, _user=Depends(require_role("admin", "supervisor"))):
+    pr = await db.purchase_requisitions.find_one({"id": pr_id}, {"_id": 0})
+    if not pr:
+        raise HTTPException(status_code=404, detail="PR not found")
+    if pr["status"] not in ("draft",):
+        raise HTTPException(status_code=400, detail="Only draft PRs can be deleted")
+    await db.purchase_requisitions.delete_one({"id": pr_id})
+    return {"ok": True}
+
+
+# ============================================================
 # COMPONENTS
 # ============================================================
 @api.get("/components")

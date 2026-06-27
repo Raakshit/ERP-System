@@ -26,6 +26,8 @@ import ComponentLife from "@/pages/ComponentLife";
 import ComponentInventory from "@/pages/ComponentInventory";
 import GlobalInventory from "@/pages/GlobalInventory";
 import MRPShortages from "@/pages/MRPShortages";
+import Suppliers from "@/pages/Suppliers";
+import PurchaseRequisitions from "@/pages/PurchaseRequisitions";
 import BulkBomEditor from "@/pages/BulkBomEditor";
 import Users from "@/pages/Users";
 import Scanner from "@/pages/Scanner";
@@ -77,6 +79,8 @@ function App() {
             <Route path="inventory/global" element={<GlobalInventory />} />
             <Route path="wip/final-checking" element={<WIPFinalChecking />} />
             <Route path="mrp/shortages" element={<MRPShortages />} />
+            <Route path="mrp/suppliers" element={<Suppliers />} />
+            <Route path="mrp/purchase-requisitions" element={<PurchaseRequisitions />} />
             <Route path="bulk-bom-editor" element={<BulkBomEditor />} />
             <Route
               path="users"

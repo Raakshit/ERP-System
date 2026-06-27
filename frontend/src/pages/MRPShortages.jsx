@@ -3,8 +3,9 @@ import api from "@/lib/api";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
-import { AlertTriangle, Search, Loader2, ChevronDown, ChevronRight, Boxes, CheckCircle2 } from "lucide-react";
+import { AlertTriangle, Search, Loader2, ChevronDown, ChevronRight, Boxes, CheckCircle2, FileText } from "lucide-react";
 import { toast } from "sonner";
+import CreatePRDialog from "@/components/CreatePRDialog";
 
 /**
  * MRP — Shortages Dashboard (Phase 1c).
@@ -25,6 +26,9 @@ export default function MRPShortages() {
   const [filterMode, setFilterMode] = useState("shortages"); // "shortages" | "all"
   const [categoryFilter, setCategoryFilter] = useState("all");
   const [subtypeFilter, setSubtypeFilter] = useState("all");
+  const [selected, setSelected] = useState(new Set()); // keys: `${component_id}|${scope}`
+  const [prefillLines, setPrefillLines] = useState([]);
+  const [createOpen, setCreateOpen] = useState(false);
 
   const load = async () => {
     setLoading(true);
@@ -104,6 +108,33 @@ export default function MRPShortages() {
         </Button>
       </div>
 
+      {/* Selection bar */}
+      {selected.size > 0 && (
+        <div className="bg-blue-600 text-white px-4 py-2.5 flex items-center justify-between flex-wrap gap-3 -mx-6 lg:-mx-10 px-6 lg:px-10" data-testid="mrp-selection-bar">
+          <div className="mono text-[11px] uppercase tracking-widest">
+            {selected.size} component{selected.size === 1 ? "" : "s"} selected
+          </div>
+          <div className="flex items-center gap-2">
+            <button onClick={() => setSelected(new Set())} className="mono text-[10px] uppercase tracking-widest px-3 py-1.5 border border-white/30 hover:bg-white/10" data-testid="mrp-selection-clear">Clear</button>
+            <button
+              onClick={() => {
+                const rowsByKey = new Map(allRows.map((r) => [`${r.component_id}|${r.scope}`, r]));
+                const lines = [...selected]
+                  .map((k) => rowsByKey.get(k))
+                  .filter(Boolean)
+                  .map((r) => ({ component_id: r.component_id, qty: Math.ceil(r.shortage || r.required), scope: r.scope }));
+                setPrefillLines(lines);
+                setCreateOpen(true);
+              }}
+              className="mono text-[10px] uppercase tracking-widest px-3 py-1.5 bg-white text-blue-700 font-bold hover:bg-blue-50"
+              data-testid="mrp-create-pr-btn"
+            >
+              <FileText className="h-3.5 w-3.5 inline mr-1" /> Create PR
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* KPIs */}
       <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
         <KpiCard label="Active POs" value={data?.po_count ?? "—"} accent="text-slate-900" icon={Boxes} />
@@ -172,6 +203,22 @@ export default function MRPShortages() {
               <thead className="bg-white border-b border-slate-200">
                 <tr className="text-left mono text-[10px] uppercase tracking-widest text-slate-600">
                   <th className="px-3 py-3 w-8"></th>
+                  <th className="px-3 py-3 w-8">
+                    <input
+                      type="checkbox"
+                      data-testid="mrp-select-all"
+                      checked={filtered.length > 0 && filtered.every((r) => selected.has(`${r.component_id}|${r.scope}`))}
+                      onChange={(e) => {
+                        const next = new Set(selected);
+                        if (e.target.checked) {
+                          filtered.forEach((r) => next.add(`${r.component_id}|${r.scope}`));
+                        } else {
+                          filtered.forEach((r) => next.delete(`${r.component_id}|${r.scope}`));
+                        }
+                        setSelected(next);
+                      }}
+                    />
+                  </th>
                   <th className="px-3 py-3 min-w-[320px]">Component</th>
                   <th className="px-3 py-3">Category</th>
                   <th className="px-3 py-3">Scope</th>
@@ -183,12 +230,31 @@ export default function MRPShortages() {
                 </tr>
               </thead>
               <tbody>
-                {filtered.map((r) => <ShortageRow key={`${r.component_id}|${r.scope}`} r={r} />)}
+                {filtered.map((r) => (
+                  <ShortageRow
+                    key={`${r.component_id}|${r.scope}`}
+                    r={r}
+                    isSelected={selected.has(`${r.component_id}|${r.scope}`)}
+                    onToggleSelect={() => {
+                      const k = `${r.component_id}|${r.scope}`;
+                      const next = new Set(selected);
+                      if (next.has(k)) next.delete(k); else next.add(k);
+                      setSelected(next);
+                    }}
+                  />
+                ))}
               </tbody>
             </table>
           </div>
         )}
       </Card>
+
+      <CreatePRDialog
+        open={createOpen}
+        onOpenChange={setCreateOpen}
+        prefillLines={prefillLines}
+        onCreated={() => { setSelected(new Set()); load(); }}
+      />
     </div>
   );
 }
@@ -207,17 +273,25 @@ function KpiCard({ label, value, accent, icon: Icon, testid }) {
   );
 }
 
-function ShortageRow({ r }) {
+function ShortageRow({ r, isSelected, onToggleSelect }) {
   const [open, setOpen] = useState(false);
   const isShort = r.shortage > 0;
 
   return (
     <>
-      <tr className={`border-b border-slate-100 ${isShort ? "hover:bg-red-50/40" : "hover:bg-emerald-50/40"}`} data-testid={`mrp-row-${r.component_code}`}>
+      <tr className={`border-b border-slate-100 ${isShort ? "hover:bg-red-50/40" : "hover:bg-emerald-50/40"} ${isSelected ? "bg-blue-50" : ""}`} data-testid={`mrp-row-${r.component_code}`}>
         <td className="px-3 py-2.5 align-top">
           <button onClick={() => setOpen((v) => !v)} className="text-slate-400 hover:text-slate-700" data-testid={`mrp-expand-${r.component_code}`}>
             {open ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
           </button>
+        </td>
+        <td className="px-3 py-2.5 align-top">
+          <input
+            type="checkbox"
+            checked={isSelected}
+            onChange={onToggleSelect}
+            data-testid={`mrp-select-${r.component_code}`}
+          />
         </td>
         <td className="px-3 py-2.5 min-w-[320px]">
           <div className="mono font-bold text-slate-900 text-sm">{r.component_code}</div>
@@ -252,6 +326,7 @@ function ShortageRow({ r }) {
       </tr>
       {open && (
         <tr className="border-b border-slate-100 bg-slate-50/50">
+          <td></td>
           <td></td>
           <td colSpan={8} className="px-3 py-3">
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">

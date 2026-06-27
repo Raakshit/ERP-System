@@ -1,0 +1,50 @@
+{
+  "summary": "MRP Phase 2 (Suppliers & Purchase Requisitions) tested end-to-end. Backend: 16/17 pytest cases pass. Frontend: full lifecycle Draft → Sent → Partial → Received verified live in UI, plus MRP Shortages multi-select prefill of CreatePR dialog. One real backend spec violation found: POST /purchase-requisitions/{id}/close allows closing a Draft PR (PRD requires 400). One UI gap: shortage→PR creation appears to not persist the new PR (count unchanged after save). All other flows pass.",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "POST /api/purchase-requisitions/{id}/close", "issue": "Allows closing a PR while status='draft' (returns 200). Per PRD: 'works on sent/partial/received but not draft' — should return 400. Backend close_pr (server.py ~L1087) is missing a draft guard.", "priority": "HIGH"}
+    ],
+    "minor": [
+      {"endpoint": "DELETE /api/purchase-requisitions/{id}", "issue": "Currently allows admin AND supervisor. Spec for delete-supplier is admin-only — verify whether PR delete should also be admin-only for consistency."},
+      {"endpoint": "POST /api/purchase-requisitions (create_pr)", "issue": "Backend does NOT enforce 'each line must be non-Hardware' as stated in the test spec — Hardware components can be added as PR lines today. If this is a real constraint, add validation in _enrich_pr_lines."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [
+      {"flow": "MRP Shortages → multi-select → Create PR", "issue": "Dialog prefills 2 lines correctly and Save returns no UI error, but the PR list count stays unchanged after save (no new PR-2026-#### row appears). Save may be failing silently — no error toast was observed in test, console errors are only the hydration warning. Main agent should verify the create-from-shortages save handler in CreatePRDialog: confirm supplier_id + line.qty/rate are submitted and that the response is checked.", "affected_selectors": ["[data-testid='mrp-create-pr-btn']", "[data-testid='create-pr-save']"]}
+    ],
+    "design_issues": [
+      {"screen": "CreatePRDialog supplier <select>", "issues": ["Hydration warning: <span> cannot be a child of <option>. Dev-instrumentation wrapping inside <option> in CreatePRDialog.jsx:161. Cosmetic only, no functional impact."]},
+      {"screen": "PurchaseRequisitions actions", "issues": ["Send / Delete / Close all use native browser confirm(). Playwright/automation requires page.on('dialog', accept). Consider a styled in-app confirm modal for better UX and testability."]}
+    ]
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_suppliers_and_prs.py",
+    "/app/test_reports/pytest/suppliers_prs.xml"
+  ],
+  "action_items": [
+    "Add `if pr['status'] == 'draft': raise HTTPException(400, ...)` guard to close_pr() in server.py (~L1087).",
+    "Investigate why MRP Shortages → Create PR final save does not produce a new PR row (count stays 5 in the test). Likely the CreatePRDialog onSave/save callback path from MRPShortages.jsx is not awaited or response not handled.",
+    "(Optional) Decide if PR lines should be restricted to non-Hardware components and enforce on backend.",
+    "(Optional) Replace native confirm() with a shadcn AlertDialog for Send/Delete/Close in PurchaseRequisitions.jsx."
+  ],
+  "critical_code_review_comments": [
+    "_next_pr_number uses upsert + $inc atomically — safe under concurrent creation.",
+    "receive_pr correctly disallows further receipts once status='received' and emits inventory_adjustments scoped to client_code (defaults GLOBAL) — verified via /api/wip/component-inventory/adjustments.",
+    "delete_supplier checks db.purchase_requisitions.count_documents to block deletes — good. But the message reuses `f'Supplier used by {n} PR(s); cannot delete'` and the frontend should display this message in the toast (verify).",
+    "create_pr requires require_role('admin','supervisor') — manager correctly gets 403 (verified).",
+    "PR `lines[].id` is generated server-side via new_id() inside _enrich_pr_lines — good, ensures stable line_id for receipts.",
+    "close_pr is missing the draft-status guard (SPEC violation)."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_suppliers_and_prs.py (new)"
+  ],
+  "success_rate": {"backend": "94% (16/17)", "frontend": "~90% (lifecycle full pass; only shortage→PR save persistence unverified)"},
+  "test_credentials": "admin@prodflow.com/admin123, supervisor@prodflow.com/super123, manager@prodflow.com/mgr123",
+  "seed_data_creation": "Tests create transient TEST-SUP-*, TEST-PR-SUP-*, TEST-LK-* suppliers and PRs and clean them up. UI test left one supplier 'SUPT*' and a fully-received PR 'PR-2026-0013' for inspection.",
+  "retest_needed": true,
+  "main_agent_can_self_test": true,
+  "context_for_next_testing_agent": "Run pytest /app/backend/tests/test_suppliers_and_prs.py -v -n 0 (use -n 0 to disable xdist parallelism — module-scoped supplier fixtures collide across workers because they share TEST_-prefixed codes; uuid4 patch already applied for pr_supplier but TestSuppliers itself uses time.time() which is fine for sequential). After main agent fixes the close-draft 400 guard, the single failing test 'test_close_works_on_sent_not_on_draft' will pass. For the shortage→PR persistence bug, repro: login admin → /mrp/shortages → select 2 rows → Create PR → choose supplier+rates → Save → /mrp/purchase-requisitions → row count should increase but does not.",
+  "rca_of_the_issue": "1) close_pr bug — backend server.py line ~1087: function only returns early if status=='closed' and otherwise unconditionally sets status to 'closed'. Add explicit guard `if pr['status']=='draft': raise HTTPException(400,'Cannot close a draft PR')`. 2) Shortages → PR not persisting — needs investigation: likely CreatePRDialog.save() is called from MRP Shortages with a different callback/router that does not re-fetch the PR list, OR the save errored on Hardware-category components from shortages (which are commonly Hardware). Backend currently accepts them, so the failure is likely in the dialog open path (supplier required field validation or empty rate)."
+}
