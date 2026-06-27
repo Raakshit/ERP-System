@@ -15,15 +15,13 @@ import Components from "@/pages/Components";
 import Clients from "@/pages/Clients";
 import Finishes from "@/pages/Finishes";
 import BOMTemplates from "@/pages/BOMTemplates";
-import {
-  PackingPage,
-} from "@/pages/WIPStage";
 import WIPForging from "@/pages/WIPForging";
 import WIPMachining from "@/pages/WIPMachining";
 import WIPPolishing from "@/pages/WIPPolishing";
 import WIPFinishing from "@/pages/WIPFinishing";
 import WIPAssembly from "@/pages/WIPAssembly";
 import WIPFinalChecking from "@/pages/WIPFinalChecking";
+import WIPPacking from "@/pages/WIPPacking";
 import Users from "@/pages/Users";
 import Scanner from "@/pages/Scanner";
 
@@ -68,7 +66,7 @@ function App() {
             <Route path="wip/polishing" element={<WIPPolishing />} />
             <Route path="wip/finishing" element={<WIPFinishing />} />
             <Route path="wip/assembly" element={<WIPAssembly />} />
-            <Route path="wip/packing" element={<PackingPage />} />
+            <Route path="wip/packing" element={<WIPPacking />} />
             <Route path="wip/final-checking" element={<WIPFinalChecking />} />
             <Route
               path="users"

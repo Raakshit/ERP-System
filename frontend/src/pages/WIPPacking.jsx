@@ -1,0 +1,285 @@
+import { useEffect, useMemo, useState } from "react";
+import api from "@/lib/api";
+import { Card } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { Button } from "@/components/ui/button";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Package, Loader2, Warehouse, CheckCircle2 } from "lucide-react";
+import { toast } from "sonner";
+
+/**
+ * Packing WIP entry — seventh / final stage. SKU-level dispatch packing.
+ *
+ * Input pool per SKU = total final-checked across all POs − total packed across all POs.
+ * No downstream stage; packed OK qty is the "ready-to-ship" qty for the PO.
+ */
+export default function WIPPacking() {
+  const [clients, setClients] = useState([]);
+  const [pos, setPos] = useState([]);
+  const [clientCode, setClientCode] = useState("");
+  const [poId, setPoId] = useState("");
+  const [summary, setSummary] = useState(null);
+  const [loadingList, setLoadingList] = useState(true);
+  const [loadingSummary, setLoadingSummary] = useState(false);
+
+  useEffect(() => {
+    (async () => {
+      setLoadingList(true);
+      try {
+        const [cl, p] = await Promise.all([api.get("/clients"), api.get("/pos")]);
+        setClients(cl.data || []);
+        setPos((p.data || []).filter((x) => (x.status || "open") !== "closed"));
+      } catch (e) {
+        toast.error(e.response?.data?.detail || "Failed to load");
+      } finally {
+        setLoadingList(false);
+      }
+    })();
+  }, []);
+
+  const refresh = async (id) => {
+    if (!id) { setSummary(null); return; }
+    setLoadingSummary(true);
+    try {
+      const { data } = await api.get(`/wip/packing-summary?po_id=${id}`);
+      setSummary(data);
+    } catch (e) {
+      toast.error(e.response?.data?.detail || "Failed to load");
+    } finally {
+      setLoadingSummary(false);
+    }
+  };
+
+  useEffect(() => { refresh(poId); }, [poId]);
+
+  const activeClients = useMemo(() => {
+    const codes = new Set(pos.map((p) => p.client_code).filter(Boolean));
+    return clients.filter((c) => codes.has(c.code));
+  }, [clients, pos]);
+
+  const clientPos = useMemo(
+    () => pos.filter((p) => !clientCode || p.client_code === clientCode),
+    [pos, clientCode],
+  );
+
+  return (
+    <div className="p-6 lg:p-10 space-y-6" data-testid="wip-packing-page">
+      <div className="flex items-start gap-3">
+        <div className="h-10 w-10 flex items-center justify-center bg-indigo-50 border border-indigo-300 text-indigo-700">
+          <Package className="h-5 w-5" strokeWidth={2} />
+        </div>
+        <div>
+          <div className="mono text-[10px] uppercase tracking-[0.2em] text-slate-500">Production WIP · Stage Entry</div>
+          <h1 className="display font-bold tracking-tight text-2xl text-slate-900">Packing</h1>
+          <div className="mono text-[11px] text-slate-500 mt-1">
+            Drawn from <span className="font-bold text-slate-700">Packing Store</span> (final-checked − packed, across all POs). Packed OK qty is ready-to-ship.
+          </div>
+        </div>
+      </div>
+
+      {/* Pickers */}
+      <Card className="rounded-none border-slate-200">
+        <div className="p-4 grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div>
+            <label className="mono text-[10px] uppercase tracking-[0.2em] text-slate-500 mb-1.5 block">Client Code</label>
+            <Select
+              value={clientCode || undefined}
+              onValueChange={(v) => { setClientCode(v); setPoId(""); setSummary(null); }}
+              disabled={loadingList}
+            >
+              <SelectTrigger data-testid="packing-client-select" className="rounded-none h-10">
+                <SelectValue placeholder={loadingList ? "Loading…" : "Select client…"} />
+              </SelectTrigger>
+              <SelectContent>
+                {activeClients.length === 0 ? (
+                  <div className="px-3 py-2 mono text-xs text-slate-400">No open POs.</div>
+                ) : activeClients.map((c) => (
+                  <SelectItem key={c.id} value={c.code} data-testid={`packing-client-option-${c.code}`}>
+                    <span className="mono font-bold">{c.code}</span> · {c.name}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+          <div>
+            <label className="mono text-[10px] uppercase tracking-[0.2em] text-slate-500 mb-1.5 block">PO Number</label>
+            <Select
+              value={poId || undefined}
+              onValueChange={setPoId}
+              disabled={!clientCode || clientPos.length === 0}
+            >
+              <SelectTrigger data-testid="packing-po-select" className="rounded-none h-10">
+                <SelectValue placeholder={!clientCode ? "Pick a client first…" : clientPos.length === 0 ? "No open POs for this client" : "Select PO…"} />
+              </SelectTrigger>
+              <SelectContent>
+                {clientPos.map((p) => (
+                  <SelectItem key={p.id} value={p.id} data-testid={`packing-po-option-${p.po_number}`}>
+                    <span className="mono font-bold">{p.po_number}</span>
+                    <span className="text-slate-500 ml-2">· {(p.items || []).length} SKU{(p.items || []).length === 1 ? "" : "s"}</span>
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+        </div>
+      </Card>
+
+      {/* Per-SKU entry */}
+      {poId && (
+        <Card className="rounded-none border-slate-200" data-testid="packing-table-card">
+          <div className="px-4 py-3 border-b border-slate-200 bg-slate-50 flex items-center justify-between gap-2 flex-wrap">
+            <div>
+              <div className="mono text-[10px] uppercase tracking-[0.2em] text-slate-500">SKU-Level Entry</div>
+              <div className="display font-bold tracking-tight text-base text-slate-900">Packing · {summary?.po?.po_number}</div>
+            </div>
+            <div className="mono text-[11px] text-slate-500 inline-flex items-center gap-1">
+              <CheckCircle2 className="h-3 w-3" /> Packed OK is ready-to-ship
+            </div>
+          </div>
+          {loadingSummary ? (
+            <div className="p-10 flex items-center justify-center text-slate-400 mono text-xs">
+              <Loader2 className="h-4 w-4 animate-spin mr-2" /> Loading SKUs…
+            </div>
+          ) : !(summary?.skus?.length) ? (
+            <div className="p-10 text-center text-sm text-slate-400 mono">This PO has no SKUs.</div>
+          ) : (
+            <PackingTable rows={summary.skus} poId={poId} onRecorded={() => refresh(poId)} />
+          )}
+        </Card>
+      )}
+    </div>
+  );
+}
+
+function PackingTable({ rows, poId, onRecorded }) {
+  return (
+    <div className="overflow-x-auto">
+      <table className="w-full text-sm">
+        <thead className="bg-white border-b border-slate-200">
+          <tr className="text-left mono text-[10px] uppercase tracking-widest text-slate-600">
+            <th className="px-3 py-3">SKU</th>
+            <th className="px-3 py-3">Finish</th>
+            <th className="px-3 py-3 text-right">PO Qty</th>
+            <th className="px-3 py-3 text-right">Packing Store</th>
+            <th className="px-3 py-3 text-right">Packed OK (this PO)</th>
+            <th className="px-3 py-3 text-right">Rejected</th>
+            <th className="px-3 py-3 text-right border-l border-slate-200">Ready to Ship</th>
+            <th className="px-3 py-3 text-center border-l border-slate-200">Packed OK Qty</th>
+            <th className="px-3 py-3 text-center">Rejection Qty</th>
+            <th className="px-3 py-3"></th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((r) => (
+            <PackingRow key={r.sku_id} row={r} poId={poId} onRecorded={onRecorded} />
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function PackingRow({ row, poId, onRecorded }) {
+  const [ok, setOk] = useState("");
+  const [ng, setNg] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+
+  const pendingOk = parseFloat(ok) || 0;
+  const pendingNg = parseFloat(ng) || 0;
+  const totalChecked = pendingOk + pendingNg;
+  const overdraw = pendingOk > row.available_from_final_check;
+  const remaining = Math.max(0, row.po_qty - row.packed_ok);
+
+  const submit = async () => {
+    if (totalChecked <= 0) {
+      toast.error("Enter Packed OK or Reject quantity");
+      return;
+    }
+    if (overdraw) {
+      toast.error(`Insufficient Packing Store · only ${row.available_from_final_check.toLocaleString()} of ${row.sku_code} final-checked and ready`);
+      return;
+    }
+    setSubmitting(true);
+    try {
+      await api.post("/production-entries", {
+        po_id: poId,
+        sku_id: row.sku_id,
+        component_id: null,
+        stage: "packing",
+        qty_checked: totalChecked,
+        qty_accepted: pendingOk,
+        qty_rejected: pendingNg,
+        qty_rework: 0,
+        qty_moved_forward: pendingOk,
+      });
+      toast.success(`Recorded · ${pendingOk} packed · ${pendingNg} rejected of ${row.sku_code}`);
+      setOk(""); setNg("");
+      onRecorded?.();
+    } catch (e) {
+      toast.error(e.response?.data?.detail || "Save failed");
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <tr className="border-b border-slate-100 hover:bg-slate-50" data-testid={`packing-row-${row.sku_code}`}>
+      <td className="px-3 py-3">
+        <div className="mono font-bold text-slate-900">{row.sku_code}</div>
+        <div className="text-[11px] text-slate-600">{row.sku_name}</div>
+      </td>
+      <td className="px-3 py-3 text-slate-700">{row.finish}</td>
+      <td className="px-3 py-3 text-right mono tabular-nums font-bold text-slate-900">{row.po_qty.toLocaleString()}</td>
+      <td className="px-3 py-3 text-right">
+        <div className="inline-flex items-center gap-1 mono tabular-nums font-bold text-amber-700">
+          <Warehouse className="h-3 w-3" /> {row.available_from_final_check.toLocaleString()}
+        </div>
+        <div className="mono text-[9px] uppercase tracking-widest text-slate-400">checked − packed</div>
+      </td>
+      <td className="px-3 py-3 text-right mono tabular-nums text-emerald-700 font-bold">{row.packed_ok.toLocaleString()}</td>
+      <td className="px-3 py-3 text-right mono tabular-nums text-red-700">{row.packed_rejected ? row.packed_rejected.toLocaleString() : "·"}</td>
+      <td className="px-3 py-3 text-right border-l border-slate-200">
+        <div className="mono tabular-nums font-bold text-indigo-700">{row.packed_ok.toLocaleString()}</div>
+        <div className="mono text-[9px] uppercase tracking-widest text-slate-400">
+          {remaining > 0
+            ? `${remaining.toLocaleString()} pending`
+            : row.packed_ok > row.po_qty
+              ? `+${(row.packed_ok - row.po_qty).toLocaleString()} extra`
+              : row.packed_ok > 0 ? "complete" : ""}
+        </div>
+      </td>
+      <td className="px-3 py-3 text-center border-l border-slate-200">
+        <Input
+          data-testid={`packing-ok-${row.sku_code}`}
+          type="number" min="0" step="1"
+          value={ok}
+          onChange={(e) => setOk(e.target.value)}
+          className={`w-24 mx-auto rounded-none text-right ${overdraw ? "border-red-500 ring-1 ring-red-200" : ""}`}
+          placeholder="0"
+        />
+        {overdraw && <div className="mono text-[9px] uppercase tracking-widest text-red-600 mt-1">over store</div>}
+      </td>
+      <td className="px-3 py-3 text-center">
+        <Input
+          data-testid={`packing-ng-${row.sku_code}`}
+          type="number" min="0" step="1"
+          value={ng}
+          onChange={(e) => setNg(e.target.value)}
+          className="w-24 mx-auto rounded-none text-right"
+          placeholder="0"
+        />
+      </td>
+      <td className="px-3 py-3">
+        <Button
+          data-testid={`packing-submit-${row.sku_code}`}
+          onClick={submit}
+          disabled={submitting || totalChecked <= 0 || overdraw}
+          className="rounded-none bg-indigo-600 hover:bg-indigo-700 h-9"
+          size="sm"
+        >
+          {submitting ? <Loader2 className="h-3 w-3 animate-spin" /> : "Submit"}
+        </Button>
+      </td>
+    </tr>
+  );
+}

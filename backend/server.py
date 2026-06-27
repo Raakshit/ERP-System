@@ -2339,6 +2339,64 @@ async def wip_final_checking_summary(po_id: str, _user=Depends(auth_dependency))
     return {"po": po, "skus": skus_out}
 
 
+@api.get("/wip/packing-summary")
+async def wip_packing_summary(po_id: str, _user=Depends(auth_dependency)):
+    """
+    Packing summary for a PO. One row per SKU. Input pool per SKU
+    (the "Packing Store") = total final-checked OK across ALL POs −
+    total packed across ALL POs. Final stage in the flow.
+    """
+    po = await db.pos.find_one({"id": po_id}, {"_id": 0})
+    if not po:
+        raise HTTPException(status_code=404, detail="PO not found")
+
+    checked_pipeline = [
+        {"$match": {"stage": "final_checking"}},
+        {"$group": {"_id": "$sku_id", "qty": {"$sum": "$qty_accepted"}}},
+    ]
+    packed_pipeline = [
+        {"$match": {"stage": "packing"}},
+        {"$group": {"_id": "$sku_id", "qty": {"$sum": "$qty_accepted"}}},
+    ]
+    checked_map = {d["_id"]: d["qty"] async for d in db.production_entries.aggregate(checked_pipeline)}
+    packed_map = {d["_id"]: d["qty"] async for d in db.production_entries.aggregate(packed_pipeline)}
+
+    my_entries = await db.production_entries.find(
+        {"po_id": po_id, "stage": "packing"}, {"_id": 0},
+    ).to_list(100000)
+    my_by_sku: dict[str, dict] = {}
+    for e in my_entries:
+        sid = e.get("sku_id")
+        if not sid:
+            continue
+        d = my_by_sku.setdefault(sid, {"ok": 0.0, "rejected": 0.0})
+        d["ok"] += e.get("qty_accepted", 0) or 0
+        d["rejected"] += e.get("qty_rejected", 0) or 0
+
+    skus_out = []
+    for item in po["items"]:
+        sku_doc = await db.skus.find_one({"code": item["sku_code"]}, {"_id": 0})
+        if not sku_doc:
+            continue
+        sid = sku_doc["id"]
+        produced = checked_map.get(sid, 0)
+        consumed = packed_map.get(sid, 0)
+        mine = my_by_sku.get(sid, {"ok": 0.0, "rejected": 0.0})
+        skus_out.append({
+            "sku_id": sid,
+            "sku_code": sku_doc["code"],
+            "sku_name": sku_doc["name"],
+            "finish": (sku_doc.get("finish") or "—"),
+            "po_qty": item["qty"],
+            "packed_ok": mine["ok"],
+            "packed_rejected": mine["rejected"],
+            "available_from_final_check": max(0.0, produced - consumed),
+            "checked_total": produced,
+            "packed_total": consumed,
+        })
+    return {"po": po, "skus": skus_out}
+
+
 # ============================================================
 # DASHBOARD
 # ============================================================
