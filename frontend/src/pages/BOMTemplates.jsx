@@ -53,7 +53,7 @@ export default function BOMTemplates() {
       setLoading(false);
     }
   };
-  useEffect(() => { load(); /* eslint-disable-next-line */ }, []);
+  useEffect(() => { load(); }, []);
 
   const selected = templates.find((t) => t.id === selectedId) || null;
 
@@ -476,10 +476,34 @@ function CategoryBadge({ cat }) {
   );
 }
 
+function FilterSelect({ testid, label, value, onChange, options }) {
+  return (
+    <div>
+      <Label className="mono text-[9px] uppercase tracking-widest text-slate-500">{label}</Label>
+      <select
+        data-testid={testid}
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        className={`mt-0.5 h-9 w-full border rounded-none px-2 text-sm font-mono ${
+          value ? "border-[#0052CC] bg-blue-50 text-slate-900" : "border-slate-300 bg-white"
+        }`}
+      >
+        <option value="">All</option>
+        {options.map((o) => (
+          <option key={o} value={o}>{o}</option>
+        ))}
+      </select>
+    </div>
+  );
+}
+
 function ApplyTemplateDialog({ open, onOpenChange, template, skus, onApplied }) {
   const [mode, setMode] = useState("merge");
   const [search, setSearch] = useState("");
   const [filterClient, setFilterClient] = useState("");
+  const [filterProdCat, setFilterProdCat] = useState("");
+  const [filterProdType, setFilterProdType] = useState("");
+  const [filterCollection, setFilterCollection] = useState("");
   const [selectedIds, setSelectedIds] = useState(() => new Set());
   const [applying, setApplying] = useState(false);
   const [result, setResult] = useState(null);
@@ -489,6 +513,9 @@ function ApplyTemplateDialog({ open, onOpenChange, template, skus, onApplied }) 
       setMode("merge");
       setSearch("");
       setFilterClient("");
+      setFilterProdCat("");
+      setFilterProdType("");
+      setFilterCollection("");
       setSelectedIds(new Set());
       setResult(null);
     }
@@ -498,6 +525,9 @@ function ApplyTemplateDialog({ open, onOpenChange, template, skus, onApplied }) 
     const q = search.trim().toLowerCase();
     if (q && ![s.code, s.name, s.collection, s.production_category, s.product_type, s.client_code, s.client_name].some((v) => (v || "").toString().toLowerCase().includes(q))) return false;
     if (filterClient && s.client_code !== filterClient) return false;
+    if (filterProdCat && (s.production_category || "") !== filterProdCat) return false;
+    if (filterProdType && (s.product_type || "") !== filterProdType) return false;
+    if (filterCollection && (s.collection || "") !== filterCollection) return false;
     return true;
   });
 
@@ -512,7 +542,25 @@ function ApplyTemplateDialog({ open, onOpenChange, template, skus, onApplied }) 
   const selectAll = () => setSelectedIds(new Set(filtered.map((s) => s.id)));
   const clearAll = () => setSelectedIds(new Set());
 
-  const clients = [...new Set(skus.map((s) => s.client_code).filter(Boolean))].sort();
+  const uniq = (key) => [...new Set(skus.map((s) => s[key]).filter(Boolean))].sort();
+  const clients = uniq("client_code");
+  const prodCats = uniq("production_category");
+  const prodTypes = uniq("product_type");
+  const collections = uniq("collection");
+
+  const activeFilterCount =
+    (filterClient ? 1 : 0) +
+    (filterProdCat ? 1 : 0) +
+    (filterProdType ? 1 : 0) +
+    (filterCollection ? 1 : 0) +
+    (search.trim() ? 1 : 0);
+  const clearFilters = () => {
+    setSearch("");
+    setFilterClient("");
+    setFilterProdCat("");
+    setFilterProdType("");
+    setFilterCollection("");
+  };
 
   const apply = async () => {
     if (selectedIds.size === 0) {
@@ -595,26 +643,56 @@ function ApplyTemplateDialog({ open, onOpenChange, template, skus, onApplied }) 
                 <span className="font-bold text-slate-900">{selectedIds.size}</span> selected · {filtered.length} visible · {skus.length} total
               </div>
             </div>
-            <div className="grid grid-cols-3 gap-2 mb-2">
-              <div className="col-span-2 relative">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 mb-2">
+              <div className="relative sm:col-span-2 lg:col-span-3">
                 <Search className="h-3.5 w-3.5 absolute left-2.5 top-2.5 text-slate-400" />
                 <Input
                   data-testid="apply-sku-search"
-                  placeholder="Search SKU / name / collection / product type…"
+                  placeholder="Search SKU code / name…"
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
                   className="rounded-none pl-8 h-9 text-sm"
                 />
               </div>
-              <select
-                data-testid="apply-client-filter"
+              <FilterSelect
+                testid="apply-client-filter"
+                label="Client"
                 value={filterClient}
-                onChange={(e) => setFilterClient(e.target.value)}
-                className="h-9 border border-slate-300 rounded-none bg-white px-2 text-sm font-mono"
-              >
-                <option value="">All clients</option>
-                {clients.map((c) => <option key={c} value={c}>{c}</option>)}
-              </select>
+                onChange={setFilterClient}
+                options={clients}
+              />
+              <FilterSelect
+                testid="apply-prodcat-filter"
+                label="Production Category"
+                value={filterProdCat}
+                onChange={setFilterProdCat}
+                options={prodCats}
+              />
+              <FilterSelect
+                testid="apply-prodtype-filter"
+                label="Product Type"
+                value={filterProdType}
+                onChange={setFilterProdType}
+                options={prodTypes}
+              />
+              <FilterSelect
+                testid="apply-collection-filter"
+                label="Collection"
+                value={filterCollection}
+                onChange={setFilterCollection}
+                options={collections}
+              />
+              <div className="flex items-end">
+                <button
+                  type="button"
+                  data-testid="apply-clear-filters"
+                  onClick={clearFilters}
+                  disabled={activeFilterCount === 0}
+                  className="w-full h-9 mono text-[10px] uppercase tracking-widest border border-slate-300 text-slate-700 hover:bg-slate-50 disabled:text-slate-300 disabled:cursor-not-allowed disabled:hover:bg-transparent"
+                >
+                  Clear filters{activeFilterCount > 0 ? ` (${activeFilterCount})` : ""}
+                </button>
+              </div>
             </div>
             <div className="flex items-center gap-3 mb-2">
               <button data-testid="apply-select-all" type="button" onClick={selectAll} className="mono text-[10px] uppercase tracking-widest text-[#0052CC] hover:underline">
