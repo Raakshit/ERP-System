@@ -268,8 +268,9 @@ export default function SKUs() {
         </div>
 
         <Card className="rounded-none border-slate-200 overflow-hidden">
-          <table className="w-full text-sm">
-            <thead className="bg-slate-50 border-b border-slate-200">
+          <div className="overflow-x-auto">
+          <table className="w-full text-sm min-w-[1600px]">
+            <thead className="bg-slate-50 border-b border-slate-200 sticky top-0 z-10">
               <tr className="text-left mono text-[10px] uppercase tracking-widest text-slate-600">
                 {[
                   { key: "client_code", label: "Client" },
@@ -290,7 +291,7 @@ export default function SKUs() {
                     key={col.key}
                     onClick={() => toggleSort(col.key)}
                     data-testid={`sku-sort-${col.key}`}
-                    className={`px-4 py-3 cursor-pointer select-none hover:bg-slate-100 ${col.align === "right" ? "text-right" : ""}`}
+                    className={`px-4 py-3 cursor-pointer select-none hover:bg-slate-100 whitespace-nowrap ${col.align === "right" ? "text-right" : ""}`}
                   >
                     <span className="inline-flex items-center gap-1">
                       {col.label} {renderSortIcon(col.key)}
@@ -344,6 +345,7 @@ export default function SKUs() {
               ))}
             </tbody>
           </table>
+          </div>
         </Card>
       </div>
 
