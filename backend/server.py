@@ -1903,6 +1903,7 @@ async def create_entry(payload: ProductionEntryCreate, user: dict = Depends(auth
         "qty_rejected": payload.qty_rejected,
         "qty_rework": payload.qty_rework,
         "qty_moved_forward": payload.qty_moved_forward,
+        "finish": payload.finish,
         "photo_path": payload.photo_path,
         "ai_suggestion": payload.ai_suggestion,
         "ai_confidence": payload.ai_confidence,
@@ -2057,6 +2058,103 @@ async def wip_hardware_summary(po_id: str, _user=Depends(auth_dependency)):
         out.append({
             **info,
             "stages": stages,
+        })
+    out.sort(key=lambda r: r["component_code"])
+    return {"po": po, "components": out}
+
+
+@api.get("/wip/finishing-summary")
+async def wip_finishing_summary(po_id: str, _user=Depends(auth_dependency)):
+    """
+    Finishing-stage summary for a PO. Each Hardware component on the PO is grouped
+    by FINISH (derived from the SKUs that use it). One outer row per component, with
+    inner sub-rows per (component × finish) pair giving required qty + cumulative
+    OK/Reject already finished. Operator records entries per finish.
+    """
+    po = await db.pos.find_one({"id": po_id}, {"_id": 0})
+    if not po:
+        raise HTTPException(status_code=404, detail="PO not found")
+
+    # Build (component_id, finish) -> {required, sku_breakup}
+    by_cid: dict[str, dict] = {}
+    for item in po["items"]:
+        sku = await db.skus.find_one({"code": item["sku_code"]}, {"_id": 0})
+        if not sku:
+            continue
+        finish = (sku.get("finish") or "—").strip() or "—"
+        for bom in sku.get("bom", []) or []:
+            cid = bom["component_id"]
+            req = bom["qty_per_sku"] * item["qty"]
+            if cid not in by_cid:
+                by_cid[cid] = {
+                    "component_id": cid,
+                    "component_code": bom["component_code"],
+                    "component_name": bom["component_name"],
+                    "required": 0.0,
+                    "finishes": {},  # finish -> {required, sku_breakup}
+                }
+            by_cid[cid]["required"] += req
+            f = by_cid[cid]["finishes"].setdefault(finish, {
+                "finish": finish,
+                "required": 0.0,
+                "sku_breakup": [],
+            })
+            f["required"] += req
+            f["sku_breakup"].append({
+                "sku_code": item["sku_code"],
+                "sku_name": item["sku_name"],
+                "sku_qty": item["qty"],
+                "qty_per_sku": bom["qty_per_sku"],
+                "required": req,
+            })
+
+    if not by_cid:
+        return {"po": po, "components": []}
+
+    # Pull all finishing-stage entries for this PO + relevant components
+    cids = list(by_cid.keys())
+    entries = await db.production_entries.find({
+        "po_id": po_id, "component_id": {"$in": cids}, "stage": "finishing_check",
+    }, {"_id": 0}).to_list(100000)
+
+    # Aggregate per (component_id, finish)
+    agg: dict[tuple, dict] = {}
+    for e in entries:
+        k = (e["component_id"], (e.get("finish") or "—"))
+        if k not in agg:
+            agg[k] = {"accepted": 0.0, "rejected": 0.0, "checked": 0.0}
+        agg[k]["accepted"] += e.get("qty_accepted", 0)
+        agg[k]["rejected"] += e.get("qty_rejected", 0)
+        agg[k]["checked"] += e.get("qty_checked", 0)
+
+    out = []
+    for cid, info in by_cid.items():
+        total_req = info["required"]
+        finishes = []
+        comp_accepted = 0.0
+        comp_rejected = 0.0
+        for finish, fi in info["finishes"].items():
+            a = agg.get((cid, finish), {"accepted": 0, "rejected": 0})
+            pct = (fi["required"] / total_req * 100) if total_req > 0 else 0
+            finishes.append({
+                "finish": finish,
+                "required": fi["required"],
+                "pct": round(pct, 1),
+                "accepted": a["accepted"],
+                "rejected": a["rejected"],
+                "sku_breakup": fi["sku_breakup"],
+            })
+            comp_accepted += a["accepted"]
+            comp_rejected += a["rejected"]
+        finishes.sort(key=lambda x: -x["required"])
+        out.append({
+            "component_id": cid,
+            "component_code": info["component_code"],
+            "component_name": info["component_name"],
+            "required": total_req,
+            "accepted": comp_accepted,
+            "rejected": comp_rejected,
+            "finishes": finishes,
         })
     out.sort(key=lambda r: r["component_code"])
     return {"po": po, "components": out}

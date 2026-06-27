@@ -247,6 +247,7 @@ class ProductionEntryCreate(BaseModel):
     qty_rejected: float = 0
     qty_rework: float = 0
     qty_moved_forward: float
+    finish: Optional[str] = None  # set at finishing_check onwards (Brushed Satin Brass, etc.)
     photo_path: Optional[str] = None
     ai_suggestion: Optional[str] = None
     ai_confidence: Optional[float] = None
@@ -269,6 +270,7 @@ class ProductionEntry(BaseModel):
     qty_rejected: float
     qty_rework: float
     qty_moved_forward: float
+    finish: Optional[str] = None
     photo_path: Optional[str] = None
     ai_suggestion: Optional[str] = None
     ai_confidence: Optional[float] = None
