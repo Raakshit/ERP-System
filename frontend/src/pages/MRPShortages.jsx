@@ -1,0 +1,263 @@
+import { useEffect, useMemo, useState } from "react";
+import api from "@/lib/api";
+import { Card } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { Button } from "@/components/ui/button";
+import { AlertTriangle, Search, Loader2, ChevronDown, ChevronRight, Boxes, CheckCircle2 } from "lucide-react";
+import { toast } from "sonner";
+
+/**
+ * MRP — Shortages Dashboard (Phase 1c).
+ *
+ * Answers the question: "Can we fulfill every active customer PO from
+ * current inventory?" For each component used by any open / in-progress PO,
+ * we compute Required (across all active POs, net of already-packed units)
+ * vs On Hand (live stock — Machine + Polish for Hardware, opening + adjustments
+ * minus consumption for non-HW) and surface a shortage row with the affected
+ * POs and earliest required-by date.
+ *
+ *  Critical = shortage > 0 (red). Comfortable = on-hand ≥ required (green).
+ */
+export default function MRPShortages() {
+  const [data, setData] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [query, setQuery] = useState("");
+  const [filterMode, setFilterMode] = useState("shortages"); // "shortages" | "all"
+  const [categoryFilter, setCategoryFilter] = useState("all");
+
+  const load = async () => {
+    setLoading(true);
+    try {
+      const { data } = await api.get("/mrp/shortages");
+      setData(data);
+    } catch (e) {
+      toast.error(e.response?.data?.detail || "Failed to load shortages");
+    } finally {
+      setLoading(false);
+    }
+  };
+  useEffect(() => { load(); }, []);
+
+  const allRows = data?.rows || [];
+
+  const categories = useMemo(() => {
+    const set = new Set(allRows.map((r) => r.category).filter(Boolean));
+    return ["all", ...Array.from(set).sort()];
+  }, [allRows]);
+
+  const filtered = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return allRows.filter((r) => {
+      if (filterMode === "shortages" && r.shortage <= 0) return false;
+      if (categoryFilter !== "all" && r.category !== categoryFilter) return false;
+      if (q) {
+        const hay = `${r.component_code} ${r.component_name} ${r.scope}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [allRows, query, filterMode, categoryFilter]);
+
+  const totals = useMemo(() => {
+    const shortCount = allRows.filter((r) => r.shortage > 0).length;
+    const okCount = allRows.length - shortCount;
+    const totalShort = allRows.reduce((s, r) => s + (r.shortage || 0), 0);
+    return { shortCount, okCount, totalShort };
+  }, [allRows]);
+
+  return (
+    <div className="p-6 lg:p-10 space-y-6" data-testid="mrp-shortages-page">
+      <div className="flex items-start justify-between gap-4 flex-wrap">
+        <div className="flex items-start gap-3">
+          <div className="h-10 w-10 flex items-center justify-center bg-amber-50 border border-amber-300 text-amber-700">
+            <AlertTriangle className="h-5 w-5" strokeWidth={2} />
+          </div>
+          <div>
+            <div className="mono text-[10px] uppercase tracking-[0.2em] text-slate-500">MRP · Material Requirements Planning</div>
+            <h1 className="display font-bold tracking-tight text-2xl text-slate-900">Shortages Dashboard</h1>
+            <div className="mono text-[11px] text-slate-500 mt-1">
+              Required across all active POs minus current on-hand stock. Hardware scoped per client; Assembly · Fasteners · Packaging shared global pool.
+            </div>
+          </div>
+        </div>
+        <Button onClick={load} disabled={loading} variant="outline" className="rounded-none" data-testid="mrp-refresh">
+          {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : "Refresh"}
+        </Button>
+      </div>
+
+      {/* KPIs */}
+      <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
+        <KpiCard label="Active POs" value={data?.po_count ?? "—"} accent="text-slate-900" icon={Boxes} />
+        <KpiCard label="Components Short" value={totals.shortCount} accent="text-red-700" icon={AlertTriangle} testid="mrp-kpi-short" />
+        <KpiCard label="Components OK" value={totals.okCount} accent="text-emerald-700" icon={CheckCircle2} testid="mrp-kpi-ok" />
+        <KpiCard label="Total Short Pieces" value={Math.round(totals.totalShort).toLocaleString()} accent="text-red-700" icon={AlertTriangle} testid="mrp-kpi-total-short" />
+      </div>
+
+      <Card className="rounded-none border-slate-200">
+        <div className="px-4 py-3 border-b border-slate-200 bg-slate-50 flex items-center justify-between flex-wrap gap-3">
+          <div className="flex items-center gap-2 flex-wrap">
+            <div className="flex border border-slate-300 bg-white">
+              <button onClick={() => setFilterMode("shortages")}
+                className={`px-3 py-1.5 mono text-[10px] uppercase tracking-widest ${filterMode === "shortages" ? "bg-amber-100 text-amber-900 font-bold" : "text-slate-600 hover:bg-slate-50"}`}
+                data-testid="mrp-filter-shortages">Shortages only</button>
+              <button onClick={() => setFilterMode("all")}
+                className={`px-3 py-1.5 mono text-[10px] uppercase tracking-widest border-l border-slate-300 ${filterMode === "all" ? "bg-slate-900 text-white font-bold" : "text-slate-600 hover:bg-slate-50"}`}
+                data-testid="mrp-filter-all">All components</button>
+            </div>
+            <div className="flex border border-slate-300 bg-white">
+              {categories.map((c) => (
+                <button key={c} onClick={() => setCategoryFilter(c)}
+                  className={`px-3 py-1.5 mono text-[10px] uppercase tracking-widest ${categoryFilter === c ? "bg-slate-900 text-white font-bold" : "text-slate-600 hover:bg-slate-50"} ${c !== "all" ? "border-l border-slate-300" : ""}`}
+                  data-testid={`mrp-cat-${c}`}>
+                  {c === "all" ? "All categories" : c}
+                </button>
+              ))}
+            </div>
+          </div>
+          <div className="relative w-72">
+            <Search className="h-3.5 w-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400" />
+            <Input data-testid="mrp-search" placeholder="Search code, name, client…" value={query} onChange={(e) => setQuery(e.target.value)} className="rounded-none pl-8 h-9 text-sm" />
+          </div>
+        </div>
+
+        {loading ? (
+          <div className="p-10 flex items-center justify-center text-slate-400 mono text-xs">
+            <Loader2 className="h-4 w-4 animate-spin mr-2" /> Loading…
+          </div>
+        ) : filtered.length === 0 ? (
+          <div className="p-10 text-center text-sm text-slate-400 mono">
+            {filterMode === "shortages" ? "🎉 No shortages — every component covered by current stock." : "No components match the filters."}
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead className="bg-white border-b border-slate-200">
+                <tr className="text-left mono text-[10px] uppercase tracking-widest text-slate-600">
+                  <th className="px-3 py-3 w-8"></th>
+                  <th className="px-3 py-3">Component</th>
+                  <th className="px-3 py-3">Category</th>
+                  <th className="px-3 py-3">Scope</th>
+                  <th className="px-3 py-3 text-right">Required</th>
+                  <th className="px-3 py-3 text-right">On Hand</th>
+                  <th className="px-3 py-3 text-right border-l border-slate-200">Shortage</th>
+                  <th className="px-3 py-3">Need By</th>
+                  <th className="px-3 py-3">Affected POs</th>
+                </tr>
+              </thead>
+              <tbody>
+                {filtered.map((r) => <ShortageRow key={`${r.component_id}|${r.scope}`} r={r} />)}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </Card>
+    </div>
+  );
+}
+
+function KpiCard({ label, value, accent, icon: Icon, testid }) {
+  return (
+    <Card className="rounded-none border-slate-200 p-4" data-testid={testid}>
+      <div className="flex items-start justify-between">
+        <div>
+          <div className="mono text-[10px] uppercase tracking-[0.2em] text-slate-500">{label}</div>
+          <div className={`display text-3xl font-black tracking-tighter tabular-nums mt-1 ${accent}`}>{value}</div>
+        </div>
+        <Icon className="h-5 w-5 text-slate-300" />
+      </div>
+    </Card>
+  );
+}
+
+function ShortageRow({ r }) {
+  const [open, setOpen] = useState(false);
+  const isShort = r.shortage > 0;
+
+  return (
+    <>
+      <tr className={`border-b border-slate-100 ${isShort ? "hover:bg-red-50/40" : "hover:bg-emerald-50/40"}`} data-testid={`mrp-row-${r.component_code}`}>
+        <td className="px-3 py-2.5 align-top">
+          <button onClick={() => setOpen((v) => !v)} className="text-slate-400 hover:text-slate-700" data-testid={`mrp-expand-${r.component_code}`}>
+            {open ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
+          </button>
+        </td>
+        <td className="px-3 py-2.5">
+          <div className="mono font-bold text-slate-900">{r.component_code}</div>
+          <div className="text-[11px] text-slate-600">{r.component_name}</div>
+          {r.subtype && <div className="mono text-[9px] uppercase tracking-widest text-slate-400 mt-0.5">{r.subtype}</div>}
+        </td>
+        <td className="px-3 py-2.5 mono text-[11px] text-slate-700">{r.category || "—"}</td>
+        <td className="px-3 py-2.5">
+          <span className={`mono text-[10px] uppercase tracking-widest px-1.5 py-0.5 font-bold ${r.scope === "GLOBAL" ? "bg-slate-200 text-slate-700" : "bg-blue-100 text-blue-800"}`}>
+            {r.scope === "GLOBAL" ? "Global" : r.scope}
+          </span>
+        </td>
+        <td className="px-3 py-2.5 text-right mono tabular-nums font-bold text-slate-900">{Math.round(r.required).toLocaleString()}</td>
+        <td className="px-3 py-2.5 text-right mono tabular-nums">
+          {isShort ? <span className="text-amber-700">{Math.round(r.on_hand).toLocaleString()}</span>
+                   : <span className="text-emerald-700">{Math.round(r.on_hand).toLocaleString()}</span>}
+        </td>
+        <td className="px-3 py-2.5 text-right mono tabular-nums border-l border-slate-200">
+          {isShort
+            ? <span className="font-bold text-red-700 text-base">{Math.round(r.shortage).toLocaleString()}</span>
+            : <span className="text-emerald-700 mono text-xs uppercase tracking-widest">covered</span>}
+        </td>
+        <td className="px-3 py-2.5 mono text-[11px] tabular-nums text-slate-700">{r.earliest_required_by || "—"}</td>
+        <td className="px-3 py-2.5">
+          <div className="flex flex-wrap gap-1">
+            {[...new Set(r.affected_pos.map((p) => p.po_number))].slice(0, 4).map((pn) => (
+              <span key={pn} className="mono text-[10px] uppercase tracking-widest px-1.5 py-0.5 bg-slate-100 text-slate-700 border border-slate-200">{pn}</span>
+            ))}
+            {r.affected_pos.length > 4 && <span className="mono text-[10px] text-slate-500">+{r.affected_pos.length - 4} more</span>}
+          </div>
+        </td>
+      </tr>
+      {open && (
+        <tr className="border-b border-slate-100 bg-slate-50/50">
+          <td></td>
+          <td colSpan={8} className="px-3 py-3">
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+              <div>
+                <div className="mono text-[10px] uppercase tracking-widest text-slate-500 mb-2">On-hand breakdown</div>
+                <table className="text-xs">
+                  <tbody>
+                    {Object.entries(r.on_hand_detail || {}).map(([k, v]) => (
+                      <tr key={k}><td className="py-1 pr-4 text-slate-500 mono">{k.replace(/_/g, " ")}</td><td className="py-1 mono tabular-nums font-bold">{Math.round(v).toLocaleString()}</td></tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              <div>
+                <div className="mono text-[10px] uppercase tracking-widest text-slate-500 mb-2">Affected PO line items ({r.affected_pos.length})</div>
+                <table className="w-full text-xs">
+                  <thead>
+                    <tr className="text-left text-slate-500 mono text-[10px] uppercase tracking-widest border-b border-slate-200">
+                      <th className="py-1 pr-3">PO</th>
+                      <th className="py-1 pr-3">Client</th>
+                      <th className="py-1 pr-3">SKU</th>
+                      <th className="py-1 pr-3 text-right">Remaining SKUs</th>
+                      <th className="py-1 pr-3 text-right">Component qty</th>
+                      <th className="py-1">Delivery</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {r.affected_pos.map((a, i) => (
+                      <tr key={i} className="border-b border-slate-100">
+                        <td className="py-1 pr-3 mono font-bold text-slate-900">{a.po_number}</td>
+                        <td className="py-1 pr-3 mono text-slate-700">{a.client_code}</td>
+                        <td className="py-1 pr-3 mono text-slate-700">{a.sku_code}</td>
+                        <td className="py-1 pr-3 text-right mono tabular-nums">{Math.round(a.remaining_skus).toLocaleString()}</td>
+                        <td className="py-1 pr-3 text-right mono tabular-nums font-bold">{Math.round(a.qty_needed).toLocaleString()}</td>
+                        <td className="py-1 mono text-[11px] tabular-nums text-slate-700">{a.delivery_date || "—"}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </td>
+        </tr>
+      )}
+    </>
+  );
+}

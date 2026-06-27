@@ -3127,6 +3127,254 @@ async def component_inventory(client_code: str, _user=Depends(auth_dependency)):
 
 
 # ============================================================
+# MRP — Material Requirements Planning
+# ============================================================
+# v0 (Phase 1c — Shortages Dashboard): for every component used by an active PO,
+# compute remaining demand vs current on-hand stock and surface a shortage row
+# with the affected POs and earliest required-by date.
+#
+# Scope rules (per user decision):
+#   - Hardware components → per-client scope (each client uses unique hardware)
+#   - Non-Hardware (Assembly / Fasteners / Packaging) → GLOBAL scope (shared pool
+#     across clients — screws, boxes, labels etc. are commodity).
+#
+# Demand math: for each (component_id, scope), sum over every active PO line item
+#   remaining_skus     = max(0, po_line.qty − already_packed_for_this_PO_and_SKU)
+#   remaining_demand  += remaining_skus × bom_line.qty_per_sku
+# Already-packed is read from production_entries (voided excluded).
+#
+# On-hand math:
+#   - Hardware:  machine_store + polish_store (the existing /wip/component-inventory
+#                live math, which already nets all WIP flow and rejects).
+#   - Non-HW:    opening_machine_seed + sum(adjustments.qty)
+#                (non-HW has no production-flow tracking in this app's model.)
+#
+# Shortage = max(0, remaining_demand − on_hand_available)
+
+@api.get("/mrp/shortages")
+async def mrp_shortages(_user=Depends(auth_dependency)):
+    # 1) Active POs (anything still open or in progress)
+    active_pos = await db.pos.find(
+        {"status": {"$nin": ["closed", "cancelled", "completed"]}},
+        {"_id": 0},
+    ).to_list(10000)
+
+    if not active_pos:
+        return {"rows": [], "po_count": 0}
+
+    # Cache SKU docs to avoid N×M lookups
+    sku_codes = sorted({it["sku_code"] for p in active_pos for it in (p.get("items") or [])})
+    skus = await db.skus.find({"code": {"$in": sku_codes}}, {"_id": 0}).to_list(10000)
+    sku_by_code = {s["code"]: s for s in skus}
+
+    # Already-packed per (po_id, sku_id) — used to compute remaining demand
+    packed_pipeline = [
+        {"$match": {"stage": "packing", "voided_at": None}},
+        {"$group": {"_id": {"po": "$po_id", "sku": "$sku_id"}, "qty": {"$sum": "$qty_accepted"}}},
+    ]
+    packed_map: dict[tuple, float] = {}
+    async for d in db.production_entries.aggregate(packed_pipeline):
+        packed_map[(d["_id"].get("po"), d["_id"].get("sku"))] = d["qty"]
+
+    BUCKETS = [
+        ("bom",             "Hardware"),
+        ("assembly_items",  "Assembly"),
+        ("fasteners_items", "Fasteners"),
+        ("packaging_items", "Packaging"),
+    ]
+
+    # 2) Aggregate demand per (component_id, scope_key)
+    #    scope_key = client_code for Hardware, "GLOBAL" otherwise
+    demand: dict[tuple, dict] = {}
+    for po in active_pos:
+        client_code = po.get("client_code") or ""
+        delivery_date = po.get("delivery_date") or ""
+        for item in (po.get("items") or []):
+            sku = sku_by_code.get(item["sku_code"])
+            if not sku:
+                continue
+            already_packed = packed_map.get((po["id"], sku["id"]), 0) or 0
+            remaining_skus = max(0.0, float(item["qty"]) - already_packed)
+            if remaining_skus == 0:
+                continue
+            for bucket_key, _cat in BUCKETS:
+                for bom in (sku.get(bucket_key) or []):
+                    cid = bom["component_id"]
+                    qpu = bom.get("qty_per_sku") or 0
+                    if not cid or not qpu:
+                        continue
+                    add = qpu * remaining_skus
+                    scope = client_code if bucket_key == "bom" else "GLOBAL"
+                    key = (cid, scope)
+                    d = demand.setdefault(key, {"remaining_demand": 0.0, "affected_pos": []})
+                    d["remaining_demand"] += add
+                    d["affected_pos"].append({
+                        "po_id": po["id"],
+                        "po_number": po["po_number"],
+                        "client_code": client_code,
+                        "sku_code": item["sku_code"],
+                        "remaining_skus": remaining_skus,
+                        "qty_needed": add,
+                        "delivery_date": delivery_date,
+                    })
+
+    if not demand:
+        return {"rows": [], "po_count": len(active_pos)}
+
+    # 3) Compute on-hand per (component_id, scope_key)
+    # ---- HARDWARE (per-client) ----
+    # Reuse the same store math the inventory page uses: machine + polish.
+    # Pre-fetch all production-entry stage aggregates ONCE, then look up.
+    pipeline_hw = [
+        {"$match": {"stage": {"$in": ["forging_check", "machining_check", "polishing_check", "finishing_check"]}, "voided_at": None}},
+        {"$group": {"_id": {"cid": "$component_id", "stage": "$stage"}, "ok": {"$sum": "$qty_accepted"}, "ng": {"$sum": "$qty_rejected"}}},
+    ]
+    stage_ok: dict[tuple, float] = {}
+    stage_ng: dict[tuple, float] = {}
+    async for d in db.production_entries.aggregate(pipeline_hw):
+        cid = d["_id"].get("cid")
+        stg = d["_id"].get("stage")
+        if cid and stg:
+            stage_ok[(cid, stg)] = d["ok"]
+            stage_ng[(cid, stg)] = d["ng"]
+
+    sku_pipeline = [
+        {"$match": {"sku_id": {"$ne": None}, "stage": {"$in": ["assembly", "final_checking", "packing"]}, "voided_at": None}},
+        {"$group": {"_id": {"sid": "$sku_id", "stage": "$stage"}, "ok": {"$sum": "$qty_accepted"}, "ng": {"$sum": "$qty_rejected"}}},
+    ]
+    sku_consume: dict[tuple, float] = {}
+    sku_stage_totals: list[dict] = []
+    async for d in db.production_entries.aggregate(sku_pipeline):
+        sku_stage_totals.append(d)
+    sku_doc_by_id = {s["id"]: s for s in skus}
+    for d in sku_stage_totals:
+        sid = d["_id"].get("sid")
+        stg = d["_id"].get("stage")
+        if not sid or stg not in ("assembly", "final_checking", "packing"):
+            continue
+        sd = sku_doc_by_id.get(sid)
+        if not sd:
+            continue
+        qty = (d.get("ok", 0) or 0) + (d.get("ng", 0) or 0)
+        for bom in sd.get("bom", []) or []:
+            sku_consume[(bom["component_id"], stg)] = sku_consume.get((bom["component_id"], stg), 0) + qty * bom["qty_per_sku"]
+
+    # Openings + adjustments (per client_code for HW; for non-HW we still index by component)
+    openings = await db.inventory_openings.find({}, {"_id": 0}).to_list(50000)
+    openings_by_key: dict[tuple, dict] = {(o["client_code"], o["component_id"]): o for o in openings}
+
+    adj_pipeline = [
+        {"$group": {"_id": {"cc": "$client_code", "cid": "$component_id", "store": "$store"}, "qty": {"$sum": "$qty"}}},
+    ]
+    adj_machine_by_key: dict[tuple, float] = {}
+    adj_polish_by_key: dict[tuple, float] = {}
+    async for d in db.inventory_adjustments.aggregate(adj_pipeline):
+        cc = d["_id"].get("cc")
+        cid = d["_id"].get("cid")
+        store = d["_id"].get("store")
+        if not cc or not cid:
+            continue
+        if store == "machine":
+            adj_machine_by_key[(cc, cid)] = d["qty"]
+        elif store == "polish":
+            adj_polish_by_key[(cc, cid)] = d["qty"]
+
+    # ---- NON-HARDWARE (GLOBAL) ----
+    # No production-flow tracking — on_hand = sum(opening across all clients) + sum(adjustments across all clients).
+    # Subtract consumption that already happened via Assembly/Packing entries reading SKU's non-HW BOM lines.
+    consumed_nonhw: dict[str, float] = {}
+    for d in sku_stage_totals:
+        sid = d["_id"].get("sid")
+        stg = d["_id"].get("stage")
+        if not sid:
+            continue
+        sd = sku_doc_by_id.get(sid)
+        if not sd:
+            continue
+        qty = (d.get("ok", 0) or 0) + (d.get("ng", 0) or 0)
+        # Non-HW: assembly_items + fasteners_items consumed at "assembly" stage; packaging_items at "packing"
+        if stg == "assembly":
+            for bucket_key in ("assembly_items", "fasteners_items"):
+                for bom in (sd.get(bucket_key) or []):
+                    consumed_nonhw[bom["component_id"]] = consumed_nonhw.get(bom["component_id"], 0) + qty * bom["qty_per_sku"]
+        elif stg == "packing":
+            for bom in (sd.get("packaging_items") or []):
+                consumed_nonhw[bom["component_id"]] = consumed_nonhw.get(bom["component_id"], 0) + qty * bom["qty_per_sku"]
+
+    # Component metadata
+    cids = sorted({cid for (cid, _) in demand.keys()})
+    comps = await db.components.find({"id": {"$in": cids}}, {"_id": 0}).to_list(20000)
+    comp_by_id = {c["id"]: c for c in comps}
+
+    rows = []
+    for (cid, scope), d in demand.items():
+        comp = comp_by_id.get(cid)
+        if not comp:
+            continue
+
+        if scope != "GLOBAL":
+            # Hardware: live inventory for this (client, component) = machine_store + polish_store
+            client_code = scope
+            forged   = stage_ok.get((cid, "forging_check"), 0)
+            machined = stage_ok.get((cid, "machining_check"), 0)
+            machined_ng = stage_ng.get((cid, "machining_check"), 0)
+            polished = stage_ok.get((cid, "polishing_check"), 0)
+            polished_ng = stage_ng.get((cid, "polishing_check"), 0)
+            finished = stage_ok.get((cid, "finishing_check"), 0)
+            finished_ng = stage_ng.get((cid, "finishing_check"), 0)
+            assembled = sku_consume.get((cid, "assembly"), 0)
+            fc_used   = sku_consume.get((cid, "final_checking"), 0)
+            packed    = sku_consume.get((cid, "packing"), 0)
+            raw_machine = max(0.0, forged - machined - machined_ng)
+            raw_polish  = max(0.0, machined - polished - polished_ng)
+            finish_st   = max(0.0, polished - finished - finished_ng)
+            asm_st      = max(0.0, finished - assembled)
+            fc_st       = max(0.0, assembled - fc_used)
+            pack_st     = max(0.0, fc_used - packed)
+            o = openings_by_key.get((client_code, cid), {})
+            opn_m = o.get("opening_machine", 0) or 0
+            opn_p = o.get("opening_polish", 0) or 0
+            adj_m = adj_machine_by_key.get((client_code, cid), 0) or 0
+            adj_p = adj_polish_by_key.get((client_code, cid), 0) or 0
+            machine_store = max(0.0, opn_m + adj_m + raw_machine)
+            polish_store  = max(0.0, opn_p + adj_p + raw_polish + finish_st + asm_st + fc_st + pack_st)
+            on_hand = machine_store + polish_store
+            on_hand_detail = {"machine_store": machine_store, "polish_store": polish_store}
+        else:
+            # Non-HW: opening + adjustments (across all clients) − consumption
+            opn_total = sum((o.get("opening_machine", 0) or 0) for k, o in openings_by_key.items() if k[1] == cid)
+            adj_total = sum(adj_machine_by_key.get((cc_cid_pair[0], cid), 0)
+                            + adj_polish_by_key.get((cc_cid_pair[0], cid), 0)
+                            for cc_cid_pair in {(k[0], cid) for k in adj_machine_by_key.keys() if k[1] == cid}
+                                                | {(k[0], cid) for k in adj_polish_by_key.keys() if k[1] == cid})
+            consumed = consumed_nonhw.get(cid, 0) or 0
+            on_hand = max(0.0, opn_total + adj_total - consumed)
+            on_hand_detail = {"opening_seeded": opn_total, "adjustments": adj_total, "consumed": consumed}
+
+        shortage = max(0.0, d["remaining_demand"] - on_hand)
+        earliest = min((a["delivery_date"] for a in d["affected_pos"] if a["delivery_date"]), default="")
+        rows.append({
+            "component_id": cid,
+            "component_code": comp["code"],
+            "component_name": comp["name"],
+            "category": comp.get("category", ""),
+            "subtype": comp.get("subtype", ""),
+            "scope": scope,
+            "required": round(d["remaining_demand"], 2),
+            "on_hand": round(on_hand, 2),
+            "on_hand_detail": on_hand_detail,
+            "shortage": round(shortage, 2),
+            "ok": shortage <= 0,
+            "earliest_required_by": earliest,
+            "affected_pos": sorted(d["affected_pos"], key=lambda x: x.get("delivery_date") or "zzzz"),
+        })
+
+    # Critical first (largest shortage), then by category, then code
+    rows.sort(key=lambda r: (-r["shortage"], r["category"] or "", r["component_code"]))
+    return {"rows": rows, "po_count": len(active_pos)}
+
+
+# ============================================================
 # WIP REPORTS (printable HTML → user saves as PDF via browser)
 # ============================================================
 IST = timezone(timedelta(hours=5, minutes=30))
