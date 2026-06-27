@@ -153,14 +153,14 @@ export default function StoresIssue() {
 
           {/* Row 1 — Category / Subtype / Component */}
           <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-end mb-3">
-            <div className="md:col-span-3">
+            <div className="md:col-span-4">
               <Label className="mono text-[10px] uppercase tracking-widest">Category *</Label>
               <div className="mt-1 flex border border-slate-300">
                 {CATEGORIES.map((c) => (
                   <button
                     key={c}
                     onClick={() => setForm({ ...form, category: c, subtype: "", component_id: "" })}
-                    className={`flex-1 px-3 h-10 mono text-[11px] uppercase tracking-widest ${
+                    className={`flex-1 px-2 h-10 mono text-[10px] uppercase tracking-widest whitespace-nowrap ${
                       form.category === c ? "bg-slate-900 text-white font-bold" : "bg-white text-slate-600 hover:bg-slate-50"
                     } ${c !== CATEGORIES[0] ? "border-l border-slate-300" : ""}`}
                     data-testid={`issue-cat-${c}`}
@@ -181,7 +181,7 @@ export default function StoresIssue() {
                 {subtypes.map((s) => <option key={s} value={s}>{s}</option>)}
               </select>
             </div>
-            <div className="md:col-span-6">
+            <div className="md:col-span-5">
               <Label className="mono text-[10px] uppercase tracking-widest">Component * <span className="text-slate-400 normal-case tracking-normal">· {filteredComponents.length} available</span></Label>
               <select
                 value={form.component_id}
