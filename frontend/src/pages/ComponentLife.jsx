@@ -176,8 +176,8 @@ export default function ComponentLife() {
           <SummaryTile label="Finished" value={totals.finished} accent="text-slate-900" />
           <SummaryTile label="Assembled" value={totals.assembled} accent="text-slate-900" />
           <SummaryTile label="Final-Checked" value={totals.final_checked} accent="text-slate-900" />
-          <SummaryTile label="Packed" value={totals.packed} accent="text-emerald-700" />
-          <SummaryTile label="In Stores" value={totalInStores} accent="text-amber-700" icon={<Warehouse className="h-3 w-3" />} />
+          <SummaryTile label="Packed" value={totals.packed} accent="text-slate-900" />
+          <SummaryTile label="In Stores" value={totalInStores} accent="text-emerald-700" icon={<Warehouse className="h-3 w-3" />} />
           <SummaryTile label="Total Rejections" value={totals.rejections} accent="text-red-700" />
         </div>
       </Card>
