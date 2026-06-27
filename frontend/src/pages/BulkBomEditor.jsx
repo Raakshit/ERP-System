@@ -50,6 +50,7 @@ export default function BulkBomEditor() {
   const [filterProdCat, setFilterProdCat] = useState("");
   const [filterProdType, setFilterProdType] = useState("");
   const [filterCollection, setFilterCollection] = useState("");
+  const [filterSize, setFilterSize] = useState("");
   const [selectedIds, setSelectedIds] = useState(() => new Set());
 
   // Grid state
@@ -113,15 +114,16 @@ export default function BulkBomEditor() {
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     return skus.filter((s) => {
-      if (q && ![s.code, s.name, s.collection, s.production_category, s.product_type, s.client_code, s.client_name]
+      if (q && ![s.code, s.name, s.collection, s.production_category, s.product_type, s.client_code, s.client_name, s.size]
           .some((v) => (v || "").toString().toLowerCase().includes(q))) return false;
       if (filterClient && s.client_code !== filterClient) return false;
       if (filterProdCat && (s.production_category || "") !== filterProdCat) return false;
       if (filterProdType && (s.product_type || "") !== filterProdType) return false;
       if (filterCollection && (s.collection || "") !== filterCollection) return false;
+      if (filterSize && (s.size || "") !== filterSize) return false;
       return true;
     });
-  }, [skus, search, filterClient, filterProdCat, filterProdType, filterCollection]);
+  }, [skus, search, filterClient, filterProdCat, filterProdType, filterCollection, filterSize]);
 
   const uniq = (key) => [...new Set(skus.map((s) => s[key]).filter(Boolean))].sort();
 
@@ -273,8 +275,8 @@ export default function BulkBomEditor() {
             <button onClick={clearAll} className="mono text-[10px] uppercase tracking-widest text-slate-500 hover:underline" data-testid="bbe-sku-clear">Clear</button>
           </div>
         </div>
-        <div className="p-3 grid grid-cols-1 md:grid-cols-5 gap-2">
-          <div className="relative md:col-span-5">
+        <div className="p-3 grid grid-cols-1 md:grid-cols-6 gap-2">
+          <div className="relative md:col-span-6">
             <Search className="h-3.5 w-3.5 absolute left-2.5 top-2.5 text-slate-400" />
             <Input data-testid="bbe-sku-search" placeholder="Search SKU code / name…" value={search}
               onChange={(e) => setSearch(e.target.value)} className="rounded-none pl-8 h-9 text-sm" />
@@ -285,7 +287,8 @@ export default function BulkBomEditor() {
           <FilterSelect testid="bbe-prodcat" label="Production Category" value={filterProdCat} onChange={setFilterProdCat} options={uniq("production_category")} />
           <FilterSelect testid="bbe-prodtype" label="Product Type" value={filterProdType} onChange={setFilterProdType} options={uniq("product_type")} />
           <FilterSelect testid="bbe-collection" label="Collection" value={filterCollection} onChange={setFilterCollection} options={uniq("collection")} />
-          <Button variant="outline" onClick={() => { setSearch(""); setFilterClient(""); setFilterProdCat(""); setFilterProdType(""); setFilterCollection(""); }} className="rounded-none h-9 mono text-[10px] uppercase tracking-widest">Clear filters</Button>
+          <FilterSelect testid="bbe-size" label="Size" value={filterSize} onChange={setFilterSize} options={uniq("size")} />
+          <Button variant="outline" onClick={() => { setSearch(""); setFilterClient(""); setFilterProdCat(""); setFilterProdType(""); setFilterCollection(""); setFilterSize(""); }} className="rounded-none h-9 mono text-[10px] uppercase tracking-widest">Clear filters</Button>
         </div>
         <div className="border-t border-slate-200 max-h-56 overflow-y-auto">
           {filtered.length === 0 ? (
@@ -300,7 +303,7 @@ export default function BulkBomEditor() {
                     <span className="mono font-bold text-sm">{s.code}</span>
                     <span className="text-slate-700 text-sm truncate">{s.name}</span>
                   </div>
-                  <div className="mono text-[10px] text-slate-500">{[s.client_code, s.production_category, s.product_type, s.collection].filter(Boolean).join(" · ")}</div>
+                  <div className="mono text-[10px] text-slate-500">{[s.client_code, s.production_category, s.product_type, s.collection, s.size].filter(Boolean).join(" · ")}</div>
                 </div>
               </label>
             ))
