@@ -48,14 +48,13 @@ export default function StoresIssue() {
   const [filterPO, setFilterPO] = useState("");
   const [filterCategory, setFilterCategory] = useState("");
   const [filterSubtype, setFilterSubtype] = useState("");
-  const [includeProd, setIncludeProd] = useState(true);
 
   const load = async () => {
     setLoading(true);
     try {
       const [c, r, cl, p] = await Promise.all([
         api.get("/components"),
-        api.get(`/inventory/issue-register?start=${range.start}&end=${range.end}&include_production=${includeProd}`),
+        api.get(`/inventory/issue-register?start=${range.start}&end=${range.end}&include_production=true`),
         api.get("/clients"),
         api.get("/pos"),
       ]);
@@ -67,7 +66,7 @@ export default function StoresIssue() {
       toast.error(e.response?.data?.detail || "Failed to load");
     } finally { setLoading(false); }
   };
-  useEffect(() => { load(); }, [range.start, range.end, includeProd]);
+  useEffect(() => { load(); }, [range.start, range.end]);
 
   const submit = async () => {
     if (!form.component_id) { toast.error("Pick a component"); return; }
@@ -201,9 +200,6 @@ export default function StoresIssue() {
             </div>
           </div>
         </div>
-        <Button onClick={openPrint} variant="outline" className="rounded-none" data-testid="issue-print">
-          <FileDown className="h-4 w-4 mr-2" /> Print / PDF
-        </Button>
       </div>
 
       {/* Issue form */}
@@ -380,14 +376,10 @@ export default function StoresIssue() {
             <Input type="date" value={range.start} onChange={(e) => setRange({ ...range, start: e.target.value })} className="rounded-none h-8 mono text-xs w-36" data-testid="register-start" />
             <span className="mono text-slate-400">→</span>
             <Input type="date" value={range.end} onChange={(e) => setRange({ ...range, end: e.target.value })} className="rounded-none h-8 mono text-xs w-36" data-testid="register-end" />
-            <button
-              onClick={() => setIncludeProd((v) => !v)}
-              className={`px-3 h-8 mono text-[10px] uppercase tracking-widest border ${includeProd ? "bg-slate-900 text-white border-slate-900" : "bg-white text-slate-600 border-slate-300 hover:bg-slate-50"}`}
-              data-testid="register-include-prod"
-            >
-              {includeProd ? "✓ " : ""}Include production
-            </button>
           </div>
+          <Button onClick={openPrint} variant="outline" size="sm" className="rounded-none h-8" data-testid="issue-print">
+            <FileDown className="h-4 w-4 mr-2" /> Export PDF
+          </Button>
         </div>
 
         {/* Secondary filter bar */}
