@@ -160,8 +160,13 @@ function PackingTable({ rows, poId, onRecorded }) {
             <th className="px-3 py-3">SKU</th>
             <th className="px-3 py-3">Finish</th>
             <th className="px-3 py-3 text-right">PO Qty</th>
+            <th className="px-3 py-3">Dibbi No.</th>
+            <th className="px-3 py-3 text-right">Inner Box Qty</th>
+            <th className="px-3 py-3">Carton No.</th>
+            <th className="px-3 py-3 text-right">Carton Box Qty</th>
             <th className="px-3 py-3 text-right">Packing Store</th>
-            <th className="px-3 py-3 text-right">Packed OK (this PO)</th>
+            <th className="px-3 py-3 text-right">Packed OK</th>
+            <th className="px-3 py-3 text-right">Cartons Packed</th>
             <th className="px-3 py-3 text-right">Rejected</th>
             <th className="px-3 py-3 text-right border-l border-slate-200">Ready to Ship</th>
             <th className="px-3 py-3 text-center border-l border-slate-200">Packed OK Qty</th>
@@ -222,6 +227,10 @@ function PackingRow({ row, poId, onRecorded }) {
     }
   };
 
+  const cartonQty = row.units_per_carton || 0;
+  const cartonsPacked = cartonQty > 0 ? Math.floor(row.packed_ok / cartonQty) : 0;
+  const cartonsFractional = cartonQty > 0 && row.packed_ok % cartonQty !== 0;
+
   return (
     <tr className="border-b border-slate-100 hover:bg-slate-50" data-testid={`packing-row-${row.sku_code}`}>
       <td className="px-3 py-3">
@@ -230,6 +239,10 @@ function PackingRow({ row, poId, onRecorded }) {
       </td>
       <td className="px-3 py-3 text-slate-700">{row.finish}</td>
       <td className="px-3 py-3 text-right mono tabular-nums font-bold text-slate-900">{row.po_qty.toLocaleString()}</td>
+      <td className="px-3 py-3 mono text-slate-700">{row.inner_box_code || "—"}</td>
+      <td className="px-3 py-3 text-right mono tabular-nums text-slate-700">{row.inner_box_quantity ? row.inner_box_quantity.toLocaleString() : "—"}</td>
+      <td className="px-3 py-3 mono text-slate-700">{row.carton_code || "—"}</td>
+      <td className="px-3 py-3 text-right mono tabular-nums text-slate-700">{cartonQty ? cartonQty.toLocaleString() : "—"}</td>
       <td className="px-3 py-3 text-right">
         <div className={`inline-flex items-center gap-1 mono tabular-nums font-bold ${row.available_from_final_check >= row.po_qty ? "text-emerald-700" : "text-amber-700"}`}>
           <Warehouse className="h-3 w-3" /> {row.available_from_final_check.toLocaleString()}
@@ -237,6 +250,17 @@ function PackingRow({ row, poId, onRecorded }) {
         <div className="mono text-[9px] uppercase tracking-widest text-slate-400">checked − packed</div>
       </td>
       <td className="px-3 py-3 text-right mono tabular-nums text-emerald-700 font-bold">{row.packed_ok.toLocaleString()}</td>
+      <td className="px-3 py-3 text-right">
+        {cartonQty > 0 ? (
+          <>
+            <div className="mono tabular-nums font-bold text-indigo-700">{cartonsPacked.toLocaleString()}</div>
+            <div className="mono text-[9px] uppercase tracking-widest text-slate-400">
+              {row.packed_ok ? `${row.packed_ok} ÷ ${cartonQty}` : "—"}
+              {cartonsFractional && <span className="text-amber-700"> · {row.packed_ok % cartonQty} extra</span>}
+            </div>
+          </>
+        ) : <span className="mono text-slate-300">·</span>}
+      </td>
       <td className="px-3 py-3 text-right mono tabular-nums text-red-700">{row.packed_rejected ? row.packed_rejected.toLocaleString() : "·"}</td>
       <td className="px-3 py-3 text-right border-l border-slate-200">
         <div className="mono tabular-nums font-bold text-indigo-700">{row.packed_ok.toLocaleString()}</div>

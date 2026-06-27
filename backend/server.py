@@ -2511,6 +2511,11 @@ async def wip_packing_summary(po_id: str, _user=Depends(auth_dependency)):
             "available_from_final_check": max(0.0, produced - consumed),
             "checked_total": produced,
             "packed_total": consumed,
+            # Packing spec from SKU master
+            "inner_box_code":     sku_doc.get("inner_box_code") or "",
+            "inner_box_quantity": sku_doc.get("inner_box_quantity") or 0,
+            "carton_code":        sku_doc.get("carton_code") or "",
+            "units_per_carton":   sku_doc.get("units_per_carton") or 0,
         })
     return {"po": po, "skus": skus_out}
 
@@ -2633,6 +2638,152 @@ async def wip_component_life(po_id: Optional[str] = None, _user=Depends(auth_dep
             "final_checked": fc_ok,    "final_checked_ng": fc_ng,
             "packing_store":     max(0.0, fc_ok          - packed_ok      - packed_ng),
             "packed": packed_ok,       "packed_ng": packed_ng,
+        })
+    out.sort(key=lambda r: r["component_code"])
+    return out
+
+
+# ============================================================
+# COMPONENT INVENTORY (per-client view with opening balances)
+# ============================================================
+# Polish Store on this page is *augmented*: it absorbs everything downstream of
+# Polishing (finish / assembly / FC / packing stores) because in real life those
+# pieces eventually re-enter Polishing when used in future POs.
+#
+# A per-(client, component) opening balance can be seeded for both Machining
+# and Polishing stores (e.g. "I already have 500 pcs of ARK032-BASE in machine
+# store before we started tracking"). Effective date is informational.
+
+@api.post("/wip/component-inventory/opening")
+async def upsert_inventory_opening(payload: dict, _user=Depends(auth_dependency)):
+    """Upsert opening balance for (client_code, component_id)."""
+    cc = (payload.get("client_code") or "").strip()
+    cid = (payload.get("component_id") or "").strip()
+    if not cc or not cid:
+        raise HTTPException(status_code=400, detail="client_code and component_id required")
+    doc = {
+        "client_code": cc,
+        "component_id": cid,
+        "opening_machine": float(payload.get("opening_machine") or 0),
+        "opening_polish":  float(payload.get("opening_polish")  or 0),
+        "effective_date":  payload.get("effective_date") or now_iso()[:10],
+        "updated_at":      now_iso(),
+    }
+    existing = await db.inventory_openings.find_one({"client_code": cc, "component_id": cid}, {"_id": 0})
+    if existing:
+        await db.inventory_openings.update_one(
+            {"client_code": cc, "component_id": cid},
+            {"$set": doc},
+        )
+        return {**existing, **doc}
+    doc["id"] = new_id()
+    doc["created_at"] = now_iso()
+    await db.inventory_openings.insert_one(doc)
+    return doc
+
+
+@api.get("/wip/component-inventory")
+async def component_inventory(client_code: str, _user=Depends(auth_dependency)):
+    """Component-level live machine/polish store for every Hardware component used by
+    this client's SKUs. Polish store displayed = polish_opening + raw_polish_store
+    + finish_store + assembly_store + final_check_store + packing_store."""
+    # 1) Collect Hardware component_ids used by this client's SKUs
+    client_pos = await db.pos.find({"client_code": client_code}, {"_id": 0}).to_list(10000)
+    sku_codes = sorted({it["sku_code"] for p in client_pos for it in (p.get("items") or [])})
+    if not sku_codes:
+        return []
+    skus = await db.skus.find({"code": {"$in": sku_codes}}, {"_id": 0}).to_list(10000)
+    cids: set[str] = set()
+    for s in skus:
+        for bom in s.get("bom", []) or []:
+            cids.add(bom["component_id"])
+    if not cids:
+        return []
+
+    # 2) Component-level stage totals (OK + NG) globally
+    pipeline = [
+        {"$match": {"stage": {"$in": ["forging_check", "machining_check", "polishing_check", "finishing_check"]}}},
+        {"$group": {"_id": {"cid": "$component_id", "stage": "$stage"},
+                    "ok": {"$sum": "$qty_accepted"},
+                    "ng": {"$sum": "$qty_rejected"}}},
+    ]
+    stage_ok: dict[tuple, float] = {}
+    stage_ng: dict[tuple, float] = {}
+    async for d in db.production_entries.aggregate(pipeline):
+        cid = d["_id"].get("cid")
+        stg = d["_id"].get("stage")
+        if cid and stg:
+            stage_ok[(cid, stg)] = d["ok"]
+            stage_ng[(cid, stg)] = d["ng"]
+
+    # 3) SKU-level stage consumption rolled back to component level (OK + NG both consume)
+    sku_entries = await db.production_entries.find(
+        {"sku_id": {"$ne": None}, "stage": {"$in": ["assembly", "final_checking", "packing"]}},
+        {"_id": 0},
+    ).to_list(200000)
+    sku_cache: dict[str, dict] = {}
+    sku_consume: dict[tuple, float] = {}
+    for e in sku_entries:
+        sid = e.get("sku_id")
+        if not sid:
+            continue
+        sd = sku_cache.get(sid)
+        if sd is None:
+            sd = await db.skus.find_one({"id": sid}, {"_id": 0}) or {}
+            sku_cache[sid] = sd
+        q = (e.get("qty_accepted", 0) or 0) + (e.get("qty_rejected", 0) or 0)
+        for bom in sd.get("bom", []) or []:
+            sku_consume[(bom["component_id"], e["stage"])] = sku_consume.get((bom["component_id"], e["stage"]), 0) + q * bom["qty_per_sku"]
+
+    # 4) Opening balances for this client
+    openings = await db.inventory_openings.find({"client_code": client_code}, {"_id": 0}).to_list(20000)
+    openings_by_cid = {o["component_id"]: o for o in openings}
+
+    # 5) Component metadata
+    comps = await db.components.find({"id": {"$in": list(cids)}}, {"_id": 0}).to_list(20000)
+
+    out = []
+    for c in comps:
+        cid = c["id"]
+        forged    = stage_ok.get((cid, "forging_check"), 0)
+        machined  = stage_ok.get((cid, "machining_check"), 0)
+        machined_ng = stage_ng.get((cid, "machining_check"), 0)
+        polished  = stage_ok.get((cid, "polishing_check"), 0)
+        polished_ng = stage_ng.get((cid, "polishing_check"), 0)
+        finished  = stage_ok.get((cid, "finishing_check"), 0)
+        finished_ng = stage_ng.get((cid, "finishing_check"), 0)
+        assembled = sku_consume.get((cid, "assembly"), 0)
+        fc_used   = sku_consume.get((cid, "final_checking"), 0)
+        packed    = sku_consume.get((cid, "packing"), 0)
+
+        raw_machine_store = max(0.0, forged   - machined  - machined_ng)
+        raw_polish_store  = max(0.0, machined - polished  - polished_ng)
+        finish_store      = max(0.0, polished - finished  - finished_ng)
+        assembly_store    = max(0.0, finished - assembled)
+        fc_store          = max(0.0, assembled - fc_used)
+        pack_store        = max(0.0, fc_used   - packed)
+        downstream_pool   = finish_store + assembly_store + fc_store + pack_store
+
+        o = openings_by_cid.get(cid, {})
+        opening_machine = o.get("opening_machine", 0) or 0
+        opening_polish  = o.get("opening_polish",  0) or 0
+        out.append({
+            "component_id": cid,
+            "component_code": c["code"],
+            "component_name": c["name"],
+            "subtype": c.get("subtype", ""),
+            "opening_machine": opening_machine,
+            "opening_polish":  opening_polish,
+            "effective_date":  o.get("effective_date") or "",
+            "machine_store":   opening_machine + raw_machine_store,
+            "polish_store":    opening_polish + raw_polish_store + downstream_pool,
+            # Breakdown for the tooltip / expand
+            "raw_machine_store": raw_machine_store,
+            "raw_polish_store":  raw_polish_store,
+            "finish_store":      finish_store,
+            "assembly_store":    assembly_store,
+            "final_check_store": fc_store,
+            "packing_store":     pack_store,
         })
     out.sort(key=lambda r: r["component_code"])
     return out
