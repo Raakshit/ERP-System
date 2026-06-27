@@ -4,7 +4,7 @@ import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Brush, Loader2, ArrowRight, ChevronDown, ChevronRight, Warehouse, Palette } from "lucide-react";
+import { Brush, Loader2, ArrowRight, ChevronDown, ChevronRight, Warehouse, Palette, Search } from "lucide-react";
 import { toast } from "sonner";
 import WIPReportButton from "@/components/WIPReportButton";
 
@@ -30,6 +30,7 @@ export default function WIPFinishing() {
   const [storeMap, setStoreMap] = useState({});
   const [loadingList, setLoadingList] = useState(true);
   const [loadingSummary, setLoadingSummary] = useState(false);
+  const [query, setQuery] = useState("");
 
   useEffect(() => {
     (async () => {
@@ -162,17 +163,32 @@ export default function WIPFinishing() {
           ) : !(summary?.components?.length) ? (
             <div className="p-10 text-center text-sm text-slate-400 mono">This PO has no Hardware components in its BOMs.</div>
           ) : (
-            <div className="divide-y divide-slate-200">
-              {summary.components.map((c) => (
-                <FinishingComponentBlock
-                  key={c.component_id}
-                  comp={c}
-                  store={storeMap[c.component_id]}
-                  poId={poId}
-                  onRecorded={() => refresh(poId)}
-                />
-              ))}
-            </div>
+            <>
+              <div className="px-4 py-2.5 border-b border-slate-200 bg-white flex items-center justify-end">
+                <div className="relative w-72">
+                  <Search className="h-3.5 w-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400" />
+                  <Input data-testid="finishing-comp-search" placeholder="Search component or finish…" value={query} onChange={(e) => setQuery(e.target.value)} className="rounded-none pl-8 h-8 text-xs" />
+                </div>
+              </div>
+              <div className="divide-y divide-slate-200">
+                {summary.components
+                  .filter((c) => {
+                    const s = query.trim().toLowerCase();
+                    if (!s) return true;
+                    if (`${c.component_code} ${c.component_name}`.toLowerCase().includes(s)) return true;
+                    return (c.finishes || []).some((f) => (f.finish || "").toLowerCase().includes(s));
+                  })
+                  .map((c) => (
+                  <FinishingComponentBlock
+                    key={c.component_id}
+                    comp={c}
+                    store={storeMap[c.component_id]}
+                    poId={poId}
+                    onRecorded={() => refresh(poId)}
+                  />
+                ))}
+              </div>
+            </>
           )}
         </Card>
       )}

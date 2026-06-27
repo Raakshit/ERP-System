@@ -4,7 +4,7 @@ import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Flame, Loader2, ArrowRight, ChevronDown, ChevronRight } from "lucide-react";
+import { Flame, Loader2, ArrowRight, ChevronDown, ChevronRight, Search } from "lucide-react";
 import { toast } from "sonner";
 import WIPReportButton from "@/components/WIPReportButton";
 
@@ -26,6 +26,7 @@ export default function WIPForging() {
   const [summary, setSummary] = useState(null); // { po, components: [...] }
   const [loadingList, setLoadingList] = useState(true);
   const [loadingSummary, setLoadingSummary] = useState(false);
+  const [query, setQuery] = useState("");
 
   useEffect(() => {
     (async () => {
@@ -151,12 +152,31 @@ export default function WIPForging() {
           ) : !(summary?.components?.length) ? (
             <div className="p-10 text-center text-sm text-slate-400 mono">This PO has no Hardware components in its BOMs.</div>
           ) : (
-            <ForgingBulkTable rows={summary.components} poId={poId} onRecorded={() => loadSummary(poId)} />
+            <>
+              <div className="px-4 py-2.5 border-b border-slate-200 bg-white flex items-center justify-end">
+                <div className="relative w-72">
+                  <Search className="h-3.5 w-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400" />
+                  <Input data-testid="forging-comp-search" placeholder="Search component code or name…" value={query} onChange={(e) => setQuery(e.target.value)} className="rounded-none pl-8 h-8 text-xs" />
+                </div>
+              </div>
+              <ForgingBulkTable rows={filterRows(summary.components, query)} poId={poId} onRecorded={() => loadSummary(poId)} />
+            </>
           )}
         </Card>
       )}
     </div>
   );
+}
+
+// Generic search filter for component-keyed and SKU-keyed rows used by all WIP pages.
+function filterRows(rows, q) {
+  const s = (q || "").trim().toLowerCase();
+  if (!s) return rows;
+  return (rows || []).filter((r) => {
+    const haystack = [r.component_code, r.component_name, r.sku_code, r.sku_name, r.subtype]
+      .filter(Boolean).join(" ").toLowerCase();
+    return haystack.includes(s);
+  });
 }
 
 function ForgingBulkTable({ rows, poId, onRecorded }) {

@@ -4,7 +4,7 @@ import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Sparkles, Loader2, ArrowRight, ChevronDown, ChevronRight, Warehouse } from "lucide-react";
+import { Sparkles, Loader2, ArrowRight, ChevronDown, ChevronRight, Warehouse, Search } from "lucide-react";
 import { toast } from "sonner";
 import WIPReportButton from "@/components/WIPReportButton";
 
@@ -25,6 +25,7 @@ export default function WIPPolishing() {
   const [storeMap, setStoreMap] = useState({});
   const [loadingList, setLoadingList] = useState(true);
   const [loadingSummary, setLoadingSummary] = useState(false);
+  const [query, setQuery] = useState("");
 
   useEffect(() => {
     (async () => {
@@ -156,7 +157,15 @@ export default function WIPPolishing() {
           ) : !(summary?.components?.length) ? (
             <div className="p-10 text-center text-sm text-slate-400 mono">This PO has no Hardware components in its BOMs.</div>
           ) : (
-            <PolishingBulkTable rows={summary.components} storeMap={storeMap} poId={poId} onRecorded={() => refresh(poId)} />
+            <>
+              <div className="px-4 py-2.5 border-b border-slate-200 bg-white flex items-center justify-end">
+                <div className="relative w-72">
+                  <Search className="h-3.5 w-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400" />
+                  <Input data-testid="polishing-comp-search" placeholder="Search component…" value={query} onChange={(e) => setQuery(e.target.value)} className="rounded-none pl-8 h-8 text-xs" />
+                </div>
+              </div>
+              <PolishingBulkTable rows={summary.components.filter((r) => !query.trim() || `${r.component_code} ${r.component_name}`.toLowerCase().includes(query.trim().toLowerCase()))} storeMap={storeMap} poId={poId} onRecorded={() => refresh(poId)} />
+            </>
           )}
         </Card>
       )}

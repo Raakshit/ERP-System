@@ -4,7 +4,7 @@ import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Package, Loader2, Warehouse, CheckCircle2 } from "lucide-react";
+import { Package, Loader2, Warehouse, CheckCircle2, Search } from "lucide-react";
 import { toast } from "sonner";
 import WIPReportButton from "@/components/WIPReportButton";
 
@@ -22,6 +22,7 @@ export default function WIPPacking() {
   const [summary, setSummary] = useState(null);
   const [loadingList, setLoadingList] = useState(true);
   const [loadingSummary, setLoadingSummary] = useState(false);
+  const [query, setQuery] = useState("");
 
   useEffect(() => {
     (async () => {
@@ -147,7 +148,15 @@ export default function WIPPacking() {
           ) : !(summary?.skus?.length) ? (
             <div className="p-10 text-center text-sm text-slate-400 mono">This PO has no SKUs.</div>
           ) : (
-            <PackingTable rows={summary.skus} poId={poId} onRecorded={() => refresh(poId)} />
+            <>
+              <div className="px-4 py-2.5 border-b border-slate-200 bg-white flex items-center justify-end">
+                <div className="relative w-72">
+                  <Search className="h-3.5 w-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400" />
+                  <Input data-testid="packing-sku-search" placeholder="Search SKU, finish, dibbi or carton…" value={query} onChange={(e) => setQuery(e.target.value)} className="rounded-none pl-8 h-8 text-xs" />
+                </div>
+              </div>
+              <PackingTable rows={summary.skus.filter((r) => !query.trim() || `${r.sku_code} ${r.sku_name} ${r.finish} ${r.inner_box_code || ""} ${r.carton_code || ""}`.toLowerCase().includes(query.trim().toLowerCase()))} poId={poId} onRecorded={() => refresh(poId)} />
+            </>
           )}
         </Card>
       )}
