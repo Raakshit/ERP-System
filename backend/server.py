@@ -1819,7 +1819,7 @@ async def po_status(po_id: str, _user=Depends(auth_dependency)):
             sd = await db.skus.find_one({"id": sid}, {"_id": 0}) or {}
             sku_cache[sid] = sd
         sf = (sd.get("finish") or "—").strip() or "—"
-        q = e.get("qty_accepted", 0) or 0
+        q = (e.get("qty_accepted", 0) or 0) + (e.get("qty_rejected", 0) or 0)  # OK + NG both consume
         for bom in sd.get("bom", []) or []:
             consumed_pool[(bom["component_id"], sf)] = consumed_pool.get((bom["component_id"], sf), 0) + q * bom["qty_per_sku"]
 
@@ -2067,17 +2067,19 @@ async def wip_store(stage: str, _user=Depends(auth_dependency)):
         raise HTTPException(status_code=400, detail="No upstream store for the first hardware stage")
     prev_stage = HARDWARE_FLOW[idx - 1]
 
-    # Aggregate per-component across all POs
+    # Aggregate per-component across all POs. The current stage consumes BOTH
+    # OK and NG (rejected) pieces — rejected components were drawn from the
+    # upstream pool and then scrapped, so they reduce the available store too.
     pipeline_prev = [
         {"$match": {"stage": prev_stage}},
         {"$group": {"_id": "$component_id", "qty": {"$sum": "$qty_accepted"}}},
     ]
     pipeline_curr = [
         {"$match": {"stage": stage}},
-        {"$group": {"_id": "$component_id", "qty": {"$sum": "$qty_accepted"}}},
+        {"$group": {"_id": "$component_id", "ok": {"$sum": "$qty_accepted"}, "ng": {"$sum": "$qty_rejected"}}},
     ]
     prev_map = {d["_id"]: d["qty"] async for d in db.production_entries.aggregate(pipeline_prev)}
-    curr_map = {d["_id"]: d["qty"] async for d in db.production_entries.aggregate(pipeline_curr)}
+    curr_map = {d["_id"]: {"ok": d["ok"], "ng": d["ng"]} async for d in db.production_entries.aggregate(pipeline_curr)}
 
     comp_ids = set(prev_map.keys()) | set(curr_map.keys())
     if not comp_ids:
@@ -2092,7 +2094,8 @@ async def wip_store(stage: str, _user=Depends(auth_dependency)):
         if not c:
             continue
         produced = prev_map.get(cid, 0)
-        consumed = curr_map.get(cid, 0)
+        curr = curr_map.get(cid, {"ok": 0, "ng": 0})
+        consumed = curr["ok"] + curr["ng"]
         rows.append({
             "component_id": cid,
             "component_code": c["code"],
@@ -2312,6 +2315,8 @@ async def wip_assembly_summary(po_id: str, _user=Depends(auth_dependency)):
             finished_pool[(cid, finish)] = doc["qty"]
 
     # ---- 2) Assembly consumption per (component_id, finish) across ALL POs ----
+    # Both OK and NG assemblies physically consumed components from the finished
+    # pool — defective sets used real pieces too — so both deduct.
     consumed_pool: dict[tuple, float] = {}
     asm_entries = await db.production_entries.find(
         {"stage": "assembly"}, {"_id": 0}
@@ -2326,7 +2331,7 @@ async def wip_assembly_summary(po_id: str, _user=Depends(auth_dependency)):
             sku_doc = await db.skus.find_one({"id": sid}, {"_id": 0}) or {}
             sku_cache[sid] = sku_doc
         finish = (sku_doc.get("finish") or "—").strip() or "—"
-        qty = e.get("qty_accepted", 0) or 0
+        qty = (e.get("qty_accepted", 0) or 0) + (e.get("qty_rejected", 0) or 0)
         for bom in sku_doc.get("bom", []) or []:
             key = (bom["component_id"], finish)
             consumed_pool[key] = consumed_pool.get(key, 0) + qty * bom["qty_per_sku"]
@@ -2401,17 +2406,18 @@ async def wip_final_checking_summary(po_id: str, _user=Depends(auth_dependency))
     if not po:
         raise HTTPException(status_code=404, detail="PO not found")
 
-    # Per-SKU global pool (assembled − final_checked) across all POs
+    # Per-SKU global pool (assembled OK − final_checked OK − final_checked NG) across all POs.
+    # NG at final checking also consumed assembled units so it must reduce the store too.
     assembled_pipeline = [
         {"$match": {"stage": "assembly"}},
         {"$group": {"_id": "$sku_id", "qty": {"$sum": "$qty_accepted"}}},
     ]
     checked_pipeline = [
         {"$match": {"stage": "final_checking"}},
-        {"$group": {"_id": "$sku_id", "qty": {"$sum": "$qty_accepted"}}},
+        {"$group": {"_id": "$sku_id", "ok": {"$sum": "$qty_accepted"}, "ng": {"$sum": "$qty_rejected"}}},
     ]
     assembled_map = {d["_id"]: d["qty"] async for d in db.production_entries.aggregate(assembled_pipeline)}
-    checked_map = {d["_id"]: d["qty"] async for d in db.production_entries.aggregate(checked_pipeline)}
+    checked_map = {d["_id"]: (d["ok"] + d["ng"]) async for d in db.production_entries.aggregate(checked_pipeline)}
 
     # Per-this-PO cumulative entries
     my_entries = await db.production_entries.find(
@@ -2468,10 +2474,10 @@ async def wip_packing_summary(po_id: str, _user=Depends(auth_dependency)):
     ]
     packed_pipeline = [
         {"$match": {"stage": "packing"}},
-        {"$group": {"_id": "$sku_id", "qty": {"$sum": "$qty_accepted"}}},
+        {"$group": {"_id": "$sku_id", "ok": {"$sum": "$qty_accepted"}, "ng": {"$sum": "$qty_rejected"}}},
     ]
     checked_map = {d["_id"]: d["qty"] async for d in db.production_entries.aggregate(checked_pipeline)}
-    packed_map = {d["_id"]: d["qty"] async for d in db.production_entries.aggregate(packed_pipeline)}
+    packed_map = {d["_id"]: (d["ok"] + d["ng"]) async for d in db.production_entries.aggregate(packed_pipeline)}
 
     my_entries = await db.production_entries.find(
         {"po_id": po_id, "stage": "packing"}, {"_id": 0},
