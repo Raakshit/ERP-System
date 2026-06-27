@@ -24,6 +24,7 @@ export default function MRPShortages() {
   const [query, setQuery] = useState("");
   const [filterMode, setFilterMode] = useState("shortages"); // "shortages" | "all"
   const [categoryFilter, setCategoryFilter] = useState("all");
+  const [subtypeFilter, setSubtypeFilter] = useState("all");
 
   const load = async () => {
     setLoading(true);
@@ -50,13 +51,31 @@ export default function MRPShortages() {
     return allRows.filter((r) => {
       if (filterMode === "shortages" && r.shortage <= 0) return false;
       if (categoryFilter !== "all" && r.category !== categoryFilter) return false;
+      if (subtypeFilter !== "all") {
+        const s = (r.subtype || "").trim();
+        if (subtypeFilter === "(no subtype)" ? s !== "" : s !== subtypeFilter) return false;
+      }
       if (q) {
-        const hay = `${r.component_code} ${r.component_name} ${r.scope}`.toLowerCase();
+        const hay = `${r.component_code} ${r.component_name} ${r.scope} ${r.subtype || ""}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
     });
-  }, [allRows, query, filterMode, categoryFilter]);
+  }, [allRows, query, filterMode, categoryFilter, subtypeFilter]);
+
+  // Subtype chips: only when a specific category is picked. Always include an
+  // "All" entry and a "(no subtype)" bucket for unsubtyped components.
+  const subtypeOptions = useMemo(() => {
+    if (categoryFilter === "all") return [];
+    const inCat = allRows.filter((r) => r.category === categoryFilter);
+    const present = [...new Set(inCat.map((r) => (r.subtype || "").trim()))];
+    const named = present.filter(Boolean).sort();
+    const hasBlank = present.includes("");
+    return ["all", ...named, ...(hasBlank ? ["(no subtype)"] : [])];
+  }, [allRows, categoryFilter]);
+
+  // Reset subtype filter when category changes
+  useEffect(() => { setSubtypeFilter("all"); }, [categoryFilter]);
 
   const totals = useMemo(() => {
     const shortCount = allRows.filter((r) => r.shortage > 0).length;
@@ -116,9 +135,28 @@ export default function MRPShortages() {
           </div>
           <div className="relative w-72">
             <Search className="h-3.5 w-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400" />
-            <Input data-testid="mrp-search" placeholder="Search code, name, client…" value={query} onChange={(e) => setQuery(e.target.value)} className="rounded-none pl-8 h-9 text-sm" />
+            <Input data-testid="mrp-search" placeholder="Search code, name, subtype…" value={query} onChange={(e) => setQuery(e.target.value)} className="rounded-none pl-8 h-9 text-sm" />
           </div>
         </div>
+
+        {/* Subtype chip row — only when a specific category is picked */}
+        {subtypeOptions.length > 0 && (
+          <div className="px-4 py-2.5 border-b border-slate-200 bg-white flex items-center gap-2 flex-wrap" data-testid="mrp-subtype-bar">
+            <span className="mono text-[10px] uppercase tracking-widest text-slate-500 mr-1">{categoryFilter} subtypes:</span>
+            {subtypeOptions.map((s) => (
+              <button key={s} onClick={() => setSubtypeFilter(s)} data-testid={`mrp-subtype-${s}`}
+                className={`px-2.5 py-1 mono text-[10px] uppercase tracking-widest border ${
+                  subtypeFilter === s
+                    ? "bg-blue-600 text-white border-blue-600"
+                    : s === "(no subtype)"
+                      ? "border-dashed border-slate-300 bg-slate-50 text-slate-500 hover:border-slate-500"
+                      : "border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
+                }`}>
+                {s === "all" ? "All" : s}
+              </button>
+            ))}
+          </div>
+        )}
 
         {loading ? (
           <div className="p-10 flex items-center justify-center text-slate-400 mono text-xs">
