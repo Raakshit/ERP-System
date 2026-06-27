@@ -2516,7 +2516,7 @@ async def wip_component_life(po_id: Optional[str] = None, _user=Depends(auth_dep
     With `po_id`, scopes every stage to entries tagged to that PO (and lists every
     Hardware component required by the PO even if no entries exist yet).
     """
-    # 1) Component-level stage totals (forging / machining / polishing / finishing)
+    # 1) Component-level stage totals (forging / machining / polishing / finishing) — OK + NG
     match_stage = {"stage": {"$in": ["forging_check", "machining_check", "polishing_check", "finishing_check"]}}
     if po_id:
         match_stage["po_id"] = po_id
@@ -2524,24 +2524,28 @@ async def wip_component_life(po_id: Optional[str] = None, _user=Depends(auth_dep
         {"$match": match_stage},
         {"$group": {
             "_id": {"cid": "$component_id", "stage": "$stage"},
-            "qty": {"$sum": "$qty_accepted"},
+            "ok": {"$sum": "$qty_accepted"},
+            "ng": {"$sum": "$qty_rejected"},
         }},
     ]
-    stage_qty: dict[tuple, float] = {}
+    stage_ok: dict[tuple, float] = {}
+    stage_ng: dict[tuple, float] = {}
     async for doc in db.production_entries.aggregate(pipeline):
         cid = doc["_id"].get("cid")
         stg = doc["_id"].get("stage")
         if cid and stg:
-            stage_qty[(cid, stg)] = doc["qty"]
+            stage_ok[(cid, stg)] = doc["ok"]
+            stage_ng[(cid, stg)] = doc["ng"]
 
-    # 2) SKU-level stages → component consumption
+    # 2) SKU-level stages → component consumption (both OK and NG count as consumed pieces)
     sku_filter: dict = {"sku_id": {"$ne": None}, "stage": {"$in": ["assembly", "final_checking", "packing"]}}
     if po_id:
         sku_filter["po_id"] = po_id
     sku_stage_entries = await db.production_entries.find(sku_filter, {"_id": 0}).to_list(200000)
 
     sku_cache: dict[str, dict] = {}
-    sku_consume: dict[tuple, float] = {}  # (cid, stage) -> qty
+    sku_ok: dict[tuple, float] = {}   # (cid, stage) -> OK component qty
+    sku_ng: dict[tuple, float] = {}   # (cid, stage) -> NG component qty
     for e in sku_stage_entries:
         sid = e.get("sku_id")
         if not sid:
@@ -2550,17 +2554,22 @@ async def wip_component_life(po_id: Optional[str] = None, _user=Depends(auth_dep
         if sd is None:
             sd = await db.skus.find_one({"id": sid}, {"_id": 0}) or {}
             sku_cache[sid] = sd
-        q = e.get("qty_accepted", 0) or 0
+        q_ok = e.get("qty_accepted", 0) or 0
+        q_ng = e.get("qty_rejected", 0) or 0
         for bom in sd.get("bom", []) or []:
             key = (bom["component_id"], e["stage"])
-            sku_consume[key] = sku_consume.get(key, 0) + q * bom["qty_per_sku"]
+            sku_ok[key] = sku_ok.get(key, 0) + q_ok * bom["qty_per_sku"]
+            sku_ng[key] = sku_ng.get(key, 0) + q_ng * bom["qty_per_sku"]
 
-    # 3) Component set. When PO is given, also include every Hardware component
-    # required by the PO even if no entries exist yet.
+    # 3) Component set (and PO Required when scoped)
     cids: set[str] = set()
-    for (cid, _) in stage_qty:
+    for (cid, _) in stage_ok:
         cids.add(cid)
-    for (cid, _) in sku_consume:
+    for (cid, _) in stage_ng:
+        cids.add(cid)
+    for (cid, _) in sku_ok:
+        cids.add(cid)
+    for (cid, _) in sku_ng:
         cids.add(cid)
 
     po_required_by_cid: dict[str, float] = {}
@@ -2583,13 +2592,21 @@ async def wip_component_life(po_id: Optional[str] = None, _user=Depends(auth_dep
     out = []
     for c in comps:
         cid = c["id"]
-        forged = stage_qty.get((cid, "forging_check"), 0)
-        machined = stage_qty.get((cid, "machining_check"), 0)
-        polished = stage_qty.get((cid, "polishing_check"), 0)
-        finished = stage_qty.get((cid, "finishing_check"), 0)
-        assembled = sku_consume.get((cid, "assembly"), 0)
-        final_checked = sku_consume.get((cid, "final_checking"), 0)
-        packed = sku_consume.get((cid, "packing"), 0)
+        forged_ok      = stage_ok.get((cid, "forging_check"), 0)
+        forged_ng      = stage_ng.get((cid, "forging_check"), 0)
+        machined_ok    = stage_ok.get((cid, "machining_check"), 0)
+        machined_ng    = stage_ng.get((cid, "machining_check"), 0)
+        polished_ok    = stage_ok.get((cid, "polishing_check"), 0)
+        polished_ng    = stage_ng.get((cid, "polishing_check"), 0)
+        finished_ok    = stage_ok.get((cid, "finishing_check"), 0)
+        finished_ng    = stage_ng.get((cid, "finishing_check"), 0)
+        assembled_ok   = sku_ok.get((cid, "assembly"), 0)
+        assembled_ng   = sku_ng.get((cid, "assembly"), 0)
+        fc_ok          = sku_ok.get((cid, "final_checking"), 0)
+        fc_ng          = sku_ng.get((cid, "final_checking"), 0)
+        packed_ok      = sku_ok.get((cid, "packing"), 0)
+        packed_ng      = sku_ng.get((cid, "packing"), 0)
+        # Store before stage S = upstream_OK − (S's OK + S's NG)
         out.append({
             "component_id": cid,
             "component_code": c["code"],
@@ -2597,19 +2614,19 @@ async def wip_component_life(po_id: Optional[str] = None, _user=Depends(auth_dep
             "category": c.get("category", ""),
             "subtype": c.get("subtype", ""),
             "po_required": po_required_by_cid.get(cid, 0) if po_id else None,
-            "forged": forged,
-            "machining_store": max(0.0, forged - machined),
-            "machined": machined,
-            "polishing_store": max(0.0, machined - polished),
-            "polished": polished,
-            "finishing_store": max(0.0, polished - finished),
-            "finished": finished,
-            "assembly_store": max(0.0, finished - assembled),
-            "assembled": assembled,
-            "final_check_store": max(0.0, assembled - final_checked),
-            "final_checked": final_checked,
-            "packing_store": max(0.0, final_checked - packed),
-            "packed": packed,
+            "forged": forged_ok,       "forged_ng": forged_ng,
+            "machining_store":   max(0.0, forged_ok      - machined_ok    - machined_ng),
+            "machined": machined_ok,   "machined_ng": machined_ng,
+            "polishing_store":   max(0.0, machined_ok    - polished_ok    - polished_ng),
+            "polished": polished_ok,   "polished_ng": polished_ng,
+            "finishing_store":   max(0.0, polished_ok    - finished_ok    - finished_ng),
+            "finished": finished_ok,   "finished_ng": finished_ng,
+            "assembly_store":    max(0.0, finished_ok    - assembled_ok   - assembled_ng),
+            "assembled": assembled_ok, "assembled_ng": assembled_ng,
+            "final_check_store": max(0.0, assembled_ok   - fc_ok          - fc_ng),
+            "final_checked": fc_ok,    "final_checked_ng": fc_ng,
+            "packing_store":     max(0.0, fc_ok          - packed_ok      - packed_ng),
+            "packed": packed_ok,       "packed_ng": packed_ng,
         })
     out.sort(key=lambda r: r["component_code"])
     return out

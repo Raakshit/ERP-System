@@ -275,19 +275,19 @@ function LifeRow({ row, scoped }) {
             {row.po_required ? row.po_required.toLocaleString() : "·"}
           </td>
         )}
-        <StageCell qty={row.forged} />
-        <StoreCell qty={row.machining_store} label="Forged − Machined" />
-        <StageCell qty={row.machined} />
-        <StoreCell qty={row.polishing_store} label="Machined − Polished" />
-        <StageCell qty={row.polished} />
-        <StoreCell qty={row.finishing_store} label="Polished − Finished" />
-        <StageCell qty={row.finished} />
-        <StoreCell qty={row.assembly_store} label="Finished − Assembled" />
-        <StageCell qty={row.assembled} />
-        <StoreCell qty={row.final_check_store} label="Assembled − Final-Checked" />
-        <StageCell qty={row.final_checked} />
-        <StoreCell qty={row.packing_store} label="Final-Checked − Packed" />
-        <StageCell qty={row.packed} accent="text-emerald-700" />
+        <StageCell qty={row.forged} ng={row.forged_ng} />
+        <StoreCell qty={row.machining_store} label="Forged − Machined OK − Machined NG" />
+        <StageCell qty={row.machined} ng={row.machined_ng} />
+        <StoreCell qty={row.polishing_store} label="Machined − Polished OK − Polished NG" />
+        <StageCell qty={row.polished} ng={row.polished_ng} />
+        <StoreCell qty={row.finishing_store} label="Polished − Finished OK − Finished NG" />
+        <StageCell qty={row.finished} ng={row.finished_ng} />
+        <StoreCell qty={row.assembly_store} label="Finished − Assembled OK − Assembled NG" />
+        <StageCell qty={row.assembled} ng={row.assembled_ng} />
+        <StoreCell qty={row.final_check_store} label="Assembled − FC OK − FC NG" />
+        <StageCell qty={row.final_checked} ng={row.final_checked_ng} />
+        <StoreCell qty={row.packing_store} label="Final-Checked − Packed OK − Packed NG" />
+        <StageCell qty={row.packed} ng={row.packed_ng} accent="text-emerald-700" />
       </tr>
       {open && (
         <tr className="bg-slate-50/50 border-b border-slate-100">
@@ -295,14 +295,14 @@ function LifeRow({ row, scoped }) {
           <td colSpan={scoped ? 15 : 14} className="px-6 py-3">
             <div className="grid grid-cols-2 lg:grid-cols-4 gap-6">
               <Math3
-                title="Where qty got 'lost' between stages"
+                title="Where qty got 'lost' between stages (incl. rejections)"
                 rows={[
-                  { label: "Machining Store", math: `${row.forged.toLocaleString()} forged − ${row.machined.toLocaleString()} machined`, qty: row.machining_store },
-                  { label: "Polishing Store", math: `${row.machined.toLocaleString()} machined − ${row.polished.toLocaleString()} polished`, qty: row.polishing_store },
-                  { label: "Finishing Store", math: `${row.polished.toLocaleString()} polished − ${row.finished.toLocaleString()} finished`, qty: row.finishing_store },
-                  { label: "Assembly Store", math: `${row.finished.toLocaleString()} finished − ${row.assembled.toLocaleString()} assembled`, qty: row.assembly_store },
-                  { label: "Final-Check Store", math: `${row.assembled.toLocaleString()} assembled − ${row.final_checked.toLocaleString()} final-checked`, qty: row.final_check_store },
-                  { label: "Packing Store", math: `${row.final_checked.toLocaleString()} final-checked − ${row.packed.toLocaleString()} packed`, qty: row.packing_store },
+                  { label: "Machining Store",   math: `${row.forged.toLocaleString()} forged − ${row.machined.toLocaleString()} machined OK − ${row.machined_ng.toLocaleString()} rejected`, qty: row.machining_store },
+                  { label: "Polishing Store",   math: `${row.machined.toLocaleString()} machined − ${row.polished.toLocaleString()} polished OK − ${row.polished_ng.toLocaleString()} rejected`, qty: row.polishing_store },
+                  { label: "Finishing Store",   math: `${row.polished.toLocaleString()} polished − ${row.finished.toLocaleString()} finished OK − ${row.finished_ng.toLocaleString()} rejected`, qty: row.finishing_store },
+                  { label: "Assembly Store",    math: `${row.finished.toLocaleString()} finished − ${row.assembled.toLocaleString()} assembled OK − ${row.assembled_ng.toLocaleString()} rejected`, qty: row.assembly_store },
+                  { label: "Final-Check Store", math: `${row.assembled.toLocaleString()} assembled − ${row.final_checked.toLocaleString()} FC OK − ${row.final_checked_ng.toLocaleString()} rejected`, qty: row.final_check_store },
+                  { label: "Packing Store",     math: `${row.final_checked.toLocaleString()} FC OK − ${row.packed.toLocaleString()} packed OK − ${row.packed_ng.toLocaleString()} rejected`, qty: row.packing_store },
                 ]}
               />
               <div>
@@ -336,12 +336,19 @@ function StoreCell({ qty, label }) {
   );
 }
 
-function StageCell({ qty, accent = "text-slate-900" }) {
+function StageCell({ qty, ng = 0, accent = "text-slate-900" }) {
   return (
     <td className="px-3 py-3 text-right">
-      {qty > 0
-        ? <span className={`mono tabular-nums font-bold ${accent}`}>{qty.toLocaleString()}</span>
-        : <span className="mono text-slate-300">·</span>}
+      {qty > 0 || ng > 0 ? (
+        <>
+          <div className={`mono tabular-nums font-bold ${accent}`}>{qty > 0 ? qty.toLocaleString() : "·"}</div>
+          {ng > 0 && (
+            <div className="mono tabular-nums text-[10px] text-red-700">−{ng.toLocaleString()} rej</div>
+          )}
+        </>
+      ) : (
+        <span className="mono text-slate-300">·</span>
+      )}
     </td>
   );
 }
