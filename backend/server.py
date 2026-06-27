@@ -2761,6 +2761,73 @@ async def upsert_inventory_opening(payload: dict, _user=Depends(auth_dependency)
     return doc
 
 
+# ----- Append-only inventory adjustments (in-flight top-ups / corrections) -----
+# Use these whenever inventory is added or removed at any time AFTER the opening
+# balance is seeded — e.g. new lot arrives from a vendor, returns from a job
+# come back into machine store, manual stock take correction, etc.
+#
+# Each adjustment is immutable. To reverse, post a new adjustment with the
+# opposite sign and a reason. The full trail is queryable per component.
+
+class InventoryAdjustmentPayload(BaseModel):
+    client_code: str
+    component_id: str
+    store: str       # "machine" | "polish"
+    qty: float       # +ve adds, -ve removes (for corrections)
+    reason: str
+    effective_date: Optional[str] = None  # YYYY-MM-DD; defaults to today
+
+
+@api.post("/wip/component-inventory/adjustment")
+async def create_inventory_adjustment(
+    payload: InventoryAdjustmentPayload,
+    user: dict = Depends(require_role("admin", "supervisor")),
+):
+    cc = payload.client_code.strip()
+    cid = payload.component_id.strip()
+    store = payload.store.strip().lower()
+    if store not in ("machine", "polish"):
+        raise HTTPException(status_code=400, detail="store must be 'machine' or 'polish'")
+    if not cc or not cid:
+        raise HTTPException(status_code=400, detail="client_code and component_id required")
+    if payload.qty == 0:
+        raise HTTPException(status_code=400, detail="qty cannot be zero")
+    reason = (payload.reason or "").strip()
+    if not reason:
+        raise HTTPException(status_code=400, detail="reason is required for traceability")
+    comp = await db.components.find_one({"id": cid}, {"_id": 0})
+    if not comp:
+        raise HTTPException(status_code=404, detail="Component not found")
+    doc = {
+        "id": new_id(),
+        "client_code": cc,
+        "component_id": cid,
+        "component_code": comp.get("code", ""),
+        "component_name": comp.get("name", ""),
+        "store": store,
+        "qty": float(payload.qty),
+        "reason": reason,
+        "effective_date": payload.effective_date or now_iso()[:10],
+        "created_at": now_iso(),
+        "created_by": user["id"],
+        "created_by_name": user["name"],
+    }
+    await db.inventory_adjustments.insert_one(doc)
+    return strip_id(doc)
+
+
+@api.get("/wip/component-inventory/adjustments")
+async def list_inventory_adjustments(
+    client_code: str,
+    component_id: Optional[str] = None,
+    _user=Depends(auth_dependency),
+):
+    q: dict = {"client_code": client_code}
+    if component_id:
+        q["component_id"] = component_id
+    return await list_docs(db.inventory_adjustments, q, sort=[("created_at", -1)], limit=2000)
+
+
 @api.get("/wip/component-inventory")
 async def component_inventory(client_code: str, _user=Depends(auth_dependency)):
     """Component-level live machine/polish store for every Hardware component used by
@@ -2818,6 +2885,23 @@ async def component_inventory(client_code: str, _user=Depends(auth_dependency)):
     openings = await db.inventory_openings.find({"client_code": client_code}, {"_id": 0}).to_list(20000)
     openings_by_cid = {o["component_id"]: o for o in openings}
 
+    # 4b) Append-only adjustments (machine + polish) — summed per (component, store)
+    adj_pipeline = [
+        {"$match": {"client_code": client_code}},
+        {"$group": {"_id": {"cid": "$component_id", "store": "$store"}, "qty": {"$sum": "$qty"}}},
+    ]
+    adj_machine: dict[str, float] = {}
+    adj_polish: dict[str, float] = {}
+    async for d in db.inventory_adjustments.aggregate(adj_pipeline):
+        cid = d["_id"].get("cid")
+        store = d["_id"].get("store")
+        if not cid:
+            continue
+        if store == "machine":
+            adj_machine[cid] = d["qty"]
+        elif store == "polish":
+            adj_polish[cid] = d["qty"]
+
     # 5) Component metadata
     comps = await db.components.find({"id": {"$in": list(cids)}}, {"_id": 0}).to_list(20000)
 
@@ -2846,6 +2930,8 @@ async def component_inventory(client_code: str, _user=Depends(auth_dependency)):
         o = openings_by_cid.get(cid, {})
         opening_machine = o.get("opening_machine", 0) or 0
         opening_polish  = o.get("opening_polish",  0) or 0
+        adj_m = adj_machine.get(cid, 0) or 0
+        adj_p = adj_polish.get(cid, 0) or 0
         out.append({
             "component_id": cid,
             "component_code": c["code"],
@@ -2853,9 +2939,11 @@ async def component_inventory(client_code: str, _user=Depends(auth_dependency)):
             "subtype": c.get("subtype", ""),
             "opening_machine": opening_machine,
             "opening_polish":  opening_polish,
+            "adjustments_machine": adj_m,
+            "adjustments_polish":  adj_p,
             "effective_date":  o.get("effective_date") or "",
-            "machine_store":   opening_machine + raw_machine_store,
-            "polish_store":    opening_polish + raw_polish_store + downstream_pool,
+            "machine_store":   max(0.0, opening_machine + adj_m + raw_machine_store),
+            "polish_store":    max(0.0, opening_polish + adj_p + raw_polish_store + downstream_pool),
             # Breakdown for the tooltip / expand
             "raw_machine_store": raw_machine_store,
             "raw_polish_store":  raw_polish_store,

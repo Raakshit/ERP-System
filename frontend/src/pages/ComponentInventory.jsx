@@ -4,7 +4,8 @@ import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Boxes, Search, Loader2, Save, RotateCcw } from "lucide-react";
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter, DialogDescription } from "@/components/ui/dialog";
+import { Boxes, Search, Loader2, Save, RotateCcw, Plus, History, ChevronDown, ChevronUp } from "lucide-react";
 import { toast } from "sonner";
 
 /**
@@ -13,7 +14,11 @@ import { toast } from "sonner";
  * downstream-of-Polishing buffers (Finish / Assembly / Final-Check / Packing
  * stores) because those pieces eventually re-enter the Polishing flow.
  *
- * Per-component opening balances (Machine + Polish) can be seeded with a date.
+ *  - "Opening balance" → one-time seed when tracking started (editable).
+ *  - "+ Add" button on each row → append-only adjustment (top-up / correction)
+ *    posted to /api/wip/component-inventory/adjustment with a mandatory reason.
+ *    Adjustments are immutable; to reverse, post an opposite-sign adjustment.
+ *  - "History" expander shows the full trail (date, store, qty, reason, who).
  */
 export default function ComponentInventory() {
   const [clients, setClients] = useState([]);
@@ -82,16 +87,11 @@ export default function ComponentInventory() {
         </div>
       </div>
 
-      {/* Client picker */}
       <Card className="rounded-none border-slate-200">
         <div className="p-4 grid grid-cols-1 md:grid-cols-2 gap-4">
           <div>
             <label className="mono text-[10px] uppercase tracking-[0.2em] text-slate-500 mb-1.5 block">Client Code</label>
-            <Select
-              value={clientCode || undefined}
-              onValueChange={setClientCode}
-              disabled={loadingClients}
-            >
+            <Select value={clientCode || undefined} onValueChange={setClientCode} disabled={loadingClients}>
               <SelectTrigger data-testid="inv-client-select" className="rounded-none h-10">
                 <SelectValue placeholder={loadingClients ? "Loading…" : "Select client…"} />
               </SelectTrigger>
@@ -107,7 +107,6 @@ export default function ComponentInventory() {
         </div>
       </Card>
 
-      {/* Summary */}
       {clientCode && (
         <Card className="rounded-none border-slate-200">
           <div className="px-4 py-3 border-b border-slate-200 bg-slate-50 flex items-center justify-between flex-wrap gap-3">
@@ -142,18 +141,22 @@ export default function ComponentInventory() {
               <table className="w-full text-sm">
                 <thead className="bg-white border-b border-slate-200">
                   <tr className="text-left mono text-[10px] uppercase tracking-widest text-slate-600">
+                    <th className="px-3 py-3 w-8"></th>
                     <th className="px-3 py-3">Component</th>
-                    <th className="px-3 py-3 text-center" colSpan={3}>Opening Balance (starting entry)</th>
+                    <th className="px-3 py-3 text-center" colSpan={3}>Opening Balance (one-time seed)</th>
                     <th className="px-3 py-3 text-right border-l border-slate-200">Machine Store</th>
                     <th className="px-3 py-3 text-right">Polish Store</th>
+                    <th className="px-3 py-3 text-center border-l border-slate-200">Add Stock</th>
                   </tr>
                   <tr className="text-left mono text-[9px] uppercase tracking-widest text-slate-500 border-b border-slate-200">
+                    <th></th>
                     <th></th>
                     <th className="px-3 py-2 text-center">Machine Opening</th>
                     <th className="px-3 py-2 text-center">Polish Opening</th>
                     <th className="px-3 py-2 text-center">Effective Date</th>
                     <th className="border-l border-slate-200"></th>
                     <th></th>
+                    <th className="border-l border-slate-200"></th>
                   </tr>
                 </thead>
                 <tbody>
@@ -175,13 +178,15 @@ function InventoryRow({ row, clientCode, onSaved }) {
   const [openPolish, setOpenPolish] = useState(row.opening_polish ?? 0);
   const [date, setDate] = useState(row.effective_date || new Date().toISOString().slice(0, 10));
   const [saving, setSaving] = useState(false);
+  const [adjustOpen, setAdjustOpen] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
 
   const dirty =
     Number(openMachine || 0) !== Number(row.opening_machine || 0) ||
     Number(openPolish  || 0) !== Number(row.opening_polish  || 0) ||
     (date || "") !== (row.effective_date || "");
 
-  const save = async () => {
+  const saveOpening = async () => {
     setSaving(true);
     try {
       await api.post("/wip/component-inventory/opening", {
@@ -200,67 +205,286 @@ function InventoryRow({ row, clientCode, onSaved }) {
     }
   };
 
+  const adjM = row.adjustments_machine || 0;
+  const adjP = row.adjustments_polish || 0;
+
   return (
-    <tr className="border-b border-slate-100 hover:bg-slate-50" data-testid={`inv-row-${row.component_code}`}>
-      <td className="px-3 py-3">
-        <div className="mono font-bold text-slate-900">{row.component_code}</div>
-        <div className="text-[11px] text-slate-600">{row.component_name}</div>
-        {row.subtype && (
-          <div className="mono text-[9px] uppercase tracking-widest text-slate-400 mt-0.5">{row.subtype}</div>
-        )}
-      </td>
-      <td className="px-3 py-3 text-center">
-        <Input
-          data-testid={`inv-open-machine-${row.component_code}`}
-          type="number" min="0" step="1"
-          value={openMachine}
-          onChange={(e) => setOpenMachine(e.target.value)}
-          className="w-28 mx-auto rounded-none text-right h-9"
-        />
-      </td>
-      <td className="px-3 py-3 text-center">
-        <Input
-          data-testid={`inv-open-polish-${row.component_code}`}
-          type="number" min="0" step="1"
-          value={openPolish}
-          onChange={(e) => setOpenPolish(e.target.value)}
-          className="w-28 mx-auto rounded-none text-right h-9"
-        />
-      </td>
-      <td className="px-3 py-3 text-center">
-        <div className="flex items-center justify-center gap-2">
-          <Input
-            data-testid={`inv-open-date-${row.component_code}`}
-            type="date"
-            value={date}
-            onChange={(e) => setDate(e.target.value)}
-            className="w-40 rounded-none text-xs h-9"
-          />
-          <Button
-            data-testid={`inv-save-${row.component_code}`}
-            size="sm"
-            onClick={save}
-            disabled={saving || !dirty}
-            className="rounded-none bg-slate-900 hover:bg-slate-800 h-9"
+    <>
+      <tr className="border-b border-slate-100 hover:bg-slate-50" data-testid={`inv-row-${row.component_code}`}>
+        <td className="px-3 py-3 text-center align-top">
+          <button
+            onClick={() => setHistoryOpen((v) => !v)}
+            className="text-slate-400 hover:text-slate-700"
+            title="View adjustment history"
+            data-testid={`inv-history-toggle-${row.component_code}`}
           >
-            {saving ? <Loader2 className="h-3 w-3 animate-spin" /> : <Save className="h-3 w-3" />}
+            {historyOpen ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
+          </button>
+        </td>
+        <td className="px-3 py-3">
+          <div className="mono font-bold text-slate-900">{row.component_code}</div>
+          <div className="text-[11px] text-slate-600">{row.component_name}</div>
+          {row.subtype && <div className="mono text-[9px] uppercase tracking-widest text-slate-400 mt-0.5">{row.subtype}</div>}
+        </td>
+        <td className="px-3 py-3 text-center">
+          <Input
+            data-testid={`inv-open-machine-${row.component_code}`}
+            type="number" min="0" step="1"
+            value={openMachine}
+            onChange={(e) => setOpenMachine(e.target.value)}
+            className="w-28 mx-auto rounded-none text-right h-9"
+          />
+        </td>
+        <td className="px-3 py-3 text-center">
+          <Input
+            data-testid={`inv-open-polish-${row.component_code}`}
+            type="number" min="0" step="1"
+            value={openPolish}
+            onChange={(e) => setOpenPolish(e.target.value)}
+            className="w-28 mx-auto rounded-none text-right h-9"
+          />
+        </td>
+        <td className="px-3 py-3 text-center">
+          <div className="flex items-center justify-center gap-2">
+            <Input
+              data-testid={`inv-open-date-${row.component_code}`}
+              type="date"
+              value={date}
+              onChange={(e) => setDate(e.target.value)}
+              className="w-40 rounded-none text-xs h-9"
+            />
+            <Button
+              data-testid={`inv-save-${row.component_code}`}
+              size="sm" onClick={saveOpening} disabled={saving || !dirty}
+              className="rounded-none bg-slate-900 hover:bg-slate-800 h-9"
+            >
+              {saving ? <Loader2 className="h-3 w-3 animate-spin" /> : <Save className="h-3 w-3" />}
+            </Button>
+          </div>
+        </td>
+        <td className="px-3 py-3 text-right border-l border-slate-200">
+          <div className="mono tabular-nums font-bold text-slate-900">{row.machine_store.toLocaleString()}</div>
+          <div className="mono text-[9px] uppercase tracking-widest text-slate-400">
+            open {(row.opening_machine || 0).toLocaleString()}
+            {adjM ? <> <span className={adjM > 0 ? "text-emerald-600" : "text-red-600"}>{adjM > 0 ? "+" : ""}{adjM.toLocaleString()} adj</span></> : null}
+            {" + "}{row.raw_machine_store.toLocaleString()} live
+          </div>
+        </td>
+        <td className="px-3 py-3 text-right">
+          <div className="mono tabular-nums font-bold text-emerald-700">{row.polish_store.toLocaleString()}</div>
+          <div className="mono text-[9px] text-slate-400 leading-tight">
+            open {(row.opening_polish || 0).toLocaleString()}
+            {adjP ? <> <span className={adjP > 0 ? "text-emerald-600" : "text-red-600"}>{adjP > 0 ? "+" : ""}{adjP.toLocaleString()} adj</span></> : null}
+            {" + raw "}{row.raw_polish_store.toLocaleString()} +
+            fin {row.finish_store.toLocaleString()} + asm {row.assembly_store.toLocaleString()} +
+            fc {row.final_check_store.toLocaleString()} + pack {row.packing_store.toLocaleString()}
+          </div>
+        </td>
+        <td className="px-3 py-3 text-center border-l border-slate-200">
+          <Button
+            size="sm" variant="outline"
+            onClick={() => setAdjustOpen(true)}
+            className="rounded-none h-9 border-emerald-300 text-emerald-700 hover:bg-emerald-50"
+            data-testid={`inv-add-${row.component_code}`}
+          >
+            <Plus className="h-3 w-3 mr-1" /> Add
           </Button>
+        </td>
+      </tr>
+
+      {historyOpen && (
+        <tr className="border-b border-slate-100 bg-slate-50/50">
+          <td></td>
+          <td colSpan={7} className="px-3 py-3">
+            <AdjustmentHistory clientCode={clientCode} componentId={row.component_id} componentCode={row.component_code} />
+          </td>
+        </tr>
+      )}
+
+      <AdjustmentDialog
+        open={adjustOpen}
+        onClose={() => setAdjustOpen(false)}
+        row={row}
+        clientCode={clientCode}
+        onSaved={() => { setAdjustOpen(false); onSaved?.(); }}
+      />
+    </>
+  );
+}
+
+function AdjustmentDialog({ open, onClose, row, clientCode, onSaved }) {
+  const [store, setStore] = useState("machine");
+  const [qty, setQty] = useState("");
+  const [reason, setReason] = useState("");
+  const [date, setDate] = useState(new Date().toISOString().slice(0, 10));
+  const [submitting, setSubmitting] = useState(false);
+
+  useEffect(() => {
+    if (open) { setStore("machine"); setQty(""); setReason(""); setDate(new Date().toISOString().slice(0, 10)); }
+  }, [open]);
+
+  const submit = async () => {
+    const q = parseFloat(qty);
+    if (!q || Number.isNaN(q)) { toast.error("Enter a non-zero qty"); return; }
+    if (!reason.trim()) { toast.error("Reason is required"); return; }
+    setSubmitting(true);
+    try {
+      await api.post("/wip/component-inventory/adjustment", {
+        client_code: clientCode,
+        component_id: row.component_id,
+        store, qty: q, reason: reason.trim(), effective_date: date,
+      });
+      toast.success(`Inventory adjusted · ${q > 0 ? "+" : ""}${q} to ${store} store`);
+      onSaved?.();
+    } catch (e) {
+      toast.error(e.response?.data?.detail || "Adjustment failed");
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <Dialog open={open} onOpenChange={(v) => { if (!v) onClose?.(); }}>
+      <DialogContent className="rounded-none max-w-md" data-testid="inv-adjust-dialog">
+        <DialogHeader>
+          <DialogTitle className="flex items-center gap-2 display tracking-tight">
+            <Plus className="h-5 w-5 text-emerald-600" />
+            Add stock · {row.component_code}
+          </DialogTitle>
+          <DialogDescription className="text-xs text-slate-600">
+            Append-only entry. To remove stock, enter a <span className="font-bold">negative qty</span> with a reason.
+            All adjustments are kept in the trail and applied immediately to the live store.
+          </DialogDescription>
+        </DialogHeader>
+        <div className="space-y-3">
+          <div>
+            <label className="mono text-[10px] uppercase tracking-[0.2em] text-slate-500 mb-1.5 block">Store</label>
+            <div className="flex gap-2">
+              {["machine", "polish"].map((s) => (
+                <button
+                  key={s}
+                  type="button"
+                  onClick={() => setStore(s)}
+                  data-testid={`inv-adjust-store-${s}`}
+                  className={`flex-1 px-3 py-2 mono text-xs uppercase tracking-widest border ${
+                    store === s
+                      ? (s === "machine" ? "bg-slate-900 text-white border-slate-900" : "bg-emerald-600 text-white border-emerald-600")
+                      : "bg-white text-slate-600 border-slate-300 hover:border-slate-500"
+                  }`}
+                >
+                  {s} store
+                </button>
+              ))}
+            </div>
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="mono text-[10px] uppercase tracking-[0.2em] text-slate-500 mb-1.5 block">Qty (+ to add, − to remove)</label>
+              <Input
+                data-testid="inv-adjust-qty"
+                type="number" step="1" autoFocus
+                value={qty} onChange={(e) => setQty(e.target.value)}
+                placeholder="e.g. 500 or -25"
+                className="rounded-none text-right"
+              />
+            </div>
+            <div>
+              <label className="mono text-[10px] uppercase tracking-[0.2em] text-slate-500 mb-1.5 block">Effective Date</label>
+              <Input
+                data-testid="inv-adjust-date"
+                type="date" value={date} onChange={(e) => setDate(e.target.value)}
+                className="rounded-none"
+              />
+            </div>
+          </div>
+          <div>
+            <label className="mono text-[10px] uppercase tracking-[0.2em] text-slate-500 mb-1.5 block">Reason (required)</label>
+            <Input
+              data-testid="inv-adjust-reason"
+              value={reason} onChange={(e) => setReason(e.target.value)}
+              placeholder="e.g. new lot from vendor, stock take correction…"
+              className="rounded-none"
+            />
+          </div>
         </div>
-      </td>
-      <td className="px-3 py-3 text-right border-l border-slate-200">
-        <div className="mono tabular-nums font-bold text-slate-900">{row.machine_store.toLocaleString()}</div>
-        <div className="mono text-[9px] uppercase tracking-widest text-slate-400">
-          opening {(row.opening_machine || 0).toLocaleString()} + {row.raw_machine_store.toLocaleString()} live
+        <DialogFooter className="gap-2">
+          <Button variant="outline" onClick={onClose} className="rounded-none" data-testid="inv-adjust-cancel">Cancel</Button>
+          <Button
+            onClick={submit}
+            disabled={submitting || !qty || !reason.trim()}
+            className="rounded-none bg-emerald-600 hover:bg-emerald-700"
+            data-testid="inv-adjust-submit"
+          >
+            {submitting ? <Loader2 className="h-4 w-4 animate-spin" /> : "Save adjustment"}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function AdjustmentHistory({ clientCode, componentId, componentCode }) {
+  const [loading, setLoading] = useState(true);
+  const [entries, setEntries] = useState([]);
+
+  useEffect(() => {
+    (async () => {
+      setLoading(true);
+      try {
+        const { data } = await api.get(`/wip/component-inventory/adjustments`, {
+          params: { client_code: clientCode, component_id: componentId },
+        });
+        setEntries(data || []);
+      } catch (e) {
+        toast.error(e.response?.data?.detail || "Failed to load history");
+      } finally {
+        setLoading(false);
+      }
+    })();
+  }, [clientCode, componentId]);
+
+  return (
+    <div data-testid={`inv-history-${componentCode}`}>
+      <div className="flex items-center gap-2 mb-2">
+        <History className="h-3.5 w-3.5 text-slate-500" />
+        <div className="mono text-[10px] uppercase tracking-widest text-slate-500">
+          Adjustment trail · {componentCode}
         </div>
-      </td>
-      <td className="px-3 py-3 text-right">
-        <div className="mono tabular-nums font-bold text-emerald-700">{row.polish_store.toLocaleString()}</div>
-        <div className="mono text-[9px] text-slate-400 leading-tight">
-          opening {(row.opening_polish || 0).toLocaleString()} + raw {row.raw_polish_store.toLocaleString()} +
-          fin {row.finish_store.toLocaleString()} + asm {row.assembly_store.toLocaleString()} +
-          fc {row.final_check_store.toLocaleString()} + pack {row.packing_store.toLocaleString()}
-        </div>
-      </td>
-    </tr>
+      </div>
+      {loading ? (
+        <div className="text-xs text-slate-400 mono">Loading…</div>
+      ) : entries.length === 0 ? (
+        <div className="text-xs text-slate-400 mono italic">No adjustments yet for this component.</div>
+      ) : (
+        <table className="w-full text-xs">
+          <thead>
+            <tr className="text-left mono text-[9px] uppercase tracking-widest text-slate-500 border-b border-slate-200">
+              <th className="py-1.5 pr-3">When</th>
+              <th className="py-1.5 pr-3">Effective</th>
+              <th className="py-1.5 pr-3">Store</th>
+              <th className="py-1.5 pr-3 text-right">Qty</th>
+              <th className="py-1.5 pr-3">Reason</th>
+              <th className="py-1.5">By</th>
+            </tr>
+          </thead>
+          <tbody>
+            {entries.map((e) => (
+              <tr key={e.id} className="border-b border-slate-100" data-testid={`inv-history-row-${e.id}`}>
+                <td className="py-1.5 pr-3 mono text-[11px] tabular-nums text-slate-700">{(e.created_at || "").replace("T"," ").slice(0,16)}</td>
+                <td className="py-1.5 pr-3 mono text-[11px] tabular-nums text-slate-700">{e.effective_date || "—"}</td>
+                <td className="py-1.5 pr-3">
+                  <span className={`mono text-[10px] uppercase tracking-widest px-1.5 py-0.5 ${e.store === "machine" ? "bg-slate-900 text-white" : "bg-emerald-600 text-white"}`}>{e.store}</span>
+                </td>
+                <td className={`py-1.5 pr-3 text-right mono tabular-nums font-bold ${e.qty > 0 ? "text-emerald-700" : "text-red-700"}`}>
+                  {e.qty > 0 ? "+" : ""}{e.qty.toLocaleString()}
+                </td>
+                <td className="py-1.5 pr-3 text-slate-700">{e.reason}</td>
+                <td className="py-1.5 text-slate-500">{e.created_by_name}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </div>
   );
 }
