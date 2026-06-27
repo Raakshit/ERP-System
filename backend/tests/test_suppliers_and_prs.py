@@ -199,7 +199,7 @@ class TestPRCreateAndList:
         assert r.status_code == 200, r.text
         pr = r.json()
         # auto pr_number PR-YYYY-####
-        assert pr["pr_number"].startswith("PR-2026-"), pr["pr_number"]
+        assert pr["pr_number"].startswith("SPO-2026-"), pr["pr_number"]
         parts = pr["pr_number"].split("-")
         assert len(parts) == 3 and len(parts[2]) == 4 and parts[2].isdigit()
         # supplier metadata enriched

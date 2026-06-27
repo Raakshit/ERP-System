@@ -129,7 +129,7 @@ export default function MRPShortages() {
               className="mono text-[10px] uppercase tracking-widest px-3 py-1.5 bg-white text-blue-700 font-bold hover:bg-blue-50"
               data-testid="mrp-create-pr-btn"
             >
-              <FileText className="h-3.5 w-3.5 inline mr-1" /> Create PR
+              <FileText className="h-3.5 w-3.5 inline mr-1" /> Create SPO
             </button>
           </div>
         </div>

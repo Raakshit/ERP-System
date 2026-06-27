@@ -870,7 +870,7 @@ class PRReceive(BaseModel):
 
 
 async def _next_pr_number() -> str:
-    """Atomic per-year counter: PR-YYYY-#### (4 digits, zero-padded)."""
+    """Atomic per-year counter: SPO-YYYY-#### (4 digits, zero-padded)."""
     year = datetime.now(timezone.utc).strftime("%Y")
     res = await db.counters.find_one_and_update(
         {"_id": f"pr_seq_{year}"},
@@ -879,7 +879,7 @@ async def _next_pr_number() -> str:
         return_document=True,
     )
     seq = (res or {}).get("seq", 1)
-    return f"PR-{year}-{seq:04d}"
+    return f"SPO-{year}-{seq:04d}"
 
 
 async def _enrich_pr_lines(lines_in: List[PRLineIn]) -> List[dict]:
@@ -1050,7 +1050,7 @@ async def receive_pr(pr_id: str, payload: PRReceive, user=Depends(require_role("
             "store": store,
             "type": "receipt",
             "qty": float(rcv.qty_received),
-            "reason": f"PR {pr['pr_number']} · supplier {pr['supplier_code']}" + (f" · inv {inv_no}" if inv_no else ""),
+            "reason": f"SPO {pr['pr_number']} · supplier {pr['supplier_code']}" + (f" · inv {inv_no}" if inv_no else ""),
             "vendor_name": pr["supplier_name"],
             "invoice_no": inv_no,
             "effective_date": recv_date,
@@ -1332,7 +1332,7 @@ async def print_pr(pr_id: str, gst_pct: Optional[float] = None):
 <body>
   <header>
     <div>
-      <div class="meta">Purchase Requisition</div>
+      <div class="meta">Supplier Purchase Order</div>
       <h1>{pr['pr_number']}</h1>
       <div class="mono" style="margin-top:4px;font-size:11px;color:#475569">
         Issued {(pr.get('created_at','') or '')[:10]}{(' · Expected ' + pr['expected_date']) if pr.get('expected_date') else ''}

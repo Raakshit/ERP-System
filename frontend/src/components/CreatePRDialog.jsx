@@ -127,7 +127,7 @@ export default function CreatePRDialog({ open, onOpenChange, prefillLines = [], 
         })),
       };
       const { data } = await api.post("/purchase-requisitions", payload);
-      toast.success(`PR ${data.pr_number} created`);
+      toast.success(`SPO ${data.pr_number} created`);
       onCreated?.(data);
       onOpenChange(false);
     } catch (e) {
@@ -140,7 +140,7 @@ export default function CreatePRDialog({ open, onOpenChange, prefillLines = [], 
       <DialogContent className="rounded-none max-w-4xl max-h-[92vh] overflow-y-auto" data-testid="create-pr-dialog">
         <DialogHeader>
           <DialogTitle className="display font-bold tracking-tight">
-            New Purchase Requisition
+            New Supplier Purchase Order
             {prefillLines.length > 0 && (
               <span className="mono text-[11px] font-normal text-slate-500 ml-3">({prefillLines.length} line{prefillLines.length === 1 ? "" : "s"} from Shortages)</span>
             )}
@@ -237,7 +237,7 @@ export default function CreatePRDialog({ open, onOpenChange, prefillLines = [], 
 
         <DialogFooter>
           <Button onClick={save} disabled={saving} className="rounded-none bg-[#0052CC] hover:bg-[#0043A6] w-full h-11" data-testid="create-pr-save">
-            {saving ? "Saving…" : "Create Draft PR"}
+            {saving ? "Saving…" : "Create Draft SPO"}
           </Button>
         </DialogFooter>
 

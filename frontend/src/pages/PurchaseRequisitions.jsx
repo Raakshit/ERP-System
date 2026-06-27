@@ -91,7 +91,7 @@ export default function PurchaseRequisitions() {
   };
 
   const closePR = async (pr) => {
-    if (!confirm(`Close ${pr.pr_number}? This freezes the PR.`)) return;
+    if (!confirm(`Close ${pr.pr_number}? This freezes the SPO.`)) return;
     try {
       await api.post(`/purchase-requisitions/${pr.id}/close`);
       toast.success("Closed");
@@ -156,7 +156,7 @@ export default function PurchaseRequisitions() {
           </div>
           <div>
             <div className="mono text-[10px] uppercase tracking-[0.2em] text-slate-500">MRP · Procurement</div>
-            <h1 className="display font-bold tracking-tight text-2xl text-slate-900">Purchase Requisitions</h1>
+            <h1 className="display font-bold tracking-tight text-2xl text-slate-900">Supplier Purchase Orders</h1>
             <div className="mono text-[11px] text-slate-500 mt-1">
               Vendor orders generated from MRP Shortages or created manually. Receipts auto-post to Global Inventory.
             </div>
@@ -165,7 +165,7 @@ export default function PurchaseRequisitions() {
         <div className="flex items-center gap-2">
           {canEdit && (
             <Button onClick={() => setCreateOpen(true)} className="rounded-none bg-[#0052CC] hover:bg-[#0043A6]" data-testid="prs-new-btn">
-              <Plus className="h-4 w-4 mr-2" /> New PR
+              <Plus className="h-4 w-4 mr-2" /> New SPO
             </Button>
           )}
           <Button onClick={load} disabled={loading} variant="outline" className="rounded-none" data-testid="prs-refresh">
@@ -188,7 +188,7 @@ export default function PurchaseRequisitions() {
           </div>
           <div className="relative w-72">
             <Search className="h-3.5 w-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400" />
-            <Input data-testid="prs-search" placeholder="Search PR, supplier, component…" value={search} onChange={(e) => setSearch(e.target.value)} className="rounded-none pl-8 h-9 text-sm" />
+            <Input data-testid="prs-search" placeholder="Search SPO, supplier, component…" value={search} onChange={(e) => setSearch(e.target.value)} className="rounded-none pl-8 h-9 text-sm" />
           </div>
         </div>
 
@@ -198,7 +198,7 @@ export default function PurchaseRequisitions() {
           </div>
         ) : filtered.length === 0 ? (
           <div className="p-10 text-center text-sm text-slate-400 mono">
-            No PRs match the filters.
+            No Supplier Purchase Orders match the filters.
           </div>
         ) : (
           <div className="overflow-x-auto">
@@ -206,7 +206,7 @@ export default function PurchaseRequisitions() {
               <thead className="bg-white border-b border-slate-200">
                 <tr className="text-left mono text-[10px] uppercase tracking-widest text-slate-600">
                   <th className="px-3 py-3 w-8"></th>
-                  <th className="px-3 py-3">PR #</th>
+                  <th className="px-3 py-3">SPO #</th>
                   <th className="px-3 py-3">Supplier</th>
                   <th className="px-3 py-3">Created</th>
                   <th className="px-3 py-3">Expected</th>
