@@ -3375,8 +3375,8 @@ async def inventory_global_components(_user=Depends(auth_dependency)):
     ]
     sku_totals = [d async for d in db.production_entries.aggregate(sku_pipeline)]
     sku_ids = list({d["_id"]["sid"] for d in sku_totals})
-    skus = await db.skus.find({"id": {"$in": sku_ids}}, {"_id": 0}).to_list(10000)
-    sku_by_id = {s["id"]: s for s in skus}
+    skus_cached = await db.skus.find({"id": {"$in": sku_ids}}, {"_id": 0}).to_list(10000)
+    sku_by_id = {s["id"]: s for s in skus_cached}
     consumed_by_cid: dict[str, float] = {}
     for d in sku_totals:
         sid = d["_id"]["sid"]
@@ -3393,12 +3393,60 @@ async def inventory_global_components(_user=Depends(auth_dependency)):
             for bom in (sd.get("packaging_items") or []):
                 consumed_by_cid[bom["component_id"]] = consumed_by_cid.get(bom["component_id"], 0) + q * bom["qty_per_sku"]
 
+    # ---- Reservation: demand across confirmed + in_progress POs ----
+    # For each non-HW component, reserved qty = sum across all active PO line items
+    # of (remaining_skus × qty_per_sku) where remaining_skus = po_qty − already_packed.
+    active_pos = await db.pos.find(
+        {"status": {"$in": ["confirmed", "in_progress"]}}, {"_id": 0},
+    ).to_list(10000)
+    reserved_by_cid: dict[str, float] = {}
+    reserved_pos_by_cid: dict[str, list] = {}
+    if active_pos:
+        # Already-packed per (po_id, sku_id) to net out completed pieces
+        packed_pipeline = [
+            {"$match": {"stage": "packing", "voided_at": None}},
+            {"$group": {"_id": {"po": "$po_id", "sku": "$sku_id"}, "qty": {"$sum": "$qty_accepted"}}},
+        ]
+        packed_map: dict[tuple, float] = {}
+        async for d in db.production_entries.aggregate(packed_pipeline):
+            packed_map[(d["_id"].get("po"), d["_id"].get("sku"))] = d["qty"]
+
+        po_sku_codes = sorted({it["sku_code"] for p in active_pos for it in (p.get("items") or [])})
+        po_skus = await db.skus.find({"code": {"$in": po_sku_codes}}, {"_id": 0}).to_list(10000)
+        po_sku_by_code = {s["code"]: s for s in po_skus}
+
+        for po in active_pos:
+            for item in (po.get("items") or []):
+                sku = po_sku_by_code.get(item["sku_code"])
+                if not sku:
+                    continue
+                packed = packed_map.get((po["id"], sku["id"]), 0) or 0
+                remaining_skus = max(0.0, float(item["qty"]) - packed)
+                if remaining_skus == 0:
+                    continue
+                for bucket_key in ("assembly_items", "fasteners_items", "packaging_items"):
+                    for bom in (sku.get(bucket_key) or []):
+                        cid = bom.get("component_id")
+                        qpu = bom.get("qty_per_sku") or 0
+                        if not cid or not qpu:
+                            continue
+                        reserved_qty = remaining_skus * qpu
+                        reserved_by_cid[cid] = reserved_by_cid.get(cid, 0) + reserved_qty
+                        reserved_pos_by_cid.setdefault(cid, []).append({
+                            "po_number": po["po_number"],
+                            "sku_code": item["sku_code"],
+                            "qty": reserved_qty,
+                        })
+
     rows = []
     for c in comps:
         cid = c["id"]
         op = opening_by_cid.get(cid, 0)
         ad = adj_by_cid.get(cid, 0)
         co = consumed_by_cid.get(cid, 0)
+        on_hand = max(0.0, op + ad - co)
+        reserved = reserved_by_cid.get(cid, 0) or 0
+        available = on_hand - reserved  # can be negative — signals overcommit
         rows.append({
             "component_id": cid,
             "component_code": c["code"],
@@ -3408,7 +3456,10 @@ async def inventory_global_components(_user=Depends(auth_dependency)):
             "opening": op,
             "adjustments": ad,
             "consumed": co,
-            "on_hand": max(0.0, op + ad - co),
+            "on_hand": on_hand,
+            "reserved": reserved,
+            "available": available,
+            "reserved_pos": reserved_pos_by_cid.get(cid, []),
             "effective_date": open_dates.get(cid, ""),
         })
     return rows

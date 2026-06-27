@@ -57,7 +57,9 @@ export default function GlobalInventory() {
   const totals = useMemo(() => rows.reduce((t, r) => ({
     on_hand: t.on_hand + (r.on_hand || 0),
     consumed: t.consumed + (r.consumed || 0),
-  }), { on_hand: 0, consumed: 0 }), [rows]);
+    reserved: t.reserved + (r.reserved || 0),
+    available: t.available + (r.available || 0),
+  }), { on_hand: 0, consumed: 0, reserved: 0, available: 0 }), [rows]);
 
   return (
     <div className="p-6 lg:p-10 space-y-6" data-testid="global-inventory-page">
@@ -85,14 +87,20 @@ export default function GlobalInventory() {
               </button>
             ))}
           </div>
-          <div className="flex items-center gap-4">
+          <div className="flex items-center gap-4 flex-wrap">
             <div className="text-right">
-              <div className="mono text-[9px] uppercase tracking-widest text-slate-500">Total On Hand</div>
-              <div className="mono tabular-nums font-bold text-lg text-emerald-700">{Math.round(totals.on_hand).toLocaleString()}</div>
+              <div className="mono text-[9px] uppercase tracking-widest text-slate-500">On Hand</div>
+              <div className="mono tabular-nums font-bold text-base text-slate-900">{Math.round(totals.on_hand).toLocaleString()}</div>
             </div>
             <div className="text-right">
-              <div className="mono text-[9px] uppercase tracking-widest text-slate-500">Total Consumed</div>
-              <div className="mono tabular-nums font-bold text-lg text-slate-700">{Math.round(totals.consumed).toLocaleString()}</div>
+              <div className="mono text-[9px] uppercase tracking-widest text-slate-500">Reserved</div>
+              <div className="mono tabular-nums font-bold text-base text-amber-700">{Math.round(totals.reserved).toLocaleString()}</div>
+            </div>
+            <div className="text-right">
+              <div className="mono text-[9px] uppercase tracking-widest text-slate-500">Available</div>
+              <div className={`mono tabular-nums font-bold text-lg ${totals.available < 0 ? "text-red-700" : "text-emerald-700"}`}>
+                {Math.round(totals.available).toLocaleString()}
+              </div>
             </div>
             <div className="relative w-64">
               <Search className="h-3.5 w-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400" />
@@ -121,6 +129,8 @@ export default function GlobalInventory() {
                   <th className="px-3 py-3 text-right">Adjustments</th>
                   <th className="px-3 py-3 text-right">Consumed</th>
                   <th className="px-3 py-3 text-right border-l border-slate-200">On Hand</th>
+                  <th className="px-3 py-3 text-right">Reserved</th>
+                  <th className="px-3 py-3 text-right border-l border-slate-200">Available</th>
                   <th className="px-3 py-3 text-center border-l border-slate-200">Stock Actions</th>
                 </tr>
               </thead>
@@ -196,7 +206,22 @@ function GlobalRow({ row, onSaved }) {
         </td>
         <td className="px-3 py-3 text-right mono tabular-nums text-slate-700">{Math.round(row.consumed || 0).toLocaleString()}</td>
         <td className="px-3 py-3 text-right mono tabular-nums border-l border-slate-200">
-          <div className="font-bold text-emerald-700 text-base">{Math.round(row.on_hand).toLocaleString()}</div>
+          <div className="font-bold text-slate-900 text-base">{Math.round(row.on_hand).toLocaleString()}</div>
+        </td>
+        <td className="px-3 py-3 text-right mono tabular-nums">
+          {row.reserved > 0 ? (
+            <div className="font-bold text-amber-700" title={`${row.reserved_pos?.length || 0} PO line item(s)`}>
+              {Math.round(row.reserved).toLocaleString()}
+            </div>
+          ) : (
+            <span className="text-slate-300">·</span>
+          )}
+        </td>
+        <td className="px-3 py-3 text-right mono tabular-nums border-l border-slate-200">
+          <div className={`font-bold text-base ${row.available < 0 ? "text-red-700" : "text-emerald-700"}`}>
+            {row.available < 0 ? "−" : ""}{Math.abs(Math.round(row.available)).toLocaleString()}
+          </div>
+          {row.available < 0 && <div className="mono text-[9px] uppercase tracking-widest text-red-600">overcommit</div>}
         </td>
         <td className="px-3 py-3 text-center border-l border-slate-200">
           <div className="inline-flex flex-col gap-1.5">
@@ -215,7 +240,24 @@ function GlobalRow({ row, onSaved }) {
       {expanded && (
         <tr className="border-b border-slate-100 bg-slate-50/50">
           <td></td>
-          <td colSpan={8} className="px-3 py-3">
+          <td colSpan={10} className="px-3 py-3 space-y-3">
+            {row.reserved_pos && row.reserved_pos.length > 0 && (
+              <div>
+                <div className="mono text-[10px] uppercase tracking-widest text-slate-500 mb-1.5">
+                  Reservation breakdown · {row.reserved_pos.length} line item{row.reserved_pos.length === 1 ? "" : "s"} from confirmed POs
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {row.reserved_pos.slice(0, 12).map((p, i) => (
+                    <span key={i} className="mono text-[10px] px-2 py-1 bg-amber-50 border border-amber-300 text-amber-900">
+                      <span className="font-bold">{p.po_number}</span> · {p.sku_code} · {Math.round(p.qty).toLocaleString()}
+                    </span>
+                  ))}
+                  {row.reserved_pos.length > 12 && (
+                    <span className="mono text-[10px] px-2 py-1 text-slate-500">+{row.reserved_pos.length - 12} more</span>
+                  )}
+                </div>
+              </div>
+            )}
             <Trail componentId={row.component_id} componentCode={row.component_code} />
           </td>
         </tr>
