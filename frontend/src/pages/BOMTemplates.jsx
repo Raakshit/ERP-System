@@ -518,6 +518,7 @@ function ApplyTemplateDialog({ open, onOpenChange, template, skus, clients = [],
   const [filterProdCat, setFilterProdCat] = useState("");
   const [filterProdType, setFilterProdType] = useState("");
   const [filterCollection, setFilterCollection] = useState("");
+  const [filterSize, setFilterSize] = useState("");
   const [selectedIds, setSelectedIds] = useState(() => new Set());
   const [applying, setApplying] = useState(false);
   const [result, setResult] = useState(null);
@@ -530,6 +531,7 @@ function ApplyTemplateDialog({ open, onOpenChange, template, skus, clients = [],
       setFilterProdCat("");
       setFilterProdType("");
       setFilterCollection("");
+      setFilterSize("");
       setSelectedIds(new Set());
       setResult(null);
     }
@@ -537,11 +539,12 @@ function ApplyTemplateDialog({ open, onOpenChange, template, skus, clients = [],
 
   const filtered = skus.filter((s) => {
     const q = search.trim().toLowerCase();
-    if (q && ![s.code, s.name, s.collection, s.production_category, s.product_type, s.client_code, s.client_name].some((v) => (v || "").toString().toLowerCase().includes(q))) return false;
+    if (q && ![s.code, s.name, s.collection, s.production_category, s.product_type, s.client_code, s.client_name, s.size].some((v) => (v || "").toString().toLowerCase().includes(q))) return false;
     if (filterClient && s.client_code !== filterClient) return false;
     if (filterProdCat && (s.production_category || "") !== filterProdCat) return false;
     if (filterProdType && (s.product_type || "") !== filterProdType) return false;
     if (filterCollection && (s.collection || "") !== filterCollection) return false;
+    if (filterSize && (s.size || "") !== filterSize) return false;
     return true;
   });
 
@@ -566,12 +569,14 @@ function ApplyTemplateDialog({ open, onOpenChange, template, skus, clients = [],
   const prodCats = uniq("production_category");
   const prodTypes = uniq("product_type");
   const collections = uniq("collection");
+  const sizes = uniq("size");
 
   const activeFilterCount =
     (filterClient ? 1 : 0) +
     (filterProdCat ? 1 : 0) +
     (filterProdType ? 1 : 0) +
     (filterCollection ? 1 : 0) +
+    (filterSize ? 1 : 0) +
     (search.trim() ? 1 : 0);
   const clearFilters = () => {
     setSearch("");
@@ -579,6 +584,7 @@ function ApplyTemplateDialog({ open, onOpenChange, template, skus, clients = [],
     setFilterProdCat("");
     setFilterProdType("");
     setFilterCollection("");
+    setFilterSize("");
   };
 
   const apply = async () => {
@@ -705,6 +711,14 @@ function ApplyTemplateDialog({ open, onOpenChange, template, skus, clients = [],
                 options={collections}
                 emptyHint="No SKU has collection set"
               />
+              <FilterSelect
+                testid="apply-size-filter"
+                label="Size"
+                value={filterSize}
+                onChange={setFilterSize}
+                options={sizes}
+                emptyHint="No SKU has size set"
+              />
               <div className="flex items-end">
                 <button
                   type="button"
@@ -749,7 +763,7 @@ function ApplyTemplateDialog({ open, onOpenChange, template, skus, clients = [],
                           <span className="text-slate-700 text-sm truncate">{s.name}</span>
                         </div>
                         <div className="mono text-[10px] text-slate-500 mt-0.5">
-                          {[s.client_code, s.production_category, s.product_type, s.collection].filter(Boolean).join(" · ")}
+                          {[s.client_code, s.production_category, s.product_type, s.collection, s.size].filter(Boolean).join(" · ")}
                         </div>
                       </div>
                     </label>
