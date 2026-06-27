@@ -3760,13 +3760,16 @@ ISSUE_PURPOSES = ["Production", "Sample", "Rework", "Damage", "Other"]
 class StoresIssuePayload(BaseModel):
     component_id: str
     qty: float                          # positive; stored as negative adjustment
-    issued_to: str                      # person/department name receiving
-    purpose: str                        # one of ISSUE_PURPOSES
-    sku_code: Optional[str] = ""        # optional traceability
+    issued_to: Optional[str] = ""       # person/department name receiving (optional now)
+    purpose: Optional[str] = "Production"
+    sku_code: Optional[str] = ""
     notes: Optional[str] = ""
-    client_code: Optional[str] = "GLOBAL"  # non-HW pool by default
+    client_code: Optional[str] = "GLOBAL"  # storage scope (kept GLOBAL for non-HW)
+    client_for_code: Optional[str] = ""    # which client this issue is FOR (display only)
+    po_id: Optional[str] = ""
+    po_number: Optional[str] = ""
     store: Optional[str] = "main"
-    effective_date: Optional[str] = None  # YYYY-MM-DD; defaults to today
+    effective_date: Optional[str] = None
 
 
 @api.post("/inventory/issue")
@@ -3774,13 +3777,11 @@ async def create_stores_issue(payload: StoresIssuePayload, user: dict = Depends(
     cid = payload.component_id.strip()
     qty = float(payload.qty or 0)
     issued_to = (payload.issued_to or "").strip()
-    purpose = (payload.purpose or "").strip()
+    purpose = (payload.purpose or "Production").strip() or "Production"
     if not cid:
         raise HTTPException(status_code=400, detail="component_id required")
     if qty <= 0:
         raise HTTPException(status_code=400, detail="qty must be > 0")
-    if not issued_to:
-        raise HTTPException(status_code=400, detail="issued_to is required")
     if purpose not in ISSUE_PURPOSES:
         raise HTTPException(status_code=400, detail=f"purpose must be one of {ISSUE_PURPOSES}")
     comp = await db.components.find_one({"id": cid}, {"_id": 0})
@@ -3792,12 +3793,35 @@ async def create_stores_issue(payload: StoresIssuePayload, user: dict = Depends(
     cc = (payload.client_code or "GLOBAL").strip() or "GLOBAL"
     sku_code = (payload.sku_code or "").strip()
     notes = (payload.notes or "").strip()
+    client_for_code = (payload.client_for_code or "").strip()
+    po_id = (payload.po_id or "").strip()
+    po_number = (payload.po_number or "").strip()
 
-    reason = f"Issue · {purpose} · to {issued_to}"
+    # Resolve client_for_name + PO meta for denormalised storage
+    client_for_name = ""
+    if client_for_code:
+        cl = await db.clients.find_one({"code": client_for_code}, {"_id": 0})
+        client_for_name = (cl or {}).get("name", "")
+    if po_id and not po_number:
+        po = await db.purchase_orders.find_one({"id": po_id}, {"_id": 0})
+        if po:
+            po_number = po.get("po_number", "")
+            if not client_for_code:
+                client_for_code = po.get("client_code", "") or ""
+                client_for_name = po.get("client_name", "") or client_for_name
+
+    reason_parts = [f"Issue · {purpose}"]
+    if issued_to:
+        reason_parts.append(f"to {issued_to}")
+    if client_for_code:
+        reason_parts.append(f"client {client_for_code}")
+    if po_number:
+        reason_parts.append(f"PO {po_number}")
     if sku_code:
-        reason += f" · SKU {sku_code}"
+        reason_parts.append(f"SKU {sku_code}")
     if notes:
-        reason += f" · {notes}"
+        reason_parts.append(notes)
+    reason = " · ".join(reason_parts)
 
     doc = {
         "id": new_id(),
@@ -3807,12 +3831,16 @@ async def create_stores_issue(payload: StoresIssuePayload, user: dict = Depends(
         "component_name": comp.get("name", ""),
         "store": store,
         "type": "issue",
-        "qty": -qty,  # negative drains stock
+        "qty": -qty,
         "reason": reason,
         "issued_to": issued_to,
         "purpose": purpose,
         "sku_code": sku_code,
         "notes": notes,
+        "client_for_code": client_for_code,
+        "client_for_name": client_for_name,
+        "po_id": po_id,
+        "po_number": po_number,
         "vendor_name": "",
         "invoice_no": "",
         "effective_date": payload.effective_date or now_iso()[:10],
@@ -3862,7 +3890,10 @@ async def issue_register(
             "issued_to": d.get("issued_to", ""),
             "sku_code": d.get("sku_code", ""),
             "notes": d.get("notes", ""),
-            "reference": "",
+            "client_for_code": d.get("client_for_code", ""),
+            "client_for_name": d.get("client_for_name", ""),
+            "po_number": d.get("po_number", ""),
+            "reference": d.get("po_number", "") or d.get("sku_code", ""),
             "by": d.get("created_by_name", ""),
         })
 

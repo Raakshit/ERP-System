@@ -10,7 +10,6 @@ import {
 import { toast } from "sonner";
 import { useAuth } from "@/context/AuthContext";
 
-const PURPOSES = ["Production", "Sample", "Rework", "Damage", "Other"];
 const CATEGORIES = ["Assembly", "Fasteners", "Packaging"];
 const todayISO = () => new Date().toISOString().slice(0, 10);
 
@@ -31,12 +30,17 @@ export default function StoresIssue() {
   // form
   const [form, setForm] = useState({
     category: "", subtype: "", component_id: "",
-    qty: "", issued_to: "", purpose: "Production",
-    notes: "", effective_date: todayISO(),
+    qty: "", issued_to: "",
+    client_for_code: "", po_id: "", po_number: "",
+    notes: "",
   });
   const [saving, setSaving] = useState(false);
-  const [compQuery, setCompQuery] = useState("");   // typeahead text
-  const [compOpen, setCompOpen] = useState(false);  // dropdown visibility
+  const [compQuery, setCompQuery] = useState("");
+  const [compOpen, setCompOpen] = useState(false);
+
+  // dropdown sources
+  const [clients, setClients] = useState([]);
+  const [pos, setPos] = useState([]);
 
   // register filters
   const [range, setRange] = useState({ start: todayISO(), end: todayISO() });
@@ -46,12 +50,16 @@ export default function StoresIssue() {
   const load = async () => {
     setLoading(true);
     try {
-      const [c, r] = await Promise.all([
+      const [c, r, cl, p] = await Promise.all([
         api.get("/components"),
         api.get(`/inventory/issue-register?start=${range.start}&end=${range.end}&include_production=${includeProd}`),
+        api.get("/clients"),
+        api.get("/pos"),
       ]);
       setComponents(c.data.filter((x) => x.category !== "Hardware"));
       setData(r.data);
+      setClients(cl.data);
+      setPos(p.data);
     } catch (e) {
       toast.error(e.response?.data?.detail || "Failed to load");
     } finally { setLoading(false); }
@@ -61,22 +69,23 @@ export default function StoresIssue() {
   const submit = async () => {
     if (!form.component_id) { toast.error("Pick a component"); return; }
     if (!Number(form.qty) || Number(form.qty) <= 0) { toast.error("Enter a qty > 0"); return; }
-    if (!form.issued_to.trim()) { toast.error("Enter who you're issuing to"); return; }
     setSaving(true);
     try {
       await api.post("/inventory/issue", {
         component_id: form.component_id,
         qty: Number(form.qty),
         issued_to: form.issued_to,
-        purpose: form.purpose,
+        client_for_code: form.client_for_code,
+        po_id: form.po_id,
+        po_number: form.po_number,
         notes: form.notes,
-        effective_date: form.effective_date,
       });
       toast.success("Issue recorded · stock drained from Global pool");
       setForm({
         category: "", subtype: "", component_id: "",
-        qty: "", issued_to: form.issued_to, purpose: form.purpose,
-        notes: "", effective_date: todayISO(),
+        qty: "", issued_to: form.issued_to,
+        client_for_code: form.client_for_code, po_id: "", po_number: "",
+        notes: "",
       });
       load();
     } catch (e) {
@@ -115,6 +124,15 @@ export default function StoresIssue() {
   }, [components, form.category, form.subtype, compQuery]);
 
   const selectedComp = components.find((c) => c.id === form.component_id);
+
+  // POs filtered by selected client (or all if no client picked)
+  const filteredPos = useMemo(() => {
+    let pool = pos;
+    if (form.client_for_code) {
+      pool = pos.filter((p) => p.client_code === form.client_for_code);
+    }
+    return pool.slice().sort((a, b) => (b.po_number || "").localeCompare(a.po_number || ""));
+  }, [pos, form.client_for_code]);
 
   const filteredRows = useMemo(() => {
     if (!data?.rows) return [];
@@ -259,27 +277,56 @@ export default function StoresIssue() {
             </div>
           </div>
 
-          {/* Row 2 — Qty / Issued To / Purpose / Date / Notes / Submit */}
+          {/* Row 2 — Client / PO / Qty / Issued To / Notes / Submit */}
           <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-end">
             <div className="md:col-span-2">
+              <Label className="mono text-[10px] uppercase tracking-widest">Issued For Client</Label>
+              <select
+                value={form.client_for_code}
+                onChange={(e) => setForm({ ...form, client_for_code: e.target.value, po_id: "", po_number: "" })}
+                className="mt-1 w-full h-10 border border-slate-300 px-2 text-sm bg-white rounded-none mono"
+                data-testid="issue-client"
+              >
+                <option value="">— optional —</option>
+                {clients.map((cl) => (
+                  <option key={cl.id} value={cl.code}>{cl.code} · {cl.name}</option>
+                ))}
+              </select>
+            </div>
+            <div className="md:col-span-2">
+              <Label className="mono text-[10px] uppercase tracking-widest">
+                PO Number <span className="text-slate-400 normal-case tracking-normal">· {filteredPos.length}</span>
+              </Label>
+              <select
+                value={form.po_id}
+                onChange={(e) => {
+                  const id = e.target.value;
+                  const po = pos.find((p) => p.id === id);
+                  setForm({
+                    ...form,
+                    po_id: id,
+                    po_number: po?.po_number || "",
+                    client_for_code: po?.client_code || form.client_for_code,
+                  });
+                }}
+                className="mt-1 w-full h-10 border border-slate-300 px-2 text-sm bg-white rounded-none mono"
+                data-testid="issue-po"
+              >
+                <option value="">— optional —</option>
+                {filteredPos.map((p) => (
+                  <option key={p.id} value={p.id}>{p.po_number}{p.client_code && !form.client_for_code ? ` · ${p.client_code}` : ""}</option>
+                ))}
+              </select>
+            </div>
+            <div className="md:col-span-1">
               <Label className="mono text-[10px] uppercase tracking-widest">Qty *</Label>
               <Input type="number" min="0" step="any" value={form.qty} onChange={(e) => setForm({ ...form, qty: e.target.value })} className="mt-1 rounded-none mono" placeholder="0" data-testid="issue-qty" />
             </div>
             <div className="md:col-span-2">
-              <Label className="mono text-[10px] uppercase tracking-widest">Issued To *</Label>
+              <Label className="mono text-[10px] uppercase tracking-widest">Issued To</Label>
               <Input value={form.issued_to} onChange={(e) => setForm({ ...form, issued_to: e.target.value })} className="mt-1 rounded-none" placeholder="Person / dept" data-testid="issue-to" />
             </div>
-            <div className="md:col-span-2">
-              <Label className="mono text-[10px] uppercase tracking-widest">Purpose</Label>
-              <select value={form.purpose} onChange={(e) => setForm({ ...form, purpose: e.target.value })} className="mt-1 w-full h-10 border border-slate-300 px-2 text-sm bg-white rounded-none" data-testid="issue-purpose">
-                {PURPOSES.map((p) => <option key={p} value={p}>{p}</option>)}
-              </select>
-            </div>
-            <div className="md:col-span-2">
-              <Label className="mono text-[10px] uppercase tracking-widest">Date</Label>
-              <Input type="date" value={form.effective_date} onChange={(e) => setForm({ ...form, effective_date: e.target.value })} className="mt-1 rounded-none mono" data-testid="issue-date" />
-            </div>
-            <div className="md:col-span-2">
+            <div className="md:col-span-3">
               <Label className="mono text-[10px] uppercase tracking-widest">Notes</Label>
               <Input value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} className="mt-1 rounded-none" placeholder="optional" data-testid="issue-notes" />
             </div>
@@ -343,15 +390,15 @@ export default function StoresIssue() {
                   <th className="px-3 py-3">Type</th>
                   <th className="px-3 py-3 min-w-[280px]">Component</th>
                   <th className="px-3 py-3 text-right">Qty</th>
-                  <th className="px-3 py-3">Purpose</th>
+                  <th className="px-3 py-3">Client</th>
+                  <th className="px-3 py-3">PO #</th>
                   <th className="px-3 py-3">Issued To</th>
-                  <th className="px-3 py-3">SKU / PO</th>
                   <th className="px-3 py-3">By</th>
                 </tr>
               </thead>
               <tbody>
                 {filteredRows.map((r, i) => (
-                  <tr key={i} className={`border-b border-slate-100 hover:bg-slate-50/60 ${r.kind === "manual" ? "" : ""}`} data-testid={`issue-row-${r.component_code}`}>
+                  <tr key={i} className="border-b border-slate-100 hover:bg-slate-50/60" data-testid={`issue-row-${r.component_code}`}>
                     <td className="px-3 py-2.5 mono text-[11px] tabular-nums text-slate-600">{(r.at || "").slice(0, 16).replace("T", " ")}</td>
                     <td className="px-3 py-2.5">
                       <span className={`mono text-[10px] uppercase tracking-widest px-1.5 py-0.5 font-bold ${r.kind === "manual" ? "bg-blue-100 text-blue-800" : "bg-emerald-100 text-emerald-800"}`}>
@@ -364,9 +411,9 @@ export default function StoresIssue() {
                       {r.notes && <div className="text-[11px] text-slate-500 italic">{r.notes}</div>}
                     </td>
                     <td className="px-3 py-2.5 text-right mono tabular-nums font-bold text-red-700">−{r.qty}</td>
-                    <td className="px-3 py-2.5 mono text-[11px] text-slate-700">{r.purpose}</td>
-                    <td className="px-3 py-2.5 text-slate-800">{r.issued_to}</td>
-                    <td className="px-3 py-2.5 mono text-[11px] text-slate-700">{r.reference || r.sku_code || "—"}</td>
+                    <td className="px-3 py-2.5 mono text-[11px] text-slate-700">{r.client_for_code || "—"}</td>
+                    <td className="px-3 py-2.5 mono text-[11px] font-bold text-slate-900">{r.po_number || r.reference || "—"}</td>
+                    <td className="px-3 py-2.5 text-slate-800">{r.issued_to || "—"}</td>
                     <td className="px-3 py-2.5 text-[11px] text-slate-500">{r.by}</td>
                   </tr>
                 ))}
