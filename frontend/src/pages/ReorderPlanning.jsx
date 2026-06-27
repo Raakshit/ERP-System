@@ -42,6 +42,9 @@ export default function ReorderPlanning() {
   const [prefillLines, setPrefillLines] = useState([]);
   const [prefillSupplier, setPrefillSupplier] = useState("");
 
+  // Multi-select state
+  const [selected, setSelected] = useState(new Set());
+
   const load = async () => {
     setLoading(true);
     try {
@@ -55,7 +58,6 @@ export default function ReorderPlanning() {
       toast.error(e.response?.data?.detail || "Failed to load reorder data");
     } finally { setLoading(false); }
   };
-  // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => { load(); }, [lookback]);
 
   const allRows = data?.rows || [];
@@ -122,6 +124,25 @@ export default function ReorderPlanning() {
     setCreateOpen(true);
   };
 
+  const bulkCreateSPO = () => {
+    const rowsByCid = new Map(allRows.map((r) => [r.component_id, r]));
+    const picks = [...selected].map((cid) => rowsByCid.get(cid)).filter(Boolean);
+    if (picks.length === 0) { toast.error("No rows selected"); return; }
+    const lines = picks
+      .map((r) => ({
+        component_id: r.component_id,
+        qty: Math.ceil(r.recommended_qty || r.reorder_qty || 0),
+        scope: "GLOBAL",
+      }))
+      .filter((l) => l.qty > 0);
+    if (lines.length === 0) { toast.error("Selected rows have no qty to order"); return; }
+    // Pre-fill supplier only if all selected rows share the same preferred_supplier
+    const supplierIds = new Set(picks.map((r) => r.preferred_supplier_id || "").filter(Boolean));
+    setPrefillLines(lines);
+    setPrefillSupplier(supplierIds.size === 1 ? [...supplierIds][0] : "");
+    setCreateOpen(true);
+  };
+
   return (
     <div className="p-6 lg:p-10 space-y-6" data-testid="reorder-planning-page">
       <div className="flex items-start justify-between gap-4 flex-wrap">
@@ -155,6 +176,25 @@ export default function ReorderPlanning() {
           </Button>
         </div>
       </div>
+
+      {/* Selection bar */}
+      {selected.size > 0 && (
+        <div className="bg-blue-600 text-white px-4 py-2.5 flex items-center justify-between flex-wrap gap-3" data-testid="reorder-selection-bar">
+          <div className="mono text-[11px] uppercase tracking-widest">
+            {selected.size} component{selected.size === 1 ? "" : "s"} selected
+          </div>
+          <div className="flex items-center gap-2">
+            <button onClick={() => setSelected(new Set())} className="mono text-[10px] uppercase tracking-widest px-3 py-1.5 border border-white/30 hover:bg-white/10" data-testid="reorder-selection-clear">Clear</button>
+            <button
+              onClick={bulkCreateSPO}
+              className="mono text-[10px] uppercase tracking-widest px-3 py-1.5 bg-white text-blue-700 font-bold hover:bg-blue-50"
+              data-testid="reorder-bulk-create-spo"
+            >
+              <FileText className="h-3.5 w-3.5 inline mr-1" /> Create SPO
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* KPIs */}
       <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
@@ -207,6 +247,22 @@ export default function ReorderPlanning() {
               <thead className="bg-white border-b border-slate-200">
                 <tr className="text-left mono text-[10px] uppercase tracking-widest text-slate-600">
                   <th className="px-3 py-3 w-8"></th>
+                  <th className="px-3 py-3 w-8">
+                    <input
+                      type="checkbox"
+                      data-testid="reorder-select-all"
+                      checked={filtered.length > 0 && filtered.every((r) => selected.has(r.component_id))}
+                      onChange={(e) => {
+                        const next = new Set(selected);
+                        if (e.target.checked) {
+                          filtered.forEach((r) => next.add(r.component_id));
+                        } else {
+                          filtered.forEach((r) => next.delete(r.component_id));
+                        }
+                        setSelected(next);
+                      }}
+                    />
+                  </th>
                   <th className="px-3 py-3 min-w-[280px]">Component</th>
                   <th className="px-3 py-3 text-right">Avg / Day</th>
                   <th className="px-3 py-3 text-right">On Hand</th>
@@ -229,6 +285,12 @@ export default function ReorderPlanning() {
                     canEdit={canEdit}
                     onEdit={() => startEdit(r)}
                     onCreateSPO={() => createSPOFromRow(r)}
+                    isSelected={selected.has(r.component_id)}
+                    onToggleSelect={() => {
+                      const next = new Set(selected);
+                      if (next.has(r.component_id)) next.delete(r.component_id); else next.add(r.component_id);
+                      setSelected(next);
+                    }}
                   />
                 ))}
               </tbody>
@@ -291,7 +353,7 @@ export default function ReorderPlanning() {
         onOpenChange={setCreateOpen}
         prefillLines={prefillLines}
         prefillSupplierId={prefillSupplier}
-        onCreated={() => { setPrefillLines([]); setPrefillSupplier(""); load(); }}
+        onCreated={() => { setPrefillLines([]); setPrefillSupplier(""); setSelected(new Set()); load(); }}
       />
     </div>
   );
@@ -311,7 +373,7 @@ function KpiCard({ label, value, accent, icon: Icon, testid }) {
   );
 }
 
-function ReorderRow({ r, open, onToggle, canEdit, onEdit, onCreateSPO }) {
+function ReorderRow({ r, open, onToggle, canEdit, onEdit, onCreateSPO, isSelected, onToggleSelect }) {
   const noPolicy = (r.reorder_point || 0) === 0;
   const coverColor = r.days_cover === null ? "text-slate-400"
     : r.days_cover < r.effective_lead_time_days ? "text-red-700 font-bold"
@@ -320,11 +382,19 @@ function ReorderRow({ r, open, onToggle, canEdit, onEdit, onCreateSPO }) {
 
   return (
     <>
-      <tr className={`border-b border-slate-100 ${r.needs_reorder ? "bg-red-50/30 hover:bg-red-50/60" : "hover:bg-slate-50"}`} data-testid={`reorder-row-${r.component_code}`}>
+      <tr className={`border-b border-slate-100 ${r.needs_reorder ? "bg-red-50/30 hover:bg-red-50/60" : "hover:bg-slate-50"} ${isSelected ? "bg-blue-50" : ""}`} data-testid={`reorder-row-${r.component_code}`}>
         <td className="px-3 py-2.5 align-top">
           <button onClick={onToggle} className="text-slate-400 hover:text-slate-700" data-testid={`reorder-expand-${r.component_code}`}>
             {open ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
           </button>
+        </td>
+        <td className="px-3 py-2.5 align-top">
+          <input
+            type="checkbox"
+            checked={isSelected}
+            onChange={onToggleSelect}
+            data-testid={`reorder-select-${r.component_code}`}
+          />
         </td>
         <td className="px-3 py-2.5 min-w-[280px]">
           <div className="mono font-bold text-slate-900 text-sm">{r.component_code}</div>
@@ -366,6 +436,7 @@ function ReorderRow({ r, open, onToggle, canEdit, onEdit, onCreateSPO }) {
       </tr>
       {open && (
         <tr className="border-b border-slate-100 bg-slate-50/50">
+          <td></td>
           <td></td>
           <td colSpan={10} className="px-3 py-3">
             <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 text-xs">
