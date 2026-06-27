@@ -65,7 +65,6 @@ const NAV_SECTIONS = [
       { to: "/wip/packing",         label: "Packing",           icon: Package2,      roles: ["admin", "supervisor", "manager", "checker"] },
       { to: "/wip/component-life",  label: "Component Life",    icon: History,       roles: ["admin", "supervisor", "manager"] },
       { to: "/wip/component-inventory", label: "Component Inventory", icon: Boxes,    roles: ["admin", "supervisor", "manager"] },
-      { to: "/stores/issue", label: "Stores Issue (Daily)", icon: PackageMinus, roles: ["admin", "supervisor", "manager"] },
     ],
   },
   {
@@ -74,6 +73,7 @@ const NAV_SECTIONS = [
       { to: "/mrp/shortages", label: "Shortages", icon: AlertTriangle, roles: ["admin", "supervisor", "manager"] },
       { to: "/mrp/reorder-planning", label: "Reorder Planning", icon: TrendingDown, roles: ["admin", "supervisor", "manager"] },
       { to: "/inventory/global", label: "Global Inventory", icon: Globe, roles: ["admin", "supervisor", "manager"] },
+      { to: "/stores/issue", label: "Stores Issue (Daily)", icon: PackageMinus, roles: ["admin", "supervisor", "manager"] },
       { to: "/mrp/suppliers", label: "Suppliers", icon: Truck, roles: ["admin", "supervisor", "manager"] },
       { to: "/mrp/purchase-requisitions", label: "Supplier Purchase Orders", icon: FileText, roles: ["admin", "supervisor", "manager"] },
     ],
