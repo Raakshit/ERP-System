@@ -3,7 +3,8 @@ import api from "@/lib/api";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
-import { Flame, Search, Loader2, ArrowRight, ChevronDown, ChevronRight } from "lucide-react";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Flame, Loader2, ArrowRight, ChevronDown, ChevronRight } from "lucide-react";
 import { toast } from "sonner";
 
 /**
@@ -24,7 +25,6 @@ export default function WIPForging() {
   const [summary, setSummary] = useState(null); // { po, components: [...] }
   const [loadingList, setLoadingList] = useState(true);
   const [loadingSummary, setLoadingSummary] = useState(false);
-  const [poSearch, setPoSearch] = useState("");
 
   useEffect(() => {
     (async () => {
@@ -61,12 +61,10 @@ export default function WIPForging() {
     return clients.filter((c) => codes.has(c.code));
   }, [clients, pos]);
 
-  const filteredPos = useMemo(() => {
-    const q = poSearch.trim().toLowerCase();
-    return pos
-      .filter((p) => !clientCode || p.client_code === clientCode)
-      .filter((p) => !q || [p.po_number, p.client_name].some((v) => (v || "").toLowerCase().includes(q)));
-  }, [pos, clientCode, poSearch]);
+  const clientPos = useMemo(
+    () => pos.filter((p) => !clientCode || p.client_code === clientCode),
+    [pos, clientCode],
+  );
 
   return (
     <div className="p-6 lg:p-10 space-y-6" data-testid="wip-forging-page">
@@ -83,86 +81,60 @@ export default function WIPForging() {
         </div>
       </div>
 
-      {/* Step 1: Client */}
+      {/* Pickers */}
       <Card className="rounded-none border-slate-200">
-        <div className="px-4 py-3 border-b border-slate-200 bg-slate-50 flex items-center justify-between gap-2 flex-wrap">
+        <div className="p-4 grid grid-cols-1 md:grid-cols-2 gap-4">
           <div>
-            <div className="mono text-[10px] uppercase tracking-[0.2em] text-slate-500">Step 1</div>
-            <div className="display font-bold tracking-tight text-base text-slate-900">Pick a Client</div>
+            <label className="mono text-[10px] uppercase tracking-[0.2em] text-slate-500 mb-1.5 block">Client Code</label>
+            <Select
+              value={clientCode || undefined}
+              onValueChange={(v) => { setClientCode(v); setPoId(""); setSummary(null); }}
+              disabled={loadingList}
+            >
+              <SelectTrigger data-testid="forging-client-select" className="rounded-none h-10">
+                <SelectValue placeholder={loadingList ? "Loading…" : "Select client…"} />
+              </SelectTrigger>
+              <SelectContent>
+                {activeClients.length === 0 ? (
+                  <div className="px-3 py-2 mono text-xs text-slate-400">No open POs to record against.</div>
+                ) : activeClients.map((c) => (
+                  <SelectItem key={c.id} value={c.code} data-testid={`forging-client-option-${c.code}`}>
+                    <span className="mono font-bold">{c.code}</span> · {c.name}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
           </div>
-          {clientCode && (
-            <button data-testid="forging-clear-client" onClick={() => { setClientCode(""); setPoId(""); setSummary(null); }} className="mono text-[10px] uppercase tracking-widest text-slate-500 hover:underline">
-              Clear &times;
-            </button>
-          )}
-        </div>
-        <div className="p-4 flex flex-wrap gap-2">
-          {loadingList ? (
-            <div className="text-slate-400 mono text-xs flex items-center gap-1"><Loader2 className="h-3 w-3 animate-spin" /> Loading clients…</div>
-          ) : activeClients.length === 0 ? (
-            <div className="text-slate-400 mono text-xs">No open POs to record against.</div>
-          ) : activeClients.map((c) => {
-            const active = clientCode === c.code;
-            const count = pos.filter((p) => p.client_code === c.code).length;
-            return (
-              <button
-                key={c.id}
-                data-testid={`forging-client-${c.code}`}
-                onClick={() => { setClientCode(c.code); setPoId(""); setSummary(null); }}
-                className={`mono text-[11px] uppercase tracking-widest px-3 py-2 border transition-colors ${
-                  active ? "bg-orange-50 border-orange-500 text-orange-800 font-bold ring-1 ring-orange-500" : "bg-white border-slate-300 text-slate-700 hover:bg-slate-50"
-                }`}
-              >
-                <span className="font-bold">{c.code}</span> · {c.name}
-                <span className="ml-2 tabular-nums opacity-75">{count}</span>
-              </button>
-            );
-          })}
+          <div>
+            <label className="mono text-[10px] uppercase tracking-[0.2em] text-slate-500 mb-1.5 block">PO Number</label>
+            <Select
+              value={poId || undefined}
+              onValueChange={setPoId}
+              disabled={!clientCode || clientPos.length === 0}
+            >
+              <SelectTrigger data-testid="forging-po-select" className="rounded-none h-10">
+                <SelectValue placeholder={!clientCode ? "Pick a client first…" : clientPos.length === 0 ? "No open POs for this client" : "Select PO…"} />
+              </SelectTrigger>
+              <SelectContent>
+                {clientPos.map((p) => (
+                  <SelectItem key={p.id} value={p.id} data-testid={`forging-po-option-${p.po_number}`}>
+                    <span className="mono font-bold">{p.po_number}</span>
+                    <span className="text-slate-500 ml-2">· {(p.items || []).length} SKU{(p.items || []).length === 1 ? "" : "s"}</span>
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
         </div>
       </Card>
 
-      {/* Step 2: PO */}
-      {clientCode && (
-        <Card className="rounded-none border-slate-200">
-          <div className="px-4 py-3 border-b border-slate-200 bg-slate-50 flex items-center justify-between gap-2 flex-wrap">
-            <div>
-              <div className="mono text-[10px] uppercase tracking-[0.2em] text-slate-500">Step 2</div>
-              <div className="display font-bold tracking-tight text-base text-slate-900">Pick a PO</div>
-            </div>
-            <div className="relative w-64">
-              <Search className="h-3.5 w-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400" />
-              <Input data-testid="forging-po-search" placeholder="Search PO number…" value={poSearch} onChange={(e) => setPoSearch(e.target.value)} className="rounded-none pl-8 h-9 text-sm" />
-            </div>
-          </div>
-          <div className="p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-            {filteredPos.length === 0 ? (
-              <div className="text-slate-400 mono text-xs col-span-full">No open POs for this client.</div>
-            ) : filteredPos.map((p) => {
-              const active = poId === p.id;
-              return (
-                <button
-                  key={p.id}
-                  data-testid={`forging-po-${p.po_number}`}
-                  onClick={() => setPoId(p.id)}
-                  className={`text-left border p-3 transition-colors ${active ? "border-orange-500 bg-orange-50 ring-1 ring-orange-500" : "border-slate-200 hover:bg-slate-50"}`}
-                >
-                  <div className="mono font-bold text-slate-900">{p.po_number}</div>
-                  <div className="text-[11px] text-slate-500 mono">{p.client_code} · {p.client_name}</div>
-                  <div className="mono text-[10px] uppercase tracking-widest text-slate-400 mt-1">{(p.items || []).length} SKU{(p.items || []).length === 1 ? "" : "s"}</div>
-                </button>
-              );
-            })}
-          </div>
-        </Card>
-      )}
-
-      {/* Step 3: Hardware bulk table */}
+      {/* Hardware bulk table */}
       {poId && (
         <Card className="rounded-none border-slate-200" data-testid="forging-bulk-table-card">
           <div className="px-4 py-3 border-b border-slate-200 bg-slate-50 flex items-center justify-between gap-2 flex-wrap">
             <div>
-              <div className="mono text-[10px] uppercase tracking-[0.2em] text-slate-500">Step 3</div>
-              <div className="display font-bold tracking-tight text-base text-slate-900">Hardware Components — Forging Entry</div>
+              <div className="mono text-[10px] uppercase tracking-[0.2em] text-slate-500">Hardware Bulk Entry</div>
+              <div className="display font-bold tracking-tight text-base text-slate-900">Forging Entry · {summary?.po?.po_number}</div>
             </div>
             <div className="mono text-[11px] text-slate-500 flex items-center gap-1">
               <ArrowRight className="h-3 w-3" /> OK qty auto-flows to <span className="font-bold text-slate-700">Machining</span>
