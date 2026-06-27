@@ -8,7 +8,7 @@ import { Textarea } from "@/components/ui/textarea";
 import {
   Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter,
 } from "@/components/ui/dialog";
-import { FileText, Loader2, ChevronDown, ChevronRight, Send, PackageCheck, Trash2, XCircle, Search, Plus } from "lucide-react";
+import { FileText, Loader2, ChevronDown, ChevronRight, Send, PackageCheck, Trash2, XCircle, Search, Plus, Printer } from "lucide-react";
 import { toast } from "sonner";
 import { useAuth } from "@/context/AuthContext";
 import CreatePRDialog from "@/components/CreatePRDialog";
@@ -98,6 +98,25 @@ export default function PurchaseRequisitions() {
       load();
     } catch (e) {
       toast.error(e.response?.data?.detail || "Close failed");
+    }
+  };
+
+  const printPR = async (pr) => {
+    try {
+      const base = api.defaults.baseURL || "";
+      const token = localStorage.getItem("pf_token") || "";
+      const url = `${base}/purchase-requisitions/${pr.id}/print`;
+      const res = await fetch(url, {
+        credentials: "include",
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const html = await res.text();
+      const blob = new Blob([html], { type: "text/html" });
+      const blobUrl = URL.createObjectURL(blob);
+      window.open(blobUrl, "_blank", "noopener,noreferrer");
+    } catch (e) {
+      toast.error("Failed to open print view");
     }
   };
 
@@ -209,6 +228,7 @@ export default function PurchaseRequisitions() {
                     onReceive={() => openReceive(pr)}
                     onDelete={() => deletePR(pr)}
                     onClose={() => closePR(pr)}
+                    onPrint={() => printPR(pr)}
                   />
                 ))}
               </tbody>
@@ -286,7 +306,7 @@ export default function PurchaseRequisitions() {
   );
 }
 
-function PRRow({ pr, open, onToggle, canEdit, onSend, onReceive, onDelete, onClose }) {
+function PRRow({ pr, open, onToggle, canEdit, onSend, onReceive, onDelete, onClose, onPrint }) {
   const st = STATUS_LABEL[pr.status] || { label: pr.status, cls: "bg-slate-200 text-slate-700" };
   const totalRecv = (pr.lines || []).reduce((s, l) => s + (l.received_qty || 0), 0);
   const totalOrd = (pr.lines || []).reduce((s, l) => s + (l.qty || 0), 0);
@@ -315,6 +335,9 @@ function PRRow({ pr, open, onToggle, canEdit, onSend, onReceive, onDelete, onClo
         </td>
         <td className="px-3 py-2.5 text-right">
           <div className="flex justify-end gap-1">
+            <button onClick={onPrint} title="Print / PDF" className="p-1.5 text-slate-500 hover:text-slate-900" data-testid={`pr-print-${pr.pr_number}`}>
+              <Printer className="h-4 w-4" />
+            </button>
             {canEdit && pr.status === "draft" && (
               <button onClick={onSend} title="Send to supplier" className="p-1.5 text-blue-600 hover:text-blue-800" data-testid={`pr-send-${pr.pr_number}`}>
                 <Send className="h-4 w-4" />

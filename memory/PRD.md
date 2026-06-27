@@ -125,3 +125,7 @@ Build a full-stack production tracking app for a factory. After receiving a Purc
 - P2: Shipping forecast panel on PO Detail (carton weights).
 - P2: Subtype reordering (drag-drop) in Component Master.
 - P2: Refactor `server.py` into routers/skus.py, /inventory.py, /wip.py, /mrp.py (now ~4400 lines).
+
+## v6.1 Updates (2026-06-27) — PR Printable / PDF View
+- **New endpoint `GET /api/purchase-requisitions/{id}/print?gst_pct=18`** — returns a vendor-friendly HTML doc with: header (PR#, status, issued/expected dates, Save-as-PDF button), Buyer/Supplier address blocks (buyer info from env: `BUYER_NAME` / `BUYER_ADDRESS` / `BUYER_GST` / `BUYER_EMAIL` / `BUYER_PHONE`; supplier from `suppliers` doc), Line Items table (#, component code/name/cat·subtype, qty, rate, amount, notes), totals block (Subtotal, GST, Grand Total), Notes box, dual signature lines (Prepared by · Supplier Acknowledgement), and footer (payment terms · lead time · UTC stamp). No auth required (matches `/api/wip/report` pattern). Print-CSS hides the "Save as PDF" button.
+- **PR list "Printer" action** (`pr-print-{PR#}`) on every PR — fetches the HTML via `fetch` with Bearer token, opens as a blob URL in a new tab so the user can use the browser's "Save as PDF" or print/email directly.

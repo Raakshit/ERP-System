@@ -1110,6 +1110,189 @@ async def delete_pr(pr_id: str, _user=Depends(require_role("admin", "supervisor"
     return {"ok": True}
 
 
+@api.get("/purchase-requisitions/{pr_id}/print", response_class=HTMLResponse)
+async def print_pr(pr_id: str, gst_pct: float = 18.0):
+    """Vendor-friendly printable purchase requisition (open in new tab → Save as PDF)."""
+    pr = await db.purchase_requisitions.find_one({"id": pr_id}, {"_id": 0})
+    if not pr:
+        raise HTTPException(status_code=404, detail="PR not found")
+    supplier = await db.suppliers.find_one({"id": pr.get("supplier_id")}, {"_id": 0}) or {}
+
+    # Buyer info from env (override-friendly), with sane defaults
+    buyer = {
+        "name":    os.environ.get("BUYER_NAME", "ProdFlow Factory Ops"),
+        "address": os.environ.get("BUYER_ADDRESS", ""),
+        "gst":     os.environ.get("BUYER_GST", ""),
+        "email":   os.environ.get("BUYER_EMAIL", ""),
+        "phone":   os.environ.get("BUYER_PHONE", ""),
+    }
+
+    # Math
+    lines = pr.get("lines", []) or []
+    subtotal = float(pr.get("subtotal") or sum((li.get("qty") or 0) * (li.get("rate") or 0) for li in lines))
+    gst_amount = round(subtotal * (gst_pct / 100.0), 2)
+    grand_total = round(subtotal + gst_amount, 2)
+
+    # Render rows
+    rows_html = ""
+    if not lines:
+        rows_html = '<tr><td colspan="7" style="text-align:center;padding:24px;color:#94a3b8">No line items.</td></tr>'
+    else:
+        for idx, li in enumerate(lines, start=1):
+            qty = float(li.get("qty") or 0)
+            rate = float(li.get("rate") or 0)
+            amt = qty * rate
+            cat_sub = li.get("category", "")
+            if li.get("subtype"):
+                cat_sub += f" · {li['subtype']}"
+            rows_html += f"""
+            <tr>
+              <td style="text-align:center">{idx}</td>
+              <td>
+                <div class="mono" style="font-weight:700">{li.get('component_code','')}</div>
+                <div style="font-size:11px;color:#475569">{li.get('component_name','')}</div>
+                <div class="mono" style="font-size:9px;color:#94a3b8;text-transform:uppercase;letter-spacing:0.12em;margin-top:1px">{cat_sub}</div>
+              </td>
+              <td style="text-align:right" class="mono">{qty:g}</td>
+              <td style="text-align:right" class="mono">{rate:.2f}</td>
+              <td style="text-align:right" class="mono">₹ {amt:,.2f}</td>
+              <td>{li.get('notes','') or ''}</td>
+            </tr>"""
+
+    # Status badge color
+    status_colors = {
+        "draft":    ("#475569", "#e2e8f0"),
+        "sent":     ("#fff",    "#2563eb"),
+        "partial":  ("#fff",    "#d97706"),
+        "received": ("#fff",    "#059669"),
+        "closed":   ("#fff",    "#64748b"),
+    }
+    fg, bg = status_colors.get(pr.get("status", ""), ("#475569", "#e2e8f0"))
+
+    buyer_lines = ""
+    for k, v in [("Address", buyer["address"]), ("GSTIN", buyer["gst"]), ("Email", buyer["email"]), ("Phone", buyer["phone"])]:
+        if v:
+            buyer_lines += f'<div style="font-size:11px;color:#475569"><strong style="color:#0f172a">{k}:</strong> {v}</div>'
+
+    sup_lines = ""
+    for k, v in [
+        ("Address", supplier.get("address")),
+        ("GSTIN", supplier.get("gst_number")),
+        ("Contact", supplier.get("contact_person")),
+        ("Email", supplier.get("email")),
+        ("Phone", supplier.get("phone")),
+    ]:
+        if v:
+            sup_lines += f'<div style="font-size:11px;color:#475569"><strong style="color:#0f172a">{k}:</strong> {v}</div>'
+
+    notes_html = ""
+    if pr.get("notes"):
+        notes_html = f"""
+          <div style="margin-top:18px;padding:10px 12px;background:#f8fafc;border-left:3px solid #0f172a">
+            <div class="mono" style="font-size:10px;text-transform:uppercase;letter-spacing:0.16em;color:#475569">Notes</div>
+            <div style="font-size:12px;color:#1e293b;margin-top:4px;white-space:pre-wrap">{pr['notes']}</div>
+          </div>"""
+
+    html = f"""<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>{pr['pr_number']} · {pr.get('supplier_name','Supplier')}</title>
+  <style>
+    * {{ box-sizing: border-box; }}
+    body {{ font-family: ui-sans-serif, system-ui, -apple-system, Arial, sans-serif; color: #0f172a; margin: 0; padding: 28px; background: #fff; }}
+    .mono {{ font-family: ui-monospace, "SF Mono", Consolas, monospace; }}
+    .meta {{ font-size: 10px; color:#64748b; text-transform:uppercase; letter-spacing:0.16em; }}
+    header {{ display:flex; justify-content:space-between; align-items:flex-start; border-bottom:2px solid #0f172a; padding-bottom:14px; margin-bottom:22px; }}
+    h1 {{ font-size: 26px; margin: 0; letter-spacing: -0.02em; }}
+    h2 {{ font-size: 11px; text-transform:uppercase; letter-spacing:0.18em; color:#334155; margin: 0 0 8px; font-weight:700; }}
+    .grid2 {{ display:grid; grid-template-columns: 1fr 1fr; gap: 24px; margin-bottom: 18px; }}
+    .box {{ border:1px solid #e2e8f0; padding: 12px 14px; }}
+    .name {{ font-size: 15px; font-weight:700; color:#0f172a; }}
+    table {{ width:100%; border-collapse: collapse; font-size: 12px; margin-top: 8px; }}
+    th, td {{ border-bottom: 1px solid #e2e8f0; padding: 8px 10px; text-align:left; vertical-align: top; }}
+    th {{ font-size: 10px; text-transform:uppercase; letter-spacing:0.14em; color:#475569; background:#f8fafc; }}
+    tbody tr:nth-child(even) td {{ background: #fafbfc; }}
+    .totals {{ margin-top: 14px; display:flex; justify-content: flex-end; }}
+    .totals table {{ width: 320px; }}
+    .totals td {{ border:none; padding: 4px 0; font-size: 12px; }}
+    .totals .grand td {{ border-top: 2px solid #0f172a; padding-top: 8px; font-size: 14px; font-weight: 700; }}
+    .badge {{ display:inline-block; padding: 2px 8px; font-size: 10px; text-transform:uppercase; letter-spacing:0.16em; font-weight:700; color:{fg}; background:{bg}; }}
+    .btn {{ background:#0f172a; color:#fff; padding: 8px 14px; font-size: 11px; letter-spacing:0.12em; text-transform:uppercase; border:none; cursor:pointer; }}
+    .footer {{ margin-top: 36px; border-top: 1px solid #e2e8f0; padding-top: 12px; font-size: 11px; color: #475569; display:flex; justify-content:space-between; }}
+    .sig {{ margin-top: 28px; display:grid; grid-template-columns: 1fr 1fr; gap: 24px; }}
+    .sig .line {{ border-top: 1px solid #0f172a; padding-top: 6px; font-size: 11px; color:#475569; text-transform:uppercase; letter-spacing:0.12em; }}
+    @media print {{ .no-print {{ display:none; }} body {{ padding: 12mm; }} }}
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <div class="meta">Purchase Requisition</div>
+      <h1>{pr['pr_number']}</h1>
+      <div class="mono" style="margin-top:4px;font-size:11px;color:#475569">
+        Issued {(pr.get('created_at','') or '')[:10]}{(' · Expected ' + pr['expected_date']) if pr.get('expected_date') else ''}
+      </div>
+    </div>
+    <div style="text-align:right">
+      <span class="badge">{pr.get('status','draft').upper()}</span>
+      <button class="btn no-print" onclick="window.print()" style="margin-top:8px;display:block;margin-left:auto">Save as PDF</button>
+    </div>
+  </header>
+
+  <div class="grid2">
+    <div class="box">
+      <h2>From (Buyer)</h2>
+      <div class="name">{buyer['name']}</div>
+      {buyer_lines}
+    </div>
+    <div class="box">
+      <h2>To (Supplier)</h2>
+      <div class="name">{pr.get('supplier_name','—')}</div>
+      <div class="mono" style="font-size:11px;color:#475569">{pr.get('supplier_code','')}</div>
+      {sup_lines}
+    </div>
+  </div>
+
+  <h2>Line Items</h2>
+  <table>
+    <thead>
+      <tr>
+        <th style="width:36px;text-align:center">#</th>
+        <th>Component</th>
+        <th style="text-align:right;width:80px">Qty</th>
+        <th style="text-align:right;width:80px">Rate (₹)</th>
+        <th style="text-align:right;width:110px">Amount (₹)</th>
+        <th style="width:160px">Notes</th>
+      </tr>
+    </thead>
+    <tbody>{rows_html}</tbody>
+  </table>
+
+  <div class="totals">
+    <table>
+      <tr><td style="color:#475569">Subtotal</td><td class="mono" style="text-align:right">₹ {subtotal:,.2f}</td></tr>
+      <tr><td style="color:#475569">GST ({gst_pct:g}%)</td><td class="mono" style="text-align:right">₹ {gst_amount:,.2f}</td></tr>
+      <tr class="grand"><td>Grand Total</td><td class="mono" style="text-align:right">₹ {grand_total:,.2f}</td></tr>
+    </table>
+  </div>
+
+  {notes_html}
+
+  <div class="sig">
+    <div class="line">Prepared by · {pr.get('created_by_name','')}</div>
+    <div class="line">Supplier Acknowledgement (Sign & Stamp)</div>
+  </div>
+
+  <div class="footer">
+    <div>Payment Terms: <strong>{supplier.get('payment_terms') or '—'}</strong>{(' · Lead Time: ' + str(supplier['lead_time_days']) + ' days') if supplier.get('lead_time_days') else ''}</div>
+    <div class="mono">Generated by ProdFlow · {now_iso()[:19].replace('T',' ')} UTC</div>
+  </div>
+</body>
+</html>"""
+    return HTMLResponse(html)
+
+
 # ============================================================
 # COMPONENTS
 # ============================================================
