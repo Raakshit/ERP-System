@@ -7,6 +7,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Cog, Loader2, ArrowRight, ChevronDown, ChevronRight, Warehouse, Search } from "lucide-react";
 import { toast } from "sonner";
 import WIPReportButton from "@/components/WIPReportButton";
+import RecentEntriesDrawer from "@/components/RecentEntriesDrawer";
 
 /**
  * Machining WIP entry — second hardware stage.
@@ -178,6 +179,7 @@ export default function WIPMachining() {
           )}
         </Card>
       )}
+      {poId && <RecentEntriesDrawer poId={poId} stage="machining_check" accentClass="bg-blue-600 hover:bg-blue-700" onChange={() => refresh(poId)} />}
     </div>
   );
 }

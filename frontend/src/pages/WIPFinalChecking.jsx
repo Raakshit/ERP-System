@@ -7,6 +7,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { ShieldCheck, Loader2, ArrowRight, Warehouse, Search } from "lucide-react";
 import { toast } from "sonner";
 import WIPReportButton from "@/components/WIPReportButton";
+import RecentEntriesDrawer from "@/components/RecentEntriesDrawer";
 
 /**
  * Final Checking WIP entry — sixth stage. SKU-level QA on assembled units.
@@ -160,6 +161,7 @@ export default function WIPFinalChecking() {
           )}
         </Card>
       )}
+      {poId && <RecentEntriesDrawer poId={poId} stage="final_checking" accentClass="bg-teal-600 hover:bg-teal-700" onChange={() => refresh(poId)} />}
     </div>
   );
 }

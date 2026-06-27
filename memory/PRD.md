@@ -90,3 +90,10 @@ Build a full-stack production tracking app for a factory. After receiving a Purc
 - Replicate the same bulk + store-balance flow for Polishing, Finishing (HARDWARE_FLOW already wired on backend; just need 2 new frontend pages mirroring Machining)
 - Assembly / Final-Checking / Packing pages — switch to per-SKU bulk entry (different model from hardware stages)
 - AI Image Recognition Checker flow (Gemini 3 Flash vision)
+
+## v5 Updates (2026-06-27) — Audit-friendly entry corrections
+- **Soft-void model on `production_entries`**: added `voided_at`, `voided_by`, `voided_by_name`, `void_reason` fields to `ProductionEntry`. New entries default all four to None.
+- **New endpoint `POST /api/production-entries/{id}/void`** (supervisor/admin only) — body `{reason: required}` — stamps the void fields. Re-voiding is rejected.
+- **All store-math + summary + report queries now filter `voided_at: None`** (MongoDB matches both null and missing). Affected endpoints: `/wip/store/{stage}`, `/wip/hardware-summary`, `/wip/finishing-summary`, `/wip/assembly-summary`, `/wip/final-checking-summary`, `/wip/packing-summary`, `/wip/component-life`, `/wip/client-component-inventory`, `/wip/report`, and `/pos/{id}/status`. Voided entries are excluded from totals but remain queryable via `/api/production-entries`.
+- **New shared component `RecentEntriesDrawer.jsx`** — collapsible "Recent Entries · Last 30" panel at the bottom of every WIP page (Forging → Packing). Lists newest entries with timestamp, checker, component/SKU, finish, OK, NG. Supervisors/admins see a per-row "Void" button that opens a confirm dialog with a **mandatory reason** field. Voided rows render greyed-out + strikethrough with the void reason and who voided it, keeping the audit trail visible in-place.
+- **E2E verified via curl**: create 500 OK forging → upstream pool goes 2000→2500 → void with reason → pool returns to 2000 → entry still appears in list marked voided. Empty reason and double-void both rejected.

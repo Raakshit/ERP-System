@@ -1721,7 +1721,7 @@ async def po_status(po_id: str, _user=Depends(auth_dependency)):
 
     for cid, agg in hardware_agg.items():
         entries = await db.production_entries.find({
-            "po_id": po_id, "component_id": cid,
+            "po_id": po_id, "component_id": cid, "voided_at": None,
         }, {"_id": 0}).to_list(10000)
         stages_data = {}
         for stage in PRODUCTION_STAGES:
@@ -1798,7 +1798,7 @@ async def po_status(po_id: str, _user=Depends(auth_dependency)):
     # with the entry pages. Pools are global per (component, finish).
     finished_pool: dict[tuple, float] = {}
     finishing_pipeline = [
-        {"$match": {"stage": "finishing_check"}},
+        {"$match": {"stage": "finishing_check", "voided_at": None}},
         {"$group": {"_id": {"cid": "$component_id", "finish": "$finish"}, "qty": {"$sum": "$qty_accepted"}}},
     ]
     async for doc in db.production_entries.aggregate(finishing_pipeline):
@@ -1808,7 +1808,7 @@ async def po_status(po_id: str, _user=Depends(auth_dependency)):
             finished_pool[(cid, f)] = doc["qty"]
 
     consumed_pool: dict[tuple, float] = {}
-    asm_entries_all = await db.production_entries.find({"stage": "assembly"}, {"_id": 0}).to_list(100000)
+    asm_entries_all = await db.production_entries.find({"stage": "assembly", "voided_at": None}, {"_id": 0}).to_list(100000)
     sku_cache: dict[str, dict] = {}
     for e in asm_entries_all:
         sid = e.get("sku_id")
@@ -1828,7 +1828,7 @@ async def po_status(po_id: str, _user=Depends(auth_dependency)):
 
     # Per-this-PO cumulative entries by sku × stage
     my_entries = await db.production_entries.find(
-        {"po_id": po_id, "sku_id": {"$ne": None}, "stage": {"$in": ["assembly", "final_checking", "packing"]}},
+        {"po_id": po_id, "sku_id": {"$ne": None}, "stage": {"$in": ["assembly", "final_checking", "packing"]}, "voided_at": None},
         {"_id": 0},
     ).to_list(100000)
     by_sku_stage: dict[tuple, dict] = {}
@@ -2025,6 +2025,10 @@ async def create_entry(payload: ProductionEntryCreate, user: dict = Depends(auth
         "checker_id": user["id"],
         "checker_name": user["name"],
         "created_at": now_iso(),
+        "voided_at": None,
+        "voided_by": None,
+        "voided_by_name": None,
+        "void_reason": None,
     }
     await db.production_entries.insert_one(doc)
 
@@ -2033,6 +2037,38 @@ async def create_entry(payload: ProductionEntryCreate, user: dict = Depends(auth
         await db.pos.update_one({"id": payload.po_id}, {"$set": {"status": "in_progress"}})
 
     return strip_id(doc)
+
+
+class VoidEntryPayload(BaseModel):
+    reason: str
+
+
+@api.post("/production-entries/{entry_id}/void")
+async def void_entry(
+    entry_id: str,
+    payload: VoidEntryPayload,
+    user: dict = Depends(require_role("admin", "supervisor")),
+):
+    """Soft-void a production entry. Voided entries remain in the DB but are
+    excluded from all store-math, summaries, and reports. Audit-friendly:
+    voided_at, voided_by, void_reason are stamped on the entry."""
+    reason = (payload.reason or "").strip()
+    if not reason:
+        raise HTTPException(status_code=400, detail="Reason is required to void an entry")
+    entry = await db.production_entries.find_one({"id": entry_id}, {"_id": 0})
+    if not entry:
+        raise HTTPException(status_code=404, detail="Entry not found")
+    if entry.get("voided_at"):
+        raise HTTPException(status_code=400, detail="Entry is already voided")
+    void_data = {
+        "voided_at": now_iso(),
+        "voided_by": user["id"],
+        "voided_by_name": user["name"],
+        "void_reason": reason,
+    }
+    await db.production_entries.update_one({"id": entry_id}, {"$set": void_data})
+    entry.update(void_data)
+    return strip_id(entry)
 
 
 # ============================================================
@@ -2071,11 +2107,11 @@ async def wip_store(stage: str, _user=Depends(auth_dependency)):
     # OK and NG (rejected) pieces — rejected components were drawn from the
     # upstream pool and then scrapped, so they reduce the available store too.
     pipeline_prev = [
-        {"$match": {"stage": prev_stage}},
+        {"$match": {"stage": prev_stage, "voided_at": None}},
         {"$group": {"_id": "$component_id", "qty": {"$sum": "$qty_accepted"}}},
     ]
     pipeline_curr = [
-        {"$match": {"stage": stage}},
+        {"$match": {"stage": stage, "voided_at": None}},
         {"$group": {"_id": "$component_id", "ok": {"$sum": "$qty_accepted"}, "ng": {"$sum": "$qty_rejected"}}},
     ]
     prev_map = {d["_id"]: d["qty"] async for d in db.production_entries.aggregate(pipeline_prev)}
@@ -2153,7 +2189,7 @@ async def wip_hardware_summary(po_id: str, _user=Depends(auth_dependency)):
     # Pull all entries for this PO + relevant components in one go
     cids = list(required_by_cid.keys())
     entries = await db.production_entries.find({
-        "po_id": po_id, "component_id": {"$in": cids},
+        "po_id": po_id, "component_id": {"$in": cids}, "voided_at": None,
     }, {"_id": 0}).to_list(100000)
 
     # Aggregate per (component_id, stage)
@@ -2231,7 +2267,7 @@ async def wip_finishing_summary(po_id: str, _user=Depends(auth_dependency)):
     # Pull all finishing-stage entries for this PO + relevant components
     cids = list(by_cid.keys())
     entries = await db.production_entries.find({
-        "po_id": po_id, "component_id": {"$in": cids}, "stage": "finishing_check",
+        "po_id": po_id, "component_id": {"$in": cids}, "stage": "finishing_check", "voided_at": None,
     }, {"_id": 0}).to_list(100000)
 
     # Aggregate per (component_id, finish)
@@ -2302,7 +2338,7 @@ async def wip_assembly_summary(po_id: str, _user=Depends(auth_dependency)):
     # ---- 1) Finished pool per (component_id, finish) across ALL POs ----
     finished_pool: dict[tuple, float] = {}
     finishing_pipeline = [
-        {"$match": {"stage": "finishing_check"}},
+        {"$match": {"stage": "finishing_check", "voided_at": None}},
         {"$group": {
             "_id": {"cid": "$component_id", "finish": "$finish"},
             "qty": {"$sum": "$qty_accepted"},
@@ -2319,7 +2355,7 @@ async def wip_assembly_summary(po_id: str, _user=Depends(auth_dependency)):
     # pool — defective sets used real pieces too — so both deduct.
     consumed_pool: dict[tuple, float] = {}
     asm_entries = await db.production_entries.find(
-        {"stage": "assembly"}, {"_id": 0}
+        {"stage": "assembly", "voided_at": None}, {"_id": 0}
     ).to_list(100000)
     sku_cache: dict[str, dict] = {}
     for e in asm_entries:
@@ -2409,11 +2445,11 @@ async def wip_final_checking_summary(po_id: str, _user=Depends(auth_dependency))
     # Per-SKU global pool (assembled OK − final_checked OK − final_checked NG) across all POs.
     # NG at final checking also consumed assembled units so it must reduce the store too.
     assembled_pipeline = [
-        {"$match": {"stage": "assembly"}},
+        {"$match": {"stage": "assembly", "voided_at": None}},
         {"$group": {"_id": "$sku_id", "qty": {"$sum": "$qty_accepted"}}},
     ]
     checked_pipeline = [
-        {"$match": {"stage": "final_checking"}},
+        {"$match": {"stage": "final_checking", "voided_at": None}},
         {"$group": {"_id": "$sku_id", "ok": {"$sum": "$qty_accepted"}, "ng": {"$sum": "$qty_rejected"}}},
     ]
     assembled_map = {d["_id"]: d["qty"] async for d in db.production_entries.aggregate(assembled_pipeline)}
@@ -2421,7 +2457,7 @@ async def wip_final_checking_summary(po_id: str, _user=Depends(auth_dependency))
 
     # Per-this-PO cumulative entries
     my_entries = await db.production_entries.find(
-        {"po_id": po_id, "stage": "final_checking"}, {"_id": 0},
+        {"po_id": po_id, "stage": "final_checking", "voided_at": None}, {"_id": 0},
     ).to_list(100000)
     my_by_sku: dict[str, dict] = {}
     for e in my_entries:
@@ -2489,18 +2525,18 @@ async def wip_packing_summary(po_id: str, _user=Depends(auth_dependency)):
         return "", 0
 
     checked_pipeline = [
-        {"$match": {"stage": "final_checking"}},
+        {"$match": {"stage": "final_checking", "voided_at": None}},
         {"$group": {"_id": "$sku_id", "qty": {"$sum": "$qty_accepted"}}},
     ]
     packed_pipeline = [
-        {"$match": {"stage": "packing"}},
+        {"$match": {"stage": "packing", "voided_at": None}},
         {"$group": {"_id": "$sku_id", "ok": {"$sum": "$qty_accepted"}, "ng": {"$sum": "$qty_rejected"}}},
     ]
     checked_map = {d["_id"]: d["qty"] async for d in db.production_entries.aggregate(checked_pipeline)}
     packed_map = {d["_id"]: (d["ok"] + d["ng"]) async for d in db.production_entries.aggregate(packed_pipeline)}
 
     my_entries = await db.production_entries.find(
-        {"po_id": po_id, "stage": "packing"}, {"_id": 0},
+        {"po_id": po_id, "stage": "packing", "voided_at": None}, {"_id": 0},
     ).to_list(100000)
     my_by_sku: dict[str, dict] = {}
     for e in my_entries:
@@ -2551,7 +2587,7 @@ async def wip_component_life(po_id: Optional[str] = None, _user=Depends(auth_dep
     Hardware component required by the PO even if no entries exist yet).
     """
     # 1) Component-level stage totals (forging / machining / polishing / finishing) — OK + NG
-    match_stage = {"stage": {"$in": ["forging_check", "machining_check", "polishing_check", "finishing_check"]}}
+    match_stage = {"stage": {"$in": ["forging_check", "machining_check", "polishing_check", "finishing_check"]}, "voided_at": None}
     if po_id:
         match_stage["po_id"] = po_id
     pipeline = [
@@ -2572,7 +2608,7 @@ async def wip_component_life(po_id: Optional[str] = None, _user=Depends(auth_dep
             stage_ng[(cid, stg)] = doc["ng"]
 
     # 2) SKU-level stages → component consumption (both OK and NG count as consumed pieces)
-    sku_filter: dict = {"sku_id": {"$ne": None}, "stage": {"$in": ["assembly", "final_checking", "packing"]}}
+    sku_filter: dict = {"sku_id": {"$ne": None}, "stage": {"$in": ["assembly", "final_checking", "packing"]}, "voided_at": None}
     if po_id:
         sku_filter["po_id"] = po_id
     sku_stage_entries = await db.production_entries.find(sku_filter, {"_id": 0}).to_list(200000)
@@ -2725,7 +2761,7 @@ async def component_inventory(client_code: str, _user=Depends(auth_dependency)):
 
     # 2) Component-level stage totals (OK + NG) globally
     pipeline = [
-        {"$match": {"stage": {"$in": ["forging_check", "machining_check", "polishing_check", "finishing_check"]}}},
+        {"$match": {"stage": {"$in": ["forging_check", "machining_check", "polishing_check", "finishing_check"]}, "voided_at": None}},
         {"$group": {"_id": {"cid": "$component_id", "stage": "$stage"},
                     "ok": {"$sum": "$qty_accepted"},
                     "ng": {"$sum": "$qty_rejected"}}},
@@ -2741,7 +2777,7 @@ async def component_inventory(client_code: str, _user=Depends(auth_dependency)):
 
     # 3) SKU-level stage consumption rolled back to component level (OK + NG both consume)
     sku_entries = await db.production_entries.find(
-        {"sku_id": {"$ne": None}, "stage": {"$in": ["assembly", "final_checking", "packing"]}},
+        {"sku_id": {"$ne": None}, "stage": {"$in": ["assembly", "final_checking", "packing"]}, "voided_at": None},
         {"_id": 0},
     ).to_list(200000)
     sku_cache: dict[str, dict] = {}
@@ -2832,7 +2868,7 @@ async def wip_report(
     start = start or today
     end = end or start
 
-    q: dict = {"stage": stage}
+    q: dict = {"stage": stage, "voided_at": None}
     if po_id:
         q["po_id"] = po_id
     # date_iso/created_at start with YYYY-MM-DD…; use ISO string range

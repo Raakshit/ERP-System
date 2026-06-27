@@ -7,6 +7,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Flame, Loader2, ArrowRight, ChevronDown, ChevronRight, Search } from "lucide-react";
 import { toast } from "sonner";
 import WIPReportButton from "@/components/WIPReportButton";
+import RecentEntriesDrawer from "@/components/RecentEntriesDrawer";
 
 /**
  * Forging / Casting WIP entry — first hardware stage.
@@ -164,6 +165,7 @@ export default function WIPForging() {
           )}
         </Card>
       )}
+      {poId && <RecentEntriesDrawer poId={poId} stage="forging_check" accentClass="bg-orange-600 hover:bg-orange-700" onChange={() => loadSummary(poId)} />}
     </div>
   );
 }

@@ -7,6 +7,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Sparkles, Loader2, ArrowRight, ChevronDown, ChevronRight, Warehouse, Search } from "lucide-react";
 import { toast } from "sonner";
 import WIPReportButton from "@/components/WIPReportButton";
+import RecentEntriesDrawer from "@/components/RecentEntriesDrawer";
 
 /**
  * Polishing WIP entry — third hardware stage.
@@ -169,6 +170,7 @@ export default function WIPPolishing() {
           )}
         </Card>
       )}
+      {poId && <RecentEntriesDrawer poId={poId} stage="polishing_check" accentClass="bg-violet-600 hover:bg-violet-700" onChange={() => refresh(poId)} />}
     </div>
   );
 }

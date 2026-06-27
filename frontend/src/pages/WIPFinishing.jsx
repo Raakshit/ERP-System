@@ -7,6 +7,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Brush, Loader2, ArrowRight, ChevronDown, ChevronRight, Warehouse, Palette, Search } from "lucide-react";
 import { toast } from "sonner";
 import WIPReportButton from "@/components/WIPReportButton";
+import RecentEntriesDrawer from "@/components/RecentEntriesDrawer";
 
 /**
  * Finishing WIP entry — fourth hardware stage.
@@ -192,6 +193,7 @@ export default function WIPFinishing() {
           )}
         </Card>
       )}
+      {poId && <RecentEntriesDrawer poId={poId} stage="finishing_check" accentClass="bg-rose-600 hover:bg-rose-700" onChange={() => refresh(poId)} />}
     </div>
   );
 }

@@ -278,3 +278,7 @@ class ProductionEntry(BaseModel):
     checker_id: str
     checker_name: str
     created_at: str = Field(default_factory=now_iso)
+    voided_at: Optional[str] = None
+    voided_by: Optional[str] = None
+    voided_by_name: Optional[str] = None
+    void_reason: Optional[str] = None

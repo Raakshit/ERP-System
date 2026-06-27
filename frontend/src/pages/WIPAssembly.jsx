@@ -7,6 +7,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Layers, Loader2, ArrowRight, ChevronDown, ChevronRight, AlertTriangle, Search } from "lucide-react";
 import { toast } from "sonner";
 import WIPReportButton from "@/components/WIPReportButton";
+import RecentEntriesDrawer from "@/components/RecentEntriesDrawer";
 
 /**
  * Assembly WIP entry — fifth stage. SKU-level (not component-level).
@@ -165,6 +166,7 @@ export default function WIPAssembly() {
           )}
         </Card>
       )}
+      {poId && <RecentEntriesDrawer poId={poId} stage="assembly" accentClass="bg-emerald-600 hover:bg-emerald-700" onChange={() => refresh(poId)} />}
     </div>
   );
 }

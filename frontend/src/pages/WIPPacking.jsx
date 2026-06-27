@@ -7,6 +7,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Package, Loader2, Warehouse, CheckCircle2, Search } from "lucide-react";
 import { toast } from "sonner";
 import WIPReportButton from "@/components/WIPReportButton";
+import RecentEntriesDrawer from "@/components/RecentEntriesDrawer";
 
 /**
  * Packing WIP entry — seventh / final stage. SKU-level dispatch packing.
@@ -160,6 +161,7 @@ export default function WIPPacking() {
           )}
         </Card>
       )}
+      {poId && <RecentEntriesDrawer poId={poId} stage="packing" accentClass="bg-indigo-600 hover:bg-indigo-700" onChange={() => refresh(poId)} />}
     </div>
   );
 }
