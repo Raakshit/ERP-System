@@ -172,14 +172,14 @@ export default function MRPShortages() {
               <thead className="bg-white border-b border-slate-200">
                 <tr className="text-left mono text-[10px] uppercase tracking-widest text-slate-600">
                   <th className="px-3 py-3 w-8"></th>
-                  <th className="px-3 py-3">Component</th>
+                  <th className="px-3 py-3 min-w-[320px]">Component</th>
                   <th className="px-3 py-3">Category</th>
                   <th className="px-3 py-3">Scope</th>
                   <th className="px-3 py-3 text-right">Required</th>
                   <th className="px-3 py-3 text-right">On Hand</th>
                   <th className="px-3 py-3 text-right border-l border-slate-200">Shortage</th>
                   <th className="px-3 py-3">Need By</th>
-                  <th className="px-3 py-3">Affected POs</th>
+                  <th className="px-3 py-3 max-w-[280px]">Affected POs</th>
                 </tr>
               </thead>
               <tbody>
@@ -219,9 +219,9 @@ function ShortageRow({ r }) {
             {open ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
           </button>
         </td>
-        <td className="px-3 py-2.5">
-          <div className="mono font-bold text-slate-900">{r.component_code}</div>
-          <div className="text-[11px] text-slate-600">{r.component_name}</div>
+        <td className="px-3 py-2.5 min-w-[320px]">
+          <div className="mono font-bold text-slate-900 text-sm">{r.component_code}</div>
+          <div className="text-[12px] text-slate-700 leading-snug">{r.component_name}</div>
           {r.subtype && <div className="mono text-[9px] uppercase tracking-widest text-slate-400 mt-0.5">{r.subtype}</div>}
         </td>
         <td className="px-3 py-2.5 mono text-[11px] text-slate-700">{r.category || "—"}</td>
@@ -241,7 +241,7 @@ function ShortageRow({ r }) {
             : <span className="text-emerald-700 mono text-xs uppercase tracking-widest">covered</span>}
         </td>
         <td className="px-3 py-2.5 mono text-[11px] tabular-nums text-slate-700">{r.earliest_required_by || "—"}</td>
-        <td className="px-3 py-2.5">
+        <td className="px-3 py-2.5 max-w-[280px]">
           <div className="flex flex-wrap gap-1">
             {[...new Set(r.affected_pos.map((p) => p.po_number))].slice(0, 4).map((pn) => (
               <span key={pn} className="mono text-[10px] uppercase tracking-widest px-1.5 py-0.5 bg-slate-100 text-slate-700 border border-slate-200">{pn}</span>
