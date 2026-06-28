@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { AlertTriangle, Search, Loader2, ChevronDown, ChevronRight, Boxes, CheckCircle2, FileText } from "lucide-react";
 import { toast } from "sonner";
 import CreatePRDialog from "@/components/CreatePRDialog";
+import BulkCreateSPODialog from "@/components/BulkCreateSPODialog";
 
 /**
  * MRP — Shortages Dashboard (Phase 1c).
@@ -29,6 +30,8 @@ export default function MRPShortages() {
   const [selected, setSelected] = useState(new Set()); // keys: `${component_id}|${scope}`
   const [prefillLines, setPrefillLines] = useState([]);
   const [createOpen, setCreateOpen] = useState(false);
+  const [bulkOpen, setBulkOpen] = useState(false);
+  const [bulkLines, setBulkLines] = useState([]);
 
   const load = async () => {
     setLoading(true);
@@ -122,9 +125,20 @@ export default function MRPShortages() {
                 const lines = [...selected]
                   .map((k) => rowsByKey.get(k))
                   .filter(Boolean)
-                  .map((r) => ({ component_id: r.component_id, qty: Math.ceil(r.shortage || r.required), scope: r.scope }));
-                setPrefillLines(lines);
-                setCreateOpen(true);
+                  .map((r) => ({
+                    component_id: r.component_id,
+                    qty: Math.ceil(r.shortage || r.required),
+                    scope: r.scope,
+                    component_code: r.component_code,
+                    component_name: r.component_name,
+                    category: r.category,
+                    subtype: r.subtype,
+                    preferred_supplier_id: r.preferred_supplier_id || "",
+                    preferred_supplier_code: r.preferred_supplier_code || "",
+                    preferred_supplier_name: r.preferred_supplier_name || "",
+                  }));
+                setBulkLines(lines);
+                setBulkOpen(true);
               }}
               className="mono text-[10px] uppercase tracking-widest px-3 py-1.5 bg-white text-blue-700 font-bold hover:bg-blue-50"
               data-testid="mrp-create-pr-btn"
@@ -254,6 +268,13 @@ export default function MRPShortages() {
         onOpenChange={setCreateOpen}
         prefillLines={prefillLines}
         onCreated={() => { setSelected(new Set()); load(); }}
+      />
+
+      <BulkCreateSPODialog
+        open={bulkOpen}
+        onOpenChange={setBulkOpen}
+        prefillLines={bulkLines}
+        onCreated={() => { setSelected(new Set()); setBulkLines([]); load(); }}
       />
     </div>
   );

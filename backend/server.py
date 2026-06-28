@@ -4875,6 +4875,11 @@ async def mrp_shortages(_user=Depends(auth_dependency)):
     comps = await db.components.find({"id": {"$in": cids}}, {"_id": 0}).to_list(20000)
     comp_by_id = {c["id"]: c for c in comps}
 
+    # Supplier lookup (for default-supplier enrichment on each row)
+    sup_ids = list({(c.get("preferred_supplier_id") or "") for c in comps if c.get("preferred_supplier_id")})
+    sup_docs = await db.suppliers.find({"id": {"$in": sup_ids}}, {"_id": 0}).to_list(5000) if sup_ids else []
+    sup_by_id = {s["id"]: s for s in sup_docs}
+
     rows = []
     for (cid, scope), d in demand.items():
         comp = comp_by_id.get(cid)
@@ -4927,6 +4932,8 @@ async def mrp_shortages(_user=Depends(auth_dependency)):
 
         shortage = max(0.0, d["remaining_demand"] - on_hand)
         earliest = min((a["delivery_date"] for a in d["affected_pos"] if a["delivery_date"]), default="")
+        sup_id = comp.get("preferred_supplier_id") or ""
+        sup = sup_by_id.get(sup_id) if sup_id else None
         rows.append({
             "component_id": cid,
             "component_code": comp["code"],
@@ -4940,6 +4947,9 @@ async def mrp_shortages(_user=Depends(auth_dependency)):
             "shortage": round(shortage, 2),
             "ok": shortage <= 0,
             "earliest_required_by": earliest,
+            "preferred_supplier_id": sup_id,
+            "preferred_supplier_code": (sup or {}).get("code", ""),
+            "preferred_supplier_name": (sup or {}).get("name", ""),
             "affected_pos": sorted(d["affected_pos"], key=lambda x: x.get("delivery_date") or "zzzz"),
         })
 
