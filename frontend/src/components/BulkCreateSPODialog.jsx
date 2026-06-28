@@ -195,14 +195,24 @@ export default function BulkCreateSPODialog({ open, onOpenChange, prefillLines =
           {groups.map((g, gIdx) => {
             const isUnassigned = g.key === "__none__";
             const groupSubtotal = g.lines.reduce((s, l) => s + (Number(l.qty) || 0) * (Number(l.rate) || 0), 0);
+            const currentSup = suppliers.find((s) => s.id === g.supplier_id);
+            const isOverridden = !isUnassigned && g.supplier_id && g.supplier_id !== g.original_supplier_id;
+            const isDefault = !isUnassigned && g.supplier_id && g.supplier_id === g.original_supplier_id;
+            const accentColor = isUnassigned
+              ? "border-amber-300"
+              : isOverridden
+                ? "border-violet-400"
+                : "border-slate-200";
             return (
               <div
                 key={g.key}
                 data-testid={`bulk-spo-group-${isUnassigned ? "unassigned" : (g.original_supplier_id || g.supplier_id)}`}
-                className={`border ${isUnassigned ? "border-amber-300" : "border-slate-200"}`}
+                className={`border ${accentColor}`}
               >
-                {/* Group header */}
-                <div className={`px-4 py-3 flex items-center justify-between gap-3 flex-wrap ${isUnassigned ? "bg-amber-50" : "bg-slate-50"} border-b border-slate-200`}>
+                {/* Group header — reflects the CURRENTLY chosen supplier (post-override) */}
+                <div className={`px-4 py-3 flex items-center justify-between gap-3 flex-wrap border-b border-slate-200 ${
+                  isUnassigned ? "bg-amber-50" : isOverridden ? "bg-violet-50" : "bg-slate-50"
+                }`}>
                   <div className="flex items-center gap-3 flex-1 min-w-0">
                     <input
                       type="checkbox"
@@ -214,16 +224,32 @@ export default function BulkCreateSPODialog({ open, onOpenChange, prefillLines =
                     {isUnassigned ? (
                       <AlertCircle className="h-5 w-5 text-amber-700 flex-shrink-0" />
                     ) : (
-                      <Truck className="h-5 w-5 text-[#0052CC] flex-shrink-0" />
+                      <Truck className={`h-5 w-5 flex-shrink-0 ${isOverridden ? "text-violet-700" : "text-[#0052CC]"}`} />
                     )}
                     <div className="flex-1 min-w-0">
-                      <div className="mono text-[10px] uppercase tracking-widest text-slate-500">
-                        {isUnassigned ? "Unassigned · pick a supplier below" : "Default Supplier"}
+                      <div className={`mono text-[10px] uppercase tracking-widest ${
+                        isUnassigned ? "text-amber-700" : isOverridden ? "text-violet-700 font-bold" : "text-slate-500"
+                      }`}>
+                        {isUnassigned
+                          ? "Unassigned · pick a supplier below"
+                          : isOverridden
+                            ? "Overridden — was default supplier for these components"
+                            : "Default supplier for these components"}
                       </div>
-                      <div className="display font-bold text-slate-900 truncate">
+                      <div className="display font-bold text-slate-900 truncate flex items-center gap-2">
                         {isUnassigned
                           ? `${g.lines.length} component${g.lines.length === 1 ? "" : "s"} have no default supplier`
-                          : `${g.supplier_code} · ${g.supplier_name}`}
+                          : (currentSup ? `${currentSup.code} · ${currentSup.name}` : `${g.supplier_code} · ${g.supplier_name}`)}
+                        {isDefault && (
+                          <span className="mono text-[9px] uppercase tracking-widest text-emerald-700 bg-emerald-50 border border-emerald-200 px-1.5 py-0.5">
+                            ★ Default
+                          </span>
+                        )}
+                        {isOverridden && (
+                          <span className="mono text-[9px] normal-case tracking-normal text-violet-700">
+                            (was {g.supplier_code})
+                          </span>
+                        )}
                       </div>
                     </div>
                   </div>
@@ -243,7 +269,7 @@ export default function BulkCreateSPODialog({ open, onOpenChange, prefillLines =
                       value={g.supplier_id}
                       onChange={(e) => updateGroup(gIdx, { supplier_id: e.target.value })}
                       className={`mt-1 w-full h-10 border px-2 text-sm bg-white rounded-none ${
-                        !g.supplier_id ? "border-amber-400" : (g.supplier_id === g.original_supplier_id ? "border-emerald-400" : "border-slate-300")
+                        !g.supplier_id ? "border-amber-400" : (isDefault ? "border-emerald-400" : "border-violet-400")
                       }`}
                       data-testid={`bulk-spo-supplier-${gIdx}`}
                     >
@@ -252,10 +278,15 @@ export default function BulkCreateSPODialog({ open, onOpenChange, prefillLines =
                         <option key={s.id} value={s.id}>{`${s.code} · ${s.name}`}</option>
                       ))}
                     </select>
-                    {!isUnassigned && g.supplier_id === g.original_supplier_id && (
-                      <span className="inline-block mt-1 mono text-[9px] uppercase tracking-widest text-emerald-700 bg-emerald-50 border border-emerald-200 px-1.5 py-0.5">
-                        ★ Default applied
-                      </span>
+                    {isOverridden && (
+                      <button
+                        type="button"
+                        onClick={() => updateGroup(gIdx, { supplier_id: g.original_supplier_id })}
+                        className="mt-1 mono text-[10px] uppercase tracking-widest text-violet-700 hover:underline"
+                        data-testid={`bulk-spo-reset-${gIdx}`}
+                      >
+                        ↺ Reset to default ({g.supplier_code})
+                      </button>
                     )}
                   </div>
                   <div>
