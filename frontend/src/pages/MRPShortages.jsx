@@ -241,8 +241,8 @@ export default function MRPShortages() {
                   <th className="px-3 py-3">Scope</th>
                   <th className="px-3 py-3 text-right">Required</th>
                   <th className="px-3 py-3 text-right">On Hand</th>
-                  <th className="px-3 py-3 text-right border-l border-slate-200">Shortage</th>
-                  <th className="px-3 py-3 text-right" title="Qty already on open Supplier POs (draft / sent / partial)">On Order</th>
+                  <th className="px-3 py-3 text-right">Shortage</th>
+                  <th className="px-3 py-3 text-right border-l border-slate-200" title="Qty already on open Supplier POs (draft / sent / partial)">On Order</th>
                   <th className="px-3 py-3">Need By</th>
                   <th className="px-3 py-3 max-w-[280px]">Affected POs</th>
                 </tr>
@@ -346,12 +346,12 @@ function ShortageRow({ r, isSelected, onToggleSelect }) {
           {isShort ? <span className="text-amber-700">{Math.round(r.on_hand).toLocaleString()}</span>
                    : <span className="text-emerald-700">{Math.round(r.on_hand).toLocaleString()}</span>}
         </td>
-        <td className="px-3 py-2.5 text-right mono tabular-nums border-l border-slate-200">
+        <td className="px-3 py-2.5 text-right mono tabular-nums">
           {isShort
             ? <span className="font-bold text-red-700 text-base">{Math.round(r.shortage).toLocaleString()}</span>
             : <span className="text-emerald-700 mono text-xs uppercase tracking-widest">covered</span>}
         </td>
-        <td className="px-3 py-2.5 text-right mono tabular-nums" data-testid={`mrp-on-order-${r.component_code}`}>
+        <td className="px-3 py-2.5 text-right mono tabular-nums border-l border-slate-200" data-testid={`mrp-on-order-${r.component_code}`}>
           {r.on_order_qty > 0 ? (
             <button
               type="button"
