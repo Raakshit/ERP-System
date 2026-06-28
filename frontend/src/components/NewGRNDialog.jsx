@@ -6,7 +6,7 @@ import { Label } from "@/components/ui/label";
 import {
   Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter,
 } from "@/components/ui/dialog";
-import { PackageCheck, Loader2 } from "lucide-react";
+import { PackageCheck, Loader2, AlertTriangle } from "lucide-react";
 import { toast } from "sonner";
 
 /**
@@ -77,13 +77,23 @@ export default function NewGRNDialog({ open, onOpenChange, onCreated, defaultSup
   }, [openPRs]);
 
   const totals = useMemo(() => {
-    let qty = 0, lines = 0;
-    Object.entries(qtyMap).forEach(([, v]) => {
+    let qty = 0, lines = 0, over = 0, overLines = 0;
+    const rowsByKey = new Map(allRows.map((r) => [`${r.pr_id}|${r.line_id}`, r]));
+    Object.entries(qtyMap).forEach(([k, v]) => {
       const n = Number(v) || 0;
-      if (n > 0) { qty += n; lines += 1; }
+      if (n > 0) {
+        qty += n;
+        lines += 1;
+        const row = rowsByKey.get(k);
+        const remain = row ? row.remaining : 0;
+        if (n > remain) {
+          over += n - remain;
+          overLines += 1;
+        }
+      }
     });
-    return { qty, lines };
-  }, [qtyMap]);
+    return { qty, lines, over, overLines };
+  }, [qtyMap, allRows]);
 
   const submit = async () => {
     if (!supplierId) { toast.error("Pick a supplier first"); return; }
@@ -160,6 +170,9 @@ export default function NewGRNDialog({ open, onOpenChange, onCreated, defaultSup
               <tbody>
                 {allRows.map((r) => {
                   const key = `${r.pr_id}|${r.line_id}`;
+                  const entered = Number(qtyMap[key]) || 0;
+                  const isOver = entered > r.remaining;
+                  const overBy = isOver ? entered - r.remaining : 0;
                   return (
                     <tr key={key} className="border-b border-slate-100" data-testid={`grn-line-${r.pr_number}-${r.component_code}`}>
                       <td className="px-3 py-1.5 mono font-bold text-slate-900">{r.pr_number}</td>
@@ -172,12 +185,24 @@ export default function NewGRNDialog({ open, onOpenChange, onCreated, defaultSup
                       <td className="px-3 py-1.5 text-right mono tabular-nums text-emerald-700">{r.already}</td>
                       <td className="px-3 py-1.5 text-right mono tabular-nums text-amber-700">{r.remaining}</td>
                       <td className="px-3 py-1.5 text-right">
-                        <Input type="number" min="0" max={r.remaining} step="any"
-                          value={qtyMap[key] ?? ""}
-                          onChange={(e) => setQtyMap({ ...qtyMap, [key]: e.target.value })}
-                          className="rounded-none h-8 text-right mono w-24 ml-auto"
-                          data-testid={`grn-qty-${r.pr_number}-${r.component_code}`}
-                        />
+                        <div className="flex items-center justify-end gap-1.5">
+                          {isOver && (
+                            <span
+                              className="inline-flex items-center gap-1 mono text-[9px] uppercase tracking-widest text-amber-700 bg-amber-50 border border-amber-300 px-1.5 py-0.5"
+                              title={`Over-receipt: +${overBy} pcs more than ordered`}
+                              data-testid={`grn-over-warning-${r.pr_number}-${r.component_code}`}
+                            >
+                              <AlertTriangle className="h-3 w-3" />
+                              +{overBy}
+                            </span>
+                          )}
+                          <Input type="number" min="0" step="any"
+                            value={qtyMap[key] ?? ""}
+                            onChange={(e) => setQtyMap({ ...qtyMap, [key]: e.target.value })}
+                            className={`rounded-none h-8 text-right mono w-24 ${isOver ? "border-amber-400 bg-amber-50" : ""}`}
+                            data-testid={`grn-qty-${r.pr_number}-${r.component_code}`}
+                          />
+                        </div>
                       </td>
                     </tr>
                   );
@@ -193,10 +218,16 @@ export default function NewGRNDialog({ open, onOpenChange, onCreated, defaultSup
         </div>
 
         {totals.lines > 0 && (
-          <div className="mt-3 bg-blue-50 border border-blue-200 px-3 py-2 flex items-center justify-between">
-            <div className="mono text-[10px] uppercase tracking-widest text-blue-900">
+          <div className={`mt-3 px-3 py-2 flex items-center justify-between border ${totals.over > 0 ? "bg-amber-50 border-amber-300" : "bg-blue-50 border-blue-200"}`} data-testid="grn-summary">
+            <div className={`mono text-[10px] uppercase tracking-widest ${totals.over > 0 ? "text-amber-900" : "text-blue-900"}`}>
               {totals.lines} line{totals.lines === 1 ? "" : "s"} · {Math.round(totals.qty)} pieces
             </div>
+            {totals.over > 0 && (
+              <div className="mono text-[10px] uppercase tracking-widest text-amber-900 font-bold flex items-center gap-1.5" data-testid="grn-over-summary">
+                <AlertTriangle className="h-3.5 w-3.5" />
+                Over-receipt: +{Math.round(totals.over)} pcs across {totals.overLines} line{totals.overLines === 1 ? "" : "s"}
+              </div>
+            )}
           </div>
         )}
 

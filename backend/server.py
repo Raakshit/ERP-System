@@ -979,8 +979,11 @@ async def _build_grn(payload_lines: list, challan_no: str, invoice_no: str,
         if qty <= 0:
             continue
         remaining = float(sp_line["qty"]) - float(sp_line.get("received_qty", 0) or 0)
-        if qty > remaining + 1e-6:
-            raise HTTPException(status_code=400, detail=f"Receipt exceeds remaining qty for {sp_line['component_code']} on {pr['pr_number']} (remaining {remaining})")
+        # Over-receipt is allowed (supplier sometimes ships more than ordered).
+        # We still capture the over-delta on the line so it can be audited /
+        # surfaced in the UI. The standard "completed" status check below uses
+        # received_qty >= qty, so over-received lines mark the SPO complete.
+        over_qty = max(0.0, qty - remaining)
 
         sp_line["received_qty"] = float(sp_line.get("received_qty", 0) or 0) + qty
 
@@ -1030,6 +1033,7 @@ async def _build_grn(payload_lines: list, challan_no: str, invoice_no: str,
             "category": sp_line.get("category", ""),
             "subtype": sp_line.get("subtype", ""),
             "qty_received": qty,
+            "over_qty": round(over_qty, 4),
             "store": store,
             "scope": cc,
             "rate": float(sp_line.get("rate") or 0),

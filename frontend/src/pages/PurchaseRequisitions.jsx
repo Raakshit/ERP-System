@@ -304,7 +304,7 @@ export default function PurchaseRequisitions() {
               onClick={() => { setFilterCategory(""); setFilterSubtype(""); }}
               className={`px-3 h-8 mono text-[10px] uppercase tracking-widest ${filterCategory === "" ? "bg-slate-900 text-white font-bold" : "bg-white text-slate-600 hover:bg-slate-50"}`}
               data-testid="prs-filter-cat-all"
-            >All cats</button>
+            >All categories</button>
             {CATEGORIES.map((c) => (
               <button
                 key={c}
