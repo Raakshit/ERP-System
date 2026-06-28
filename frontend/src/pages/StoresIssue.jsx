@@ -11,6 +11,12 @@ import { toast } from "sonner";
 import { useAuth } from "@/context/AuthContext";
 
 const CATEGORIES = ["Assembly", "Fasteners", "Packaging", "Tools & Consumables"];
+const CATEGORY_LABELS = {
+  "Assembly": "Assembly",
+  "Fasteners": "Fasteners",
+  "Packaging": "Packaging",
+  "Tools & Consumables": "Tools",
+};
 const todayISO = () => new Date().toISOString().slice(0, 10);
 
 /**
@@ -238,8 +244,9 @@ export default function StoresIssue() {
                       form.category === c ? "bg-slate-900 text-white font-bold" : "bg-white text-slate-600 hover:bg-slate-50"
                     } ${c !== CATEGORIES[0] ? "border-l border-slate-300" : ""}`}
                     data-testid={`issue-cat-${c}`}
+                    title={c}
                   >
-                    {c}
+                    {CATEGORY_LABELS[c] || c}
                   </button>
                 ))}
               </div>
@@ -524,14 +531,15 @@ export default function StoresIssue() {
               onClick={() => { setFilterCategory(""); setFilterSubtype(""); }}
               className={`px-3 h-8 mono text-[10px] uppercase tracking-widest ${filterCategory === "" ? "bg-slate-900 text-white font-bold" : "bg-white text-slate-600 hover:bg-slate-50"}`}
               data-testid="filter-cat-all"
-            >All cats</button>
+            >All categories</button>
             {CATEGORIES.map((c) => (
               <button
                 key={c}
                 onClick={() => { setFilterCategory(c); setFilterSubtype(""); }}
-                className={`px-3 h-8 mono text-[10px] uppercase tracking-widest border-l border-slate-300 ${filterCategory === c ? "bg-slate-900 text-white font-bold" : "bg-white text-slate-600 hover:bg-slate-50"}`}
+                className={`px-3 h-8 mono text-[10px] uppercase tracking-widest whitespace-nowrap border-l border-slate-300 ${filterCategory === c ? "bg-slate-900 text-white font-bold" : "bg-white text-slate-600 hover:bg-slate-50"}`}
                 data-testid={`filter-cat-${c}`}
-              >{c}</button>
+                title={c}
+              >{CATEGORY_LABELS[c] || c}</button>
             ))}
           </div>
           {filterCategory && (
