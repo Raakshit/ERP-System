@@ -14,6 +14,7 @@ import {
 import { toast } from "sonner";
 import { useAuth } from "@/context/AuthContext";
 import CreatePRDialog from "@/components/CreatePRDialog";
+import BulkCreateSPODialog from "@/components/BulkCreateSPODialog";
 
 /**
  * MRP Phase 3 — Reorder Planning Dashboard
@@ -41,6 +42,10 @@ export default function ReorderPlanning() {
   const [createOpen, setCreateOpen] = useState(false);
   const [prefillLines, setPrefillLines] = useState([]);
   const [prefillSupplier, setPrefillSupplier] = useState("");
+
+  // Bulk multi-supplier SPO dialog
+  const [bulkOpen, setBulkOpen] = useState(false);
+  const [bulkLines, setBulkLines] = useState([]);
 
   // Multi-select state
   const [selected, setSelected] = useState(new Set());
@@ -133,14 +138,18 @@ export default function ReorderPlanning() {
         component_id: r.component_id,
         qty: Math.ceil(r.recommended_qty || r.reorder_qty || 0),
         scope: "GLOBAL",
+        component_code: r.component_code,
+        component_name: r.component_name,
+        category: r.category,
+        subtype: r.subtype,
+        preferred_supplier_id: r.preferred_supplier_id || "",
+        preferred_supplier_code: r.preferred_supplier_code || "",
+        preferred_supplier_name: r.preferred_supplier_name || "",
       }))
       .filter((l) => l.qty > 0);
     if (lines.length === 0) { toast.error("Selected rows have no qty to order"); return; }
-    // Pre-fill supplier only if all selected rows share the same preferred_supplier
-    const supplierIds = new Set(picks.map((r) => r.preferred_supplier_id || "").filter(Boolean));
-    setPrefillLines(lines);
-    setPrefillSupplier(supplierIds.size === 1 ? [...supplierIds][0] : "");
-    setCreateOpen(true);
+    setBulkLines(lines);
+    setBulkOpen(true);
   };
 
   return (
@@ -354,6 +363,13 @@ export default function ReorderPlanning() {
         prefillLines={prefillLines}
         prefillSupplierId={prefillSupplier}
         onCreated={() => { setPrefillLines([]); setPrefillSupplier(""); setSelected(new Set()); load(); }}
+      />
+
+      <BulkCreateSPODialog
+        open={bulkOpen}
+        onOpenChange={setBulkOpen}
+        prefillLines={bulkLines}
+        onCreated={() => { setBulkLines([]); setSelected(new Set()); load(); }}
       />
     </div>
   );

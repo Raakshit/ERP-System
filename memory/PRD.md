@@ -246,6 +246,14 @@ Build a full-stack production tracking app for a factory. After receiving a Purc
 - **Verified via curl**: assigning a component to Dyker (KH-001) auto-shrinks Ganesh (KH-002) by 1 and grows Dyker by 1; restoring reverses it cleanly.
 - **Bulk SPO dialog now segregates correctly**: 11 shortage lines → 3 supplier groups (Dyker / Ganesh / Anant) with green `★ Default applied` badges on each.
 
+## v14 Updates (2026-06-28) — Bulk SPO Dialog Rolled Out to Reorder Planning + UX Polish
+- **Reorder Planning bulk path** now uses the same `BulkCreateSPODialog` as Shortages. Selecting multiple reorder rows and clicking "Create SPO" auto-groups them by `preferred_supplier_id` and creates one SPO per supplier in a single click. Single-row "Create SPO" actions still use the original `CreatePRDialog` (lighter, no override needed).
+- **Override UX polish** in `BulkCreateSPODialog`:
+  - Group header now shows the **currently chosen** supplier (post-override), not the original default. Header label switches from "Default supplier for these components" (gray + emerald `★ Default` chip) to **"OVERRIDDEN — was default supplier for these components"** in violet styling when the supplier dropdown is changed.
+  - A subtle `(was KH-XXX)` suffix and a one-click `↺ Reset to default (KH-XXX)` link appear in violet under the dropdown for any overridden group.
+  - "★ Default applied" badge is hidden whenever the supplier differs from the original default.
+  - Dropdown label changed from confusing "Supplier (default — change to override)" to clearer **"Change supplier for this SPO"**.
+
 ## Next Tasks
 - P0: AI Image Recognition Checker flow (Gemini 3 Flash vision via integration_playbook_expert_v2).
 - P1: MRP Phase 4 — Alerts & Live Inventory Dashboard.
