@@ -249,7 +249,7 @@ export default function BulkCreateSPODialog({ open, onOpenChange, prefillLines =
                     >
                       <option value="">— choose supplier —</option>
                       {suppliers.map((s) => (
-                        <option key={s.id} value={s.id}>{s.code} · {s.name}</option>
+                        <option key={s.id} value={s.id}>{`${s.code} · ${s.name}`}</option>
                       ))}
                     </select>
                     {!isUnassigned && g.supplier_id === g.original_supplier_id && (

@@ -224,6 +224,17 @@ Build a full-stack production tracking app for a factory. After receiving a Purc
 - Pure UI change, zero backend impact. data-testids: `supplier-cat-filter-{cat}`, `supplier-sub-filter-{sub}`.
 - Smoke-tested via screenshot: chips render, counts correct (All 38 / Assembly 3 / Fasteners 15 / Packaging 20), subtype chips appear conditionally.
 
+## v12 Updates (2026-06-28) — Bulk Create SPO from Shortages (Multi-Supplier Segregation)
+- **Backend**: `/api/mrp/shortages` now enriches every row with `preferred_supplier_id`, `preferred_supplier_code`, `preferred_supplier_name` via suppliers lookup map (server.py ~L4935).
+- **New component**: `/app/frontend/src/components/BulkCreateSPODialog.jsx` — when multiple shortage rows are selected and the user clicks "Create SPO", lines are auto-segregated by each component's default supplier and shown as **one card per supplier** with:
+  - Pre-selected supplier dropdown with `★ Default applied` green badge.
+  - Per-group override (changing the supplier removes the badge).
+  - Per-group expected date, notes, line table with editable qty + rate.
+  - An amber **Unassigned** group for components without a default supplier — user must pick one or uncheck the group to skip.
+  - "Create N SPOs" button creates one SPO per included group in a single click (sequential POST loop, error-tolerant per group).
+- **MRPShortages.jsx**: "Create SPO" button (data-testid `mrp-create-pr-btn`) now opens `BulkCreateSPODialog` instead of the single `CreatePRDialog`. The legacy CreatePRDialog remains wired in PurchaseRequisitions (manual New SPO) and Reorder Planning.
+- **Verified E2E** by testing agent iteration 6: pytest 3/3 PASS · Playwright 6/6 features (multi-supplier groups, override, badge toggling, unassigned skip, bulk POST → 2 SPOs created in one click) PASS.
+
 ## Next Tasks
 - P0: AI Image Recognition Checker flow (Gemini 3 Flash vision via integration_playbook_expert_v2).
 - P1: MRP Phase 4 — Alerts & Live Inventory Dashboard.
