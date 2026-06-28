@@ -393,7 +393,6 @@ export default function StoresIssue() {
                           <div key={cc} className="flex items-center gap-1.5">
                             <span className="mono text-[9px] uppercase tracking-widest px-1 py-0.5 bg-blue-100 text-blue-800 font-bold border border-blue-200">{cc}</span>
                             <span className="mono text-[11px] tabular-nums font-bold text-slate-900">{total.toLocaleString()} pcs</span>
-                            <span className="mono text-[10px] text-slate-500">({lines.length} PO{lines.length === 1 ? "" : "s"})</span>
                           </div>
                         );
                       })}
