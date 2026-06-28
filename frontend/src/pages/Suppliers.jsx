@@ -289,7 +289,7 @@ export default function Suppliers() {
                   </div>
                   {/* Category filter chips */}
                   <div className="flex flex-wrap items-center gap-1.5 mt-2" data-testid="supplier-cat-filter-row">
-                    {["All", "Assembly", "Fasteners", "Packaging"].map((cat) => {
+                    {["All", "Assembly", "Fasteners", "Packaging", "Tools & Consumables"].map((cat) => {
                       const count = catCounts[cat] || 0;
                       const active = catFilter === cat;
                       return (

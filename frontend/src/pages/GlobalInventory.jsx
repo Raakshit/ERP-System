@@ -10,7 +10,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 
-const NON_HW = ["Assembly", "Fasteners", "Packaging"];
+const NON_HW = ["Assembly", "Fasteners", "Packaging", "Tools & Consumables"];
 
 /**
  * Global Inventory — single shared pool per Assembly / Fasteners / Packaging

@@ -22,7 +22,7 @@ const STATUS_LABEL = {
   closed:   { label: "Closed",   cls: "bg-slate-500 text-white" },
 };
 const STATUS_FILTERS = ["all", "draft", "sent", "partial", "received", "closed"];
-const CATEGORIES = ["Assembly", "Fasteners", "Packaging"];
+const CATEGORIES = ["Assembly", "Fasteners", "Packaging", "Tools & Consumables"];
 
 export default function PurchaseRequisitions() {
   const { user } = useAuth();

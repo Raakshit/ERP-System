@@ -524,6 +524,10 @@ COMPONENT_SHEET_CATEGORY = {
     "fastener": "Fasteners",
     "packaging": "Packaging",
     "packing": "Packaging",
+    "tools & consumables": "Tools & Consumables",
+    "tools and consumables": "Tools & Consumables",
+    "tools": "Tools & Consumables",
+    "consumables": "Tools & Consumables",
 }
 
 # Known per-row column aliases (everything else becomes an `attributes` entry)

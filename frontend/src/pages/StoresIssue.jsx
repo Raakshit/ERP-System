@@ -10,7 +10,7 @@ import {
 import { toast } from "sonner";
 import { useAuth } from "@/context/AuthContext";
 
-const CATEGORIES = ["Assembly", "Fasteners", "Packaging"];
+const CATEGORIES = ["Assembly", "Fasteners", "Packaging", "Tools & Consumables"];
 const todayISO = () => new Date().toISOString().slice(0, 10);
 
 /**

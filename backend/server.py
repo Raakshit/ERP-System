@@ -5085,12 +5085,13 @@ async def mrp_reorder_planning(
     lookback_days = max(1, min(int(lookback_days or 30), 365))
     cutoff = (datetime.now(timezone.utc) - _td(days=lookback_days)).date().isoformat()
 
-    NON_HW = {"Assembly", "Fasteners", "Packaging"}
+    NON_HW = {"Assembly", "Fasteners", "Packaging", "Tools & Consumables"}
     comps = await db.components.find({"category": {"$in": list(NON_HW)}}, {"_id": 0}).to_list(20000)
     if not comps:
         return {"rows": [], "lookback_days": lookback_days}
 
     cid_set = {c["id"] for c in comps}
+    tc_cid_set = {c["id"] for c in comps if c.get("category") == "Tools & Consumables"}
 
     # ---- Avg daily consumption: from SKU-level entries (assembly + packing) ----
     entries_pipeline = [
@@ -5122,6 +5123,22 @@ async def mrp_reorder_planning(
         elif stg == "packing":
             for bom in (sd.get("packaging_items") or []):
                 consumed_total[bom["component_id"]] += q * bom["qty_per_sku"]
+
+    # ---- Tools & Consumables consumption: from Stores Issue events
+    # in the lookback window. T&C never belong to any BOM, so their usage
+    # has to come from inventory_adjustments(type='issue'). qty is negative
+    # for issues, so we take abs(sum).
+    if tc_cid_set:
+        async for d in db.inventory_adjustments.aggregate([
+            {"$match": {
+                "type": "issue",
+                "component_id": {"$in": list(tc_cid_set)},
+                "created_at": {"$gte": f"{cutoff}T00:00:00"},
+            }},
+            {"$group": {"_id": "$component_id", "qty": {"$sum": "$qty"}}},
+        ]):
+            # issues are stored as NEGATIVE qty; convert to positive consumption
+            consumed_total[d["_id"]] += abs(d.get("qty", 0) or 0)
 
     # ---- On-hand: opening (GLOBAL) + GLOBAL adjustments − consumption (all-time) ----
     openings = await db.inventory_openings.find({"client_code": "GLOBAL"}, {"_id": 0}).to_list(20000)

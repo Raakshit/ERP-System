@@ -40,7 +40,7 @@ class UserPublic(UserBase):
     created_at: str
 
 
-COMPONENT_CATEGORIES = ["Hardware", "Assembly", "Fasteners", "Packaging"]
+COMPONENT_CATEGORIES = ["Hardware", "Assembly", "Fasteners", "Packaging", "Tools & Consumables"]
 
 
 # ---------------- COMPONENT ----------------
