@@ -775,6 +775,7 @@ async def create_supplier(payload: SupplierCreate, _user=Depends(require_role("a
         raise HTTPException(status_code=400, detail="Code and name required")
     if await db.suppliers.find_one({"code": code}):
         raise HTTPException(status_code=409, detail="Supplier code already exists")
+    components_supplied = list(payload.components_supplied or [])
     doc = {
         "id": new_id(),
         "code": code,
@@ -786,11 +787,17 @@ async def create_supplier(payload: SupplierCreate, _user=Depends(require_role("a
         "gst_number": payload.gst_number or "",
         "lead_time_days": int(payload.lead_time_days or 0),
         "payment_terms": payload.payment_terms or "",
-        "components_supplied": list(payload.components_supplied or []),
+        "components_supplied": components_supplied,
         "notes": payload.notes or "",
         "created_at": now_iso(),
     }
     await db.suppliers.insert_one(doc)
+    # Auto-link: set this supplier as default for every component it supplies.
+    if components_supplied:
+        await db.components.update_many(
+            {"id": {"$in": components_supplied}},
+            {"$set": {"preferred_supplier_id": doc["id"]}},
+        )
     return strip_id(doc)
 
 
@@ -800,7 +807,17 @@ async def update_supplier(supplier_id: str, payload: SupplierCreate, _user=Depen
     existing = await db.suppliers.find_one({"code": code})
     if existing and existing["id"] != supplier_id:
         raise HTTPException(status_code=409, detail="Supplier code already exists")
-    res = await db.suppliers.update_one(
+    # Snapshot the previous components_supplied list so we can diff added/removed.
+    prev = await db.suppliers.find_one({"id": supplier_id}, {"_id": 0, "components_supplied": 1})
+    if not prev:
+        raise HTTPException(status_code=404, detail="Supplier not found")
+    old_supplied = set(prev.get("components_supplied") or [])
+    new_supplied = list(payload.components_supplied or [])
+    new_supplied_set = set(new_supplied)
+    added = new_supplied_set - old_supplied
+    removed = old_supplied - new_supplied_set
+
+    await db.suppliers.update_one(
         {"id": supplier_id},
         {"$set": {
             "code": code,
@@ -812,12 +829,26 @@ async def update_supplier(supplier_id: str, payload: SupplierCreate, _user=Depen
             "gst_number": payload.gst_number or "",
             "lead_time_days": int(payload.lead_time_days or 0),
             "payment_terms": payload.payment_terms or "",
-            "components_supplied": list(payload.components_supplied or []),
+            "components_supplied": new_supplied,
             "notes": payload.notes or "",
         }},
     )
-    if res.matched_count == 0:
-        raise HTTPException(status_code=404, detail="Supplier not found")
+
+    # Auto-link/unlink: keep each component's preferred_supplier_id in sync with
+    # the Supplier Master selections.
+    # • Added → this supplier becomes the default (overrides any previous default).
+    # • Removed → clear default ONLY if it currently points at this supplier
+    #   (don't stomp on another supplier's existing assignment).
+    if added:
+        await db.components.update_many(
+            {"id": {"$in": list(added)}},
+            {"$set": {"preferred_supplier_id": supplier_id}},
+        )
+    if removed:
+        await db.components.update_many(
+            {"id": {"$in": list(removed)}, "preferred_supplier_id": supplier_id},
+            {"$set": {"preferred_supplier_id": ""}},
+        )
     return strip_id(await db.suppliers.find_one({"id": supplier_id}))
 
 
@@ -829,6 +860,11 @@ async def delete_supplier(supplier_id: str, _user=Depends(require_role("admin"))
     res = await db.suppliers.delete_one({"id": supplier_id})
     if res.deleted_count == 0:
         raise HTTPException(status_code=404, detail="Supplier not found")
+    # Clear preferred_supplier_id on every component that pointed at this supplier.
+    await db.components.update_many(
+        {"preferred_supplier_id": supplier_id},
+        {"$set": {"preferred_supplier_id": ""}},
+    )
     return {"ok": True}
 
 
@@ -1656,6 +1692,28 @@ async def list_components(_user: dict = Depends(auth_dependency)):
     return await list_docs(db.components, sort=[("code", 1)], limit=100000)
 
 
+async def _sync_component_to_supplier(component_id: str, new_supplier_id: str, old_supplier_id: str = ""):
+    """Keep the bi-directional link in sync.
+    When a component's preferred_supplier_id changes:
+      • Remove the component from the OLD supplier's components_supplied list (if any).
+      • Add it to the NEW supplier's components_supplied list (if non-empty, idempotent via $addToSet).
+    """
+    new_supplier_id = (new_supplier_id or "").strip()
+    old_supplier_id = (old_supplier_id or "").strip()
+    if new_supplier_id == old_supplier_id:
+        return
+    if old_supplier_id:
+        await db.suppliers.update_one(
+            {"id": old_supplier_id},
+            {"$pull": {"components_supplied": component_id}},
+        )
+    if new_supplier_id:
+        await db.suppliers.update_one(
+            {"id": new_supplier_id},
+            {"$addToSet": {"components_supplied": component_id}},
+        )
+
+
 @api.post("/components")
 async def create_component(payload: ComponentCreate, _user: dict = Depends(require_role("admin", "supervisor"))):
     if await db.components.find_one({"code": payload.code}):
@@ -1683,12 +1741,17 @@ async def create_component(payload: ComponentCreate, _user: dict = Depends(requi
         "created_at": now_iso(),
     }
     await db.components.insert_one(doc)
+    await _sync_component_to_supplier(doc["id"], doc["preferred_supplier_id"], "")
     return strip_id(doc)
 
 
 @api.put("/components/{component_id}")
 async def update_component(component_id: str, payload: ComponentCreate, _user=Depends(require_role("admin", "supervisor"))):
-    res = await db.components.update_one(
+    prev = await db.components.find_one({"id": component_id}, {"_id": 0, "preferred_supplier_id": 1})
+    if not prev:
+        raise HTTPException(status_code=404, detail="Component not found")
+    new_sup_id = payload.preferred_supplier_id or ""
+    await db.components.update_one(
         {"id": component_id},
         {"$set": {
             "code": payload.code.strip(),
@@ -1706,11 +1769,10 @@ async def update_component(component_id: str, payload: ComponentCreate, _user=De
             "reorder_point": float(payload.reorder_point or 0),
             "reorder_qty": float(payload.reorder_qty or 0),
             "lead_time_days": int(payload.lead_time_days or 0),
-            "preferred_supplier_id": payload.preferred_supplier_id or "",
+            "preferred_supplier_id": new_sup_id,
         }},
     )
-    if res.matched_count == 0:
-        raise HTTPException(status_code=404, detail="Component not found")
+    await _sync_component_to_supplier(component_id, new_sup_id, prev.get("preferred_supplier_id") or "")
     return strip_id(await db.components.find_one({"id": component_id}))
 
 
@@ -1729,18 +1791,21 @@ async def update_reorder_policy(
     _user=Depends(require_role("admin", "supervisor")),
 ):
     """Lightweight policy-only update — used by the Reorder Planning page inline editor."""
-    res = await db.components.update_one(
+    prev = await db.components.find_one({"id": component_id}, {"_id": 0, "preferred_supplier_id": 1})
+    if not prev:
+        raise HTTPException(status_code=404, detail="Component not found")
+    new_sup_id = payload.preferred_supplier_id or ""
+    await db.components.update_one(
         {"id": component_id},
         {"$set": {
             "safety_stock": float(payload.safety_stock or 0),
             "reorder_point": float(payload.reorder_point or 0),
             "reorder_qty": float(payload.reorder_qty or 0),
             "lead_time_days": int(payload.lead_time_days or 0),
-            "preferred_supplier_id": payload.preferred_supplier_id or "",
+            "preferred_supplier_id": new_sup_id,
         }},
     )
-    if res.matched_count == 0:
-        raise HTTPException(status_code=404, detail="Component not found")
+    await _sync_component_to_supplier(component_id, new_sup_id, prev.get("preferred_supplier_id") or "")
     return strip_id(await db.components.find_one({"id": component_id}))
 
 

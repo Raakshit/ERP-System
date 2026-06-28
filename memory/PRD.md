@@ -235,6 +235,17 @@ Build a full-stack production tracking app for a factory. After receiving a Purc
 - **MRPShortages.jsx**: "Create SPO" button (data-testid `mrp-create-pr-btn`) now opens `BulkCreateSPODialog` instead of the single `CreatePRDialog`. The legacy CreatePRDialog remains wired in PurchaseRequisitions (manual New SPO) and Reorder Planning.
 - **Verified E2E** by testing agent iteration 6: pytest 3/3 PASS · Playwright 6/6 features (multi-supplier groups, override, badge toggling, unassigned skip, bulk POST → 2 SPOs created in one click) PASS.
 
+## v13 Updates (2026-06-28) — Bi-Directional Supplier ↔ Component Default Sync
+- **Root cause fix**: Previously `supplier.components_supplied[]` (set via Supplier Master) and `component.preferred_supplier_id` (set via Component Master) were two independent fields, causing components assigned via the Supplier picker to still appear "Unassigned" in the bulk SPO dialog.
+- **Backend now keeps them in sync**:
+  - `POST /api/suppliers` — every component in `components_supplied` gets `preferred_supplier_id = new supplier`.
+  - `PUT /api/suppliers/{id}` — diff old vs new lists: **added** components get the new default (overwrites previous), **removed** components have their default cleared only if it currently points at this supplier (won't stomp on another supplier's assignment).
+  - `DELETE /api/suppliers/{id}` — clears `preferred_supplier_id` on every component that pointed at it.
+  - `POST /api/components`, `PUT /api/components/{id}`, `PATCH /api/components/{id}/reorder-policy` — when a component's `preferred_supplier_id` changes, the **old** supplier's `components_supplied` has it removed via `$pull`, and the **new** supplier has it added via `$addToSet` (idempotent). Helper `_sync_component_to_supplier()`.
+- **One-time backfill** ran against existing data: 33 components had their `preferred_supplier_id` set from the user's existing supplier assignments (KH-001 / KH-002 / KH-003).
+- **Verified via curl**: assigning a component to Dyker (KH-001) auto-shrinks Ganesh (KH-002) by 1 and grows Dyker by 1; restoring reverses it cleanly.
+- **Bulk SPO dialog now segregates correctly**: 11 shortage lines → 3 supplier groups (Dyker / Ganesh / Anant) with green `★ Default applied` badges on each.
+
 ## Next Tasks
 - P0: AI Image Recognition Checker flow (Gemini 3 Flash vision via integration_playbook_expert_v2).
 - P1: MRP Phase 4 — Alerts & Live Inventory Dashboard.
