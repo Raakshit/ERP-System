@@ -136,7 +136,7 @@ export default function ReorderPlanning() {
     const lines = picks
       .map((r) => ({
         component_id: r.component_id,
-        qty: Math.ceil(r.recommended_qty || r.reorder_qty || 0),
+        qty: Math.max(0, Math.ceil((r.recommended_qty || r.reorder_qty || 0) - (r.on_order || 0))),
         scope: "GLOBAL",
         component_code: r.component_code,
         component_name: r.component_name,
@@ -145,8 +145,11 @@ export default function ReorderPlanning() {
         preferred_supplier_id: r.preferred_supplier_id || "",
         preferred_supplier_code: r.preferred_supplier_code || "",
         preferred_supplier_name: r.preferred_supplier_name || "",
+        on_order_qty: r.on_order || 0,
+        on_order_pos: r.on_order_breakup || [],
+        original_required_qty: Math.ceil(r.recommended_qty || r.reorder_qty || 0),
       }))
-      .filter((l) => l.qty > 0);
+      .filter((l) => l.qty > 0 || (l.on_order_qty > 0));  // keep zero-qty lines if user wants to override
     if (lines.length === 0) { toast.error("Selected rows have no qty to order"); return; }
     setBulkLines(lines);
     setBulkOpen(true);

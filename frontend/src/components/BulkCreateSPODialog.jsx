@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, Fragment } from "react";
 import api from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -73,6 +73,9 @@ export default function BulkCreateSPODialog({ open, onOpenChange, prefillLines =
         qty: Number(l.qty) || 0,
         rate: 0,
         scope: l.scope || "GLOBAL",
+        on_order_qty: Number(l.on_order_qty) || 0,
+        on_order_pos: l.on_order_pos || [],
+        original_required_qty: Number(l.original_required_qty) || (Number(l.qty) || 0) + (Number(l.on_order_qty) || 0),
       });
     });
     // assigned groups first, "__none__" (Unassigned) last
@@ -316,39 +319,62 @@ export default function BulkCreateSPODialog({ open, onOpenChange, prefillLines =
                     <tbody>
                       {g.lines.map((l, lIdx) => {
                         const amt = (Number(l.qty) || 0) * (Number(l.rate) || 0);
+                        const hasOnOrder = Number(l.on_order_qty) > 0;
                         return (
-                          <tr key={`${l.component_id}-${lIdx}`} className="border-b border-slate-100" data-testid={`bulk-spo-line-${gIdx}-${l.component_code}`}>
-                            <td className="px-3 py-2">
-                              <div className="mono font-bold text-slate-900">{l.component_code || "—"}</div>
-                              <div className="text-[11px] text-slate-700">{l.component_name}</div>
-                            </td>
-                            <td className="px-3 py-2 mono text-[10px] uppercase tracking-widest text-slate-600">
-                              {l.category}{l.subtype ? ` · ${l.subtype}` : ""}
-                            </td>
-                            <td className="px-3 py-2 text-right">
-                              <Input
-                                type="number"
-                                min="0"
-                                step="any"
-                                value={l.qty}
-                                onChange={(e) => updateLine(gIdx, lIdx, { qty: e.target.value })}
-                                className="rounded-none h-8 text-right mono w-24 ml-auto"
-                                data-testid={`bulk-spo-qty-${gIdx}-${l.component_code}`}
-                              />
-                            </td>
-                            <td className="px-3 py-2 text-right">
-                              <Input
-                                type="number"
-                                min="0"
-                                step="any"
-                                value={l.rate}
-                                onChange={(e) => updateLine(gIdx, lIdx, { rate: e.target.value })}
-                                className="rounded-none h-8 text-right mono w-24 ml-auto"
-                                data-testid={`bulk-spo-rate-${gIdx}-${l.component_code}`}
-                              />
-                            </td>
-                            <td className="px-3 py-2 text-right mono tabular-nums font-bold">₹ {amt.toLocaleString()}</td>
-                          </tr>
+                          <Fragment key={`${l.component_id}-${lIdx}`}>
+                            <tr className={`border-b ${hasOnOrder ? "border-amber-100" : "border-slate-100"}`} data-testid={`bulk-spo-line-${gIdx}-${l.component_code}`}>
+                              <td className="px-3 py-2">
+                                <div className="mono font-bold text-slate-900">{l.component_code || "—"}</div>
+                                <div className="text-[11px] text-slate-700">{l.component_name}</div>
+                              </td>
+                              <td className="px-3 py-2 mono text-[10px] uppercase tracking-widest text-slate-600">
+                                {l.category}{l.subtype ? ` · ${l.subtype}` : ""}
+                              </td>
+                              <td className="px-3 py-2 text-right">
+                                <Input
+                                  type="number"
+                                  min="0"
+                                  step="any"
+                                  value={l.qty}
+                                  onChange={(e) => updateLine(gIdx, lIdx, { qty: e.target.value })}
+                                  className={`rounded-none h-8 text-right mono w-24 ml-auto ${hasOnOrder ? "border-amber-400" : ""}`}
+                                  data-testid={`bulk-spo-qty-${gIdx}-${l.component_code}`}
+                                />
+                              </td>
+                              <td className="px-3 py-2 text-right">
+                                <Input
+                                  type="number"
+                                  min="0"
+                                  step="any"
+                                  value={l.rate}
+                                  onChange={(e) => updateLine(gIdx, lIdx, { rate: e.target.value })}
+                                  className="rounded-none h-8 text-right mono w-24 ml-auto"
+                                  data-testid={`bulk-spo-rate-${gIdx}-${l.component_code}`}
+                                />
+                              </td>
+                              <td className="px-3 py-2 text-right mono tabular-nums font-bold">₹ {amt.toLocaleString()}</td>
+                            </tr>
+                            {hasOnOrder && (
+                              <tr key={`${l.component_id}-${lIdx}-warn`} className="border-b border-amber-100 bg-amber-50" data-testid={`bulk-spo-warning-${gIdx}-${l.component_code}`}>
+                                <td colSpan={5} className="px-3 py-1.5">
+                                  <div className="flex items-start gap-2 text-[11px]">
+                                    <AlertCircle className="h-3.5 w-3.5 text-amber-700 flex-shrink-0 mt-0.5" />
+                                    <div className="flex-1 mono">
+                                      <span className="text-amber-800 font-bold uppercase tracking-widest text-[10px]">
+                                        Already on order: {Math.round(l.on_order_qty).toLocaleString()} pcs
+                                      </span>
+                                      <span className="text-slate-700 ml-2">
+                                        ({(l.on_order_pos || []).map((p) => `${p.pr_number || "—"} · ${p.supplier_name || ""} · ${Math.round(p.qty).toLocaleString()}`).join(" · ")})
+                                      </span>
+                                      <span className="text-slate-600 ml-2">
+                                        — qty auto-reduced from {Math.round(l.original_required_qty).toLocaleString()}; edit above to override.
+                                      </span>
+                                    </div>
+                                  </div>
+                                </td>
+                              </tr>
+                            )}
+                          </Fragment>
                         );
                       })}
                     </tbody>

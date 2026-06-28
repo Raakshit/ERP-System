@@ -4945,6 +4945,35 @@ async def mrp_shortages(_user=Depends(auth_dependency)):
     sup_docs = await db.suppliers.find({"id": {"$in": sup_ids}}, {"_id": 0}).to_list(5000) if sup_ids else []
     sup_by_id = {s["id"]: s for s in sup_docs}
 
+    # On-order: Σ remaining qty across draft + sent + partial SPOs, per component_id.
+    # Prevents duplicate ordering — surfaced as a column on the Shortages table and as
+    # a warning in the Bulk Create SPO dialog so the user can see what's already on the way.
+    on_order_qty_by_cid: dict[str, float] = {}
+    on_order_pos_by_cid: dict[str, list] = {}
+    open_prs = await db.purchase_requisitions.find(
+        {"status": {"$in": ["draft", "sent", "partial"]}}, {"_id": 0}
+    ).to_list(10000)
+    for pr in open_prs:
+        sup_name = pr.get("supplier_name") or ""
+        pr_no = pr.get("pr_number") or ""
+        pr_id = pr.get("id") or ""
+        pr_status = pr.get("status") or "draft"
+        for li in (pr.get("lines") or []):
+            line_cid = li.get("component_id")
+            if not line_cid:
+                continue
+            remaining = max(0.0, float(li.get("qty") or 0) - float(li.get("received_qty") or 0))
+            if remaining <= 0:
+                continue
+            on_order_qty_by_cid[line_cid] = on_order_qty_by_cid.get(line_cid, 0.0) + remaining
+            on_order_pos_by_cid.setdefault(line_cid, []).append({
+                "pr_id": pr_id,
+                "pr_number": pr_no,
+                "supplier_name": sup_name,
+                "status": pr_status,
+                "qty": round(remaining, 2),
+            })
+
     rows = []
     for (cid, scope), d in demand.items():
         comp = comp_by_id.get(cid)
@@ -4999,6 +5028,7 @@ async def mrp_shortages(_user=Depends(auth_dependency)):
         earliest = min((a["delivery_date"] for a in d["affected_pos"] if a["delivery_date"]), default="")
         sup_id = comp.get("preferred_supplier_id") or ""
         sup = sup_by_id.get(sup_id) if sup_id else None
+        on_order_qty = on_order_qty_by_cid.get(cid, 0.0)
         rows.append({
             "component_id": cid,
             "component_code": comp["code"],
@@ -5015,6 +5045,8 @@ async def mrp_shortages(_user=Depends(auth_dependency)):
             "preferred_supplier_id": sup_id,
             "preferred_supplier_code": (sup or {}).get("code", ""),
             "preferred_supplier_name": (sup or {}).get("name", ""),
+            "on_order_qty": round(on_order_qty, 2),
+            "on_order_pos": on_order_pos_by_cid.get(cid, []),
             "affected_pos": sorted(d["affected_pos"], key=lambda x: x.get("delivery_date") or "zzzz"),
         })
 
@@ -5115,11 +5147,11 @@ async def mrp_reorder_planning(
             for bom in (sd.get("packaging_items") or []):
                 consumed_all_time[bom["component_id"]] += q * bom["qty_per_sku"]
 
-    # ---- On-order: Σ remaining qty across sent + partial SPOs ----
+    # ---- On-order: Σ remaining qty across draft + sent + partial SPOs ----
     on_order_by_cid: dict[str, float] = defaultdict(float)
     on_order_pos_by_cid: dict[str, list] = defaultdict(list)
     open_prs = await db.purchase_requisitions.find(
-        {"status": {"$in": ["sent", "partial"]}}, {"_id": 0}
+        {"status": {"$in": ["draft", "sent", "partial"]}}, {"_id": 0}
     ).to_list(5000)
     for pr in open_prs:
         for li in (pr.get("lines") or []):
@@ -5131,9 +5163,11 @@ async def mrp_reorder_planning(
                 continue
             on_order_by_cid[cid] += remaining
             on_order_pos_by_cid[cid].append({
+                "pr_id": pr.get("id"),
                 "pr_number": pr.get("pr_number"),
                 "supplier_name": pr.get("supplier_name"),
-                "qty": remaining,
+                "status": pr.get("status"),
+                "qty": round(remaining, 2),
             })
 
     # ---- Suppliers cache (for preferred_supplier display + lead-time fallback) ----

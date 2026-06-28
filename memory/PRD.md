@@ -254,6 +254,12 @@ Build a full-stack production tracking app for a factory. After receiving a Purc
   - "★ Default applied" badge is hidden whenever the supplier differs from the original default.
   - Dropdown label changed from confusing "Supplier (default — change to override)" to clearer **"Change supplier for this SPO"**.
 
+## v15 Updates (2026-06-28) — Duplicate-SPO Prevention (On-Order Visibility + Dialog Warning)
+- **Backend**: `/api/mrp/shortages` now enriches each row with `on_order_qty` and `on_order_pos[]` (open SPOs in status `draft|sent|partial`, line.qty − line.received_qty). `/api/mrp/reorder-planning` updated to include `draft` status too (was sent+partial only) for consistency.
+- **Shortages page**: New **"On Order"** column with orange `5,310 · 2 SPOs` badges and a tooltip listing SPO numbers/suppliers/qtys. Expanded row now shows a dedicated **"Already on order"** orange panel with full breakdown (SPO #, supplier, status, qty).
+- **Bulk Create SPO dialog**: For every line that already has open SPOs, displays an amber warning row directly under the line: `⚠ ALREADY ON ORDER: 5,310 PCS (SPO-2026-0007 · Dyker · 3,000 · …) — qty auto-reduced from 2,310; edit above to override.` The pre-filled qty is auto-set to `max(0, required − on_order_qty)` so already-covered lines start at zero. Same warning works for the Reorder Planning bulk path.
+- Net effect: user cannot accidentally double-order the same component — they see it on the table, in the expanded panel, and as a per-line warning inside the SPO creation dialog.
+
 ## Next Tasks
 - P0: AI Image Recognition Checker flow (Gemini 3 Flash vision via integration_playbook_expert_v2).
 - P1: MRP Phase 4 — Alerts & Live Inventory Dashboard.

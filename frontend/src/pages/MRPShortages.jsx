@@ -127,7 +127,7 @@ export default function MRPShortages() {
                   .filter(Boolean)
                   .map((r) => ({
                     component_id: r.component_id,
-                    qty: Math.ceil(r.shortage || r.required),
+                    qty: Math.max(0, Math.ceil((r.shortage || r.required) - (r.on_order_qty || 0))),
                     scope: r.scope,
                     component_code: r.component_code,
                     component_name: r.component_name,
@@ -136,6 +136,9 @@ export default function MRPShortages() {
                     preferred_supplier_id: r.preferred_supplier_id || "",
                     preferred_supplier_code: r.preferred_supplier_code || "",
                     preferred_supplier_name: r.preferred_supplier_name || "",
+                    on_order_qty: r.on_order_qty || 0,
+                    on_order_pos: r.on_order_pos || [],
+                    original_required_qty: Math.ceil(r.shortage || r.required),
                   }));
                 setBulkLines(lines);
                 setBulkOpen(true);
@@ -238,6 +241,7 @@ export default function MRPShortages() {
                   <th className="px-3 py-3">Scope</th>
                   <th className="px-3 py-3 text-right">Required</th>
                   <th className="px-3 py-3 text-right">On Hand</th>
+                  <th className="px-3 py-3 text-right" title="Qty already on open Supplier POs (draft / sent / partial)">On Order</th>
                   <th className="px-3 py-3 text-right border-l border-slate-200">Shortage</th>
                   <th className="px-3 py-3">Need By</th>
                   <th className="px-3 py-3 max-w-[280px]">Affected POs</th>
@@ -330,6 +334,23 @@ function ShortageRow({ r, isSelected, onToggleSelect }) {
           {isShort ? <span className="text-amber-700">{Math.round(r.on_hand).toLocaleString()}</span>
                    : <span className="text-emerald-700">{Math.round(r.on_hand).toLocaleString()}</span>}
         </td>
+        <td className="px-3 py-2.5 text-right mono tabular-nums" data-testid={`mrp-on-order-${r.component_code}`}>
+          {r.on_order_qty > 0 ? (
+            <button
+              type="button"
+              onClick={() => setOpen((v) => !v)}
+              title={(r.on_order_pos || []).map((p) => `${p.pr_number || "—"} · ${p.supplier_name || ""} · ${Math.round(p.qty).toLocaleString()}`).join("\n")}
+              className="font-bold text-orange-700 hover:underline cursor-pointer"
+            >
+              {Math.round(r.on_order_qty).toLocaleString()}
+              <span className="ml-1 mono text-[9px] uppercase tracking-widest text-orange-600 bg-orange-50 border border-orange-200 px-1 py-0.5 align-middle">
+                {(r.on_order_pos || []).length} SPO{(r.on_order_pos || []).length === 1 ? "" : "s"}
+              </span>
+            </button>
+          ) : (
+            <span className="text-slate-300">—</span>
+          )}
+        </td>
         <td className="px-3 py-2.5 text-right mono tabular-nums border-l border-slate-200">
           {isShort
             ? <span className="font-bold text-red-700 text-base">{Math.round(r.shortage).toLocaleString()}</span>
@@ -349,7 +370,7 @@ function ShortageRow({ r, isSelected, onToggleSelect }) {
         <tr className="border-b border-slate-100 bg-slate-50/50">
           <td></td>
           <td></td>
-          <td colSpan={8} className="px-3 py-3">
+          <td colSpan={9} className="px-3 py-3">
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
               <div>
                 <div className="mono text-[10px] uppercase tracking-widest text-slate-500 mb-2">On-hand breakdown</div>
@@ -360,6 +381,33 @@ function ShortageRow({ r, isSelected, onToggleSelect }) {
                     ))}
                   </tbody>
                 </table>
+                {(r.on_order_pos || []).length > 0 && (
+                  <div className="mt-4 border border-orange-200 bg-orange-50 p-2.5">
+                    <div className="mono text-[10px] uppercase tracking-widest text-orange-700 font-bold mb-1.5 flex items-center gap-1.5">
+                      <span className="inline-block w-2 h-2 bg-orange-500" /> Already on order ({Math.round(r.on_order_qty).toLocaleString()} pcs)
+                    </div>
+                    <table className="w-full text-xs">
+                      <thead>
+                        <tr className="text-left text-orange-700 mono text-[10px] uppercase tracking-widest border-b border-orange-200">
+                          <th className="py-1 pr-3">SPO</th>
+                          <th className="py-1 pr-3">Supplier</th>
+                          <th className="py-1 pr-3">Status</th>
+                          <th className="py-1 pr-3 text-right">Remaining qty</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {(r.on_order_pos || []).map((p, i) => (
+                          <tr key={i} className="border-b border-orange-100">
+                            <td className="py-1 pr-3 mono font-bold text-orange-900">{p.pr_number || "—"}</td>
+                            <td className="py-1 pr-3 mono text-slate-700">{p.supplier_name || "—"}</td>
+                            <td className="py-1 pr-3 mono text-[10px] uppercase tracking-widest text-slate-600">{p.status || ""}</td>
+                            <td className="py-1 pr-3 text-right mono tabular-nums font-bold">{Math.round(p.qty).toLocaleString()}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
               </div>
               <div>
                 <div className="mono text-[10px] uppercase tracking-widest text-slate-500 mb-2">Affected PO line items ({r.affected_pos.length})</div>
