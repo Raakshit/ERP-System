@@ -237,7 +237,7 @@ export default function BulkCreateSPODialog({ open, onOpenChange, prefillLines =
                 <div className="px-4 py-3 grid grid-cols-3 gap-3">
                   <div className="col-span-2">
                     <Label className="mono text-[10px] uppercase tracking-widest">
-                      {isUnassigned ? "Pick supplier *" : "Supplier (default — change to override)"}
+                      {isUnassigned ? "Pick supplier *" : "Change supplier for this SPO"}
                     </Label>
                     <select
                       value={g.supplier_id}
