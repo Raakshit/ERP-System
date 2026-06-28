@@ -4115,18 +4115,35 @@ async def create_stores_issue(payload: StoresIssuePayload, user: dict = Depends(
     po_id = (payload.po_id or "").strip()
     po_number = (payload.po_number or "").strip()
 
-    # Resolve client_for_name + PO meta for denormalised storage
+    # Stores Issue tracking model (changed): every issue MUST be tagged to a
+    # client + an active PO. Buffer / untracked issues are no longer allowed.
+    if not po_id and not po_number:
+        raise HTTPException(status_code=400, detail="po_id (or po_number) is required — every stores issue must be tagged to an active PO")
+    # Resolve PO (prefer po_id, fall back to po_number)
+    po_doc = None
+    if po_id:
+        po_doc = await db.pos.find_one({"id": po_id}, {"_id": 0})
+    if not po_doc and po_number:
+        po_doc = await db.pos.find_one({"po_number": po_number}, {"_id": 0})
+    if not po_doc:
+        raise HTTPException(status_code=404, detail="PO not found")
+    if (po_doc.get("status") or "") not in ("confirmed", "in_progress"):
+        raise HTTPException(status_code=400, detail=f"PO {po_doc.get('po_number') or ''} is {po_doc.get('status') or 'unknown'}; only active POs (confirmed / in_progress) accept stores issues")
+    po_id = po_doc["id"]
+    po_number = po_doc.get("po_number", "")
+    # Auto-fill client_for_code from PO if not explicitly provided
+    if not client_for_code:
+        client_for_code = po_doc.get("client_code", "") or ""
+    if not client_for_code:
+        raise HTTPException(status_code=400, detail="client_for_code is required (PO has no client_code either)")
+
+    # Resolve client_for_name for denormalised storage
     client_for_name = ""
     if client_for_code:
         cl = await db.clients.find_one({"code": client_for_code}, {"_id": 0})
         client_for_name = (cl or {}).get("name", "")
-    if po_id and not po_number:
-        po = await db.purchase_orders.find_one({"id": po_id}, {"_id": 0})
-        if po:
-            po_number = po.get("po_number", "")
-            if not client_for_code:
-                client_for_code = po.get("client_code", "") or ""
-                client_for_name = po.get("client_name", "") or client_for_name
+    if not client_for_name:
+        client_for_name = po_doc.get("client_name", "") or ""
 
     reason_parts = [f"Issue · {purpose}"]
     if issued_to:
@@ -4293,6 +4310,163 @@ async def issue_register(
         )[:50],
         "by_person": sorted(by_person.values(), key=lambda x: -x["qty"])[:50],
     }
+
+
+# ============================================================
+# PO Coverage tracker — required vs issued, per (Client × PO × Component)
+# ============================================================
+async def _compute_po_coverage(po_ids: List[str]) -> List[dict]:
+    """For each PO id in po_ids, compute required (from SKU non-HW BOM × po_qty)
+    and issued (Σ stores-issue qty against that PO+component). Returns one
+    row per (po_id, component_id) where required > 0 OR issued > 0.
+    """
+    if not po_ids:
+        return []
+    pos = await db.pos.find({"id": {"$in": po_ids}}, {"_id": 0}).to_list(5000)
+    if not pos:
+        return []
+    sku_ids = list({sl["sku_id"] for po in pos for sl in (po.get("items") or []) if sl.get("sku_id")})
+    skus = await db.skus.find({"id": {"$in": sku_ids}}, {"_id": 0}).to_list(20000)
+    sku_by_id = {s["id"]: s for s in skus}
+
+    # Collect all component_ids in scope (BOM + any issued ones)
+    bom_cids = set()
+    for s in skus:
+        for bk in ("assembly_items", "fasteners_items", "packaging_items"):
+            for bom in (s.get(bk) or []):
+                if bom.get("component_id"):
+                    bom_cids.add(bom["component_id"])
+    issued_cids = set()
+    async for d in db.inventory_adjustments.aggregate([
+        {"$match": {"type": "issue", "po_id": {"$in": po_ids}}},
+        {"$group": {"_id": "$component_id"}},
+    ]):
+        if d["_id"]:
+            issued_cids.add(d["_id"])
+    all_cids = list(bom_cids | issued_cids)
+    comps_meta = await db.components.find({"id": {"$in": all_cids}}, {"_id": 0, "id": 1, "code": 1, "name": 1, "category": 1}).to_list(20000) if all_cids else []
+    comp_meta_by_id = {c["id"]: c for c in comps_meta}
+
+    # Collect required: per (po_id, component_id) → {required, category, code, name, sku_breakup[]}
+    coverage: dict[tuple, dict] = {}
+    for po in pos:
+        po_id = po["id"]
+        po_number = po.get("po_number", "")
+        client_code = po.get("client_code", "")
+        client_name = po.get("client_name", "")
+        for sl in (po.get("items") or []):
+            sd = sku_by_id.get(sl.get("sku_id"))
+            if not sd:
+                continue
+            po_qty = float(sl.get("qty") or 0)
+            for bucket_key in ("assembly_items", "fasteners_items", "packaging_items"):
+                for bom in (sd.get(bucket_key) or []):
+                    cid = bom.get("component_id")
+                    if not cid:
+                        continue
+                    req = po_qty * float(bom.get("qty_per_sku") or 0)
+                    key = (po_id, cid)
+                    if key not in coverage:
+                        meta = comp_meta_by_id.get(cid, {})
+                        coverage[key] = {
+                            "po_id": po_id,
+                            "po_number": po_number,
+                            "client_code": client_code,
+                            "client_name": client_name,
+                            "component_id": cid,
+                            "component_code": bom.get("component_code") or meta.get("code", ""),
+                            "component_name": bom.get("component_name") or meta.get("name", ""),
+                            "category": meta.get("category", ""),
+                            "required": 0.0,
+                            "issued": 0.0,
+                            "sku_breakup": [],
+                        }
+                    coverage[key]["required"] += req
+                    coverage[key]["sku_breakup"].append({
+                        "sku_code": sd.get("code", ""),
+                        "sku_name": sd.get("name", ""),
+                        "po_qty": po_qty,
+                        "qty_per_sku": bom.get("qty_per_sku") or 0,
+                        "required": req,
+                    })
+
+    # Collect issued: per (po_id, component_id) → Σ |qty| of type='issue'
+    async for d in db.inventory_adjustments.aggregate([
+        {"$match": {"type": "issue", "po_id": {"$in": po_ids}}},
+        {"$group": {"_id": {"po_id": "$po_id", "cid": "$component_id"}, "qty": {"$sum": "$qty"}, "n": {"$sum": 1}}},
+    ]):
+        po_id = d["_id"].get("po_id")
+        cid = d["_id"].get("cid")
+        if not po_id or not cid:
+            continue
+        issued = abs(float(d.get("qty") or 0))
+        key = (po_id, cid)
+        if key not in coverage:
+            # Issue exists for a component NOT in the BOM (manual / wrong issue).
+            meta = comp_meta_by_id.get(cid, {})
+            po = next((p for p in pos if p["id"] == po_id), {})
+            coverage[key] = {
+                "po_id": po_id,
+                "po_number": po.get("po_number", ""),
+                "client_code": po.get("client_code", ""),
+                "client_name": po.get("client_name", ""),
+                "component_id": cid,
+                "component_code": meta.get("code", ""),
+                "component_name": meta.get("name", ""),
+                "category": meta.get("category", ""),
+                "required": 0.0,
+                "issued": 0.0,
+                "sku_breakup": [],
+                "off_bom": True,
+            }
+        coverage[key]["issued"] += issued
+        coverage[key]["issue_event_count"] = d.get("n", 0)
+
+    # Finalise + sort
+    rows = []
+    for r in coverage.values():
+        r["required"] = round(r["required"], 2)
+        r["issued"] = round(r["issued"], 2)
+        r["net"] = round(r["required"] - r["issued"], 2)
+        r["coverage_pct"] = round((r["issued"] / r["required"]) * 100, 1) if r["required"] > 0 else (100.0 if r["issued"] > 0 else 0.0)
+        if r["required"] == 0 and r["issued"] > 0:
+            r["status"] = "off_bom"
+        elif r["issued"] >= r["required"] - 1e-6:
+            r["status"] = "covered" if abs(r["issued"] - r["required"]) < 1e-6 else "over"
+        elif r["issued"] <= 0:
+            r["status"] = "pending"
+        else:
+            r["status"] = "short"
+        rows.append(r)
+    rows.sort(key=lambda x: (x.get("po_number", ""), x.get("category", ""), x.get("component_code", "")))
+    return rows
+
+
+@api.get("/po/{po_id}/coverage")
+async def po_coverage(po_id: str, _user=Depends(auth_dependency)):
+    """Per-PO breakdown: required vs issued for every non-HW component in the PO BOM."""
+    rows = await _compute_po_coverage([po_id])
+    totals = {
+        "required": round(sum(r["required"] for r in rows), 2),
+        "issued": round(sum(r["issued"] for r in rows), 2),
+        "covered_lines": sum(1 for r in rows if r["status"] in ("covered", "over")),
+        "short_lines": sum(1 for r in rows if r["status"] == "short"),
+        "pending_lines": sum(1 for r in rows if r["status"] == "pending"),
+        "off_bom_lines": sum(1 for r in rows if r["status"] == "off_bom"),
+    }
+    return {"rows": rows, "totals": totals}
+
+
+@api.get("/inventory/coverage")
+async def coverage_global(_user=Depends(auth_dependency)):
+    """All active POs × all their non-HW components — required vs issued."""
+    active_pos = await db.pos.find(
+        {"status": {"$in": ["confirmed", "in_progress"]}},
+        {"_id": 0, "id": 1},
+    ).to_list(10000)
+    po_ids = [p["id"] for p in active_pos]
+    rows = await _compute_po_coverage(po_ids)
+    return {"rows": rows, "po_count": len(po_ids)}
 
 
 @api.get("/inventory/issue-register/print", response_class=HTMLResponse)
@@ -4918,26 +5092,12 @@ async def mrp_shortages(_user=Depends(auth_dependency)):
             adj_main_by_key[(cc, cid)] = d["qty"]
 
     # ---- NON-HARDWARE (GLOBAL) ----
-    # No production-flow tracking — on_hand = sum(opening across all clients) + sum(adjustments across all clients).
-    # Subtract consumption that already happened via Assembly/Packing entries reading SKU's non-HW BOM lines.
-    consumed_nonhw: dict[str, float] = {}
-    for d in sku_stage_totals:
-        sid = d["_id"].get("sid")
-        stg = d["_id"].get("stage")
-        if not sid:
-            continue
-        sd = sku_doc_by_id.get(sid)
-        if not sd:
-            continue
-        qty = (d.get("ok", 0) or 0) + (d.get("ng", 0) or 0)
-        # Non-HW: assembly_items + fasteners_items consumed at "assembly" stage; packaging_items at "packing"
-        if stg == "assembly":
-            for bucket_key in ("assembly_items", "fasteners_items"):
-                for bom in (sd.get(bucket_key) or []):
-                    consumed_nonhw[bom["component_id"]] = consumed_nonhw.get(bom["component_id"], 0) + qty * bom["qty_per_sku"]
-        elif stg == "packing":
-            for bom in (sd.get("packaging_items") or []):
-                consumed_nonhw[bom["component_id"]] = consumed_nonhw.get(bom["component_id"], 0) + qty * bom["qty_per_sku"]
+    # New consumption model: production entries at Assembly/Packing NO LONGER
+    # consume non-Hardware inventory. Consumption happens exclusively via
+    # Stores Issue events (negative-qty inventory_adjustments of type='issue').
+    # Those are already aggregated into adj_*_by_key above, so on_hand for
+    # non-HW becomes simply: opening + adjustments.
+    consumed_nonhw: dict[str, float] = {}  # kept empty for backward-compat in row payload
 
     # Component metadata
     cids = sorted({cid for (cid, _) in demand.keys()})
@@ -5091,54 +5251,22 @@ async def mrp_reorder_planning(
         return {"rows": [], "lookback_days": lookback_days}
 
     cid_set = {c["id"] for c in comps}
-    tc_cid_set = {c["id"] for c in comps if c.get("category") == "Tools & Consumables"}
 
-    # ---- Avg daily consumption: from SKU-level entries (assembly + packing) ----
-    entries_pipeline = [
+    # ---- Consumption (new model): driven exclusively by Stores Issue events.
+    # Production entries (Assembly / Packing) no longer consume non-Hardware
+    # inventory; consumption is logged when stores issues a component against
+    # a specific PO. inventory_adjustments(type='issue') store qty as NEGATIVE
+    # numbers, so abs(sum) is the lookback-window consumption per component.
+    consumed_total: dict[str, float] = defaultdict(float)
+    async for d in db.inventory_adjustments.aggregate([
         {"$match": {
-            "sku_id": {"$ne": None},
-            "stage": {"$in": ["assembly", "packing"]},
-            "voided_at": None,
+            "type": "issue",
+            "component_id": {"$in": list(cid_set)},
             "created_at": {"$gte": f"{cutoff}T00:00:00"},
         }},
-        {"$group": {"_id": {"sid": "$sku_id", "stage": "$stage"}, "qty": {"$sum": {"$add": ["$qty_accepted", "$qty_rejected"]}}}},
-    ]
-    sku_totals = [d async for d in db.production_entries.aggregate(entries_pipeline)]
-    sku_ids = list({d["_id"]["sid"] for d in sku_totals})
-    skus = await db.skus.find({"id": {"$in": sku_ids}}, {"_id": 0}).to_list(10000)
-    sku_by_id = {s["id"]: s for s in skus}
-
-    consumed_total: dict[str, float] = defaultdict(float)
-    for d in sku_totals:
-        sid = d["_id"]["sid"]
-        stg = d["_id"]["stage"]
-        sd = sku_by_id.get(sid)
-        if not sd:
-            continue
-        q = d.get("qty", 0) or 0
-        if stg == "assembly":
-            for bucket_key in ("assembly_items", "fasteners_items"):
-                for bom in (sd.get(bucket_key) or []):
-                    consumed_total[bom["component_id"]] += q * bom["qty_per_sku"]
-        elif stg == "packing":
-            for bom in (sd.get("packaging_items") or []):
-                consumed_total[bom["component_id"]] += q * bom["qty_per_sku"]
-
-    # ---- Tools & Consumables consumption: from Stores Issue events
-    # in the lookback window. T&C never belong to any BOM, so their usage
-    # has to come from inventory_adjustments(type='issue'). qty is negative
-    # for issues, so we take abs(sum).
-    if tc_cid_set:
-        async for d in db.inventory_adjustments.aggregate([
-            {"$match": {
-                "type": "issue",
-                "component_id": {"$in": list(tc_cid_set)},
-                "created_at": {"$gte": f"{cutoff}T00:00:00"},
-            }},
-            {"$group": {"_id": "$component_id", "qty": {"$sum": "$qty"}}},
-        ]):
-            # issues are stored as NEGATIVE qty; convert to positive consumption
-            consumed_total[d["_id"]] += abs(d.get("qty", 0) or 0)
+        {"$group": {"_id": "$component_id", "qty": {"$sum": "$qty"}}},
+    ]):
+        consumed_total[d["_id"]] += abs(d.get("qty", 0) or 0)
 
     # ---- On-hand: opening (GLOBAL) + GLOBAL adjustments − consumption (all-time) ----
     openings = await db.inventory_openings.find({"client_code": "GLOBAL"}, {"_id": 0}).to_list(20000)
@@ -5150,23 +5278,13 @@ async def mrp_reorder_planning(
     ]):
         adj_by_cid[d["_id"]] = d.get("qty", 0) or 0
 
+    # All-time consumption — same model: sum of issue events (no time window).
     consumed_all_time: dict[str, float] = defaultdict(float)
-    async for d in db.production_entries.aggregate([
-        {"$match": {"sku_id": {"$ne": None}, "stage": {"$in": ["assembly", "packing"]}, "voided_at": None}},
-        {"$group": {"_id": {"sid": "$sku_id", "stage": "$stage"}, "qty": {"$sum": {"$add": ["$qty_accepted", "$qty_rejected"]}}}},
+    async for d in db.inventory_adjustments.aggregate([
+        {"$match": {"type": "issue", "component_id": {"$in": list(cid_set)}}},
+        {"$group": {"_id": "$component_id", "qty": {"$sum": "$qty"}}},
     ]):
-        sd = sku_by_id.get(d["_id"]["sid"]) or await db.skus.find_one({"id": d["_id"]["sid"]}, {"_id": 0})
-        if not sd:
-            continue
-        sku_by_id[sd["id"]] = sd
-        q = d.get("qty", 0) or 0
-        if d["_id"]["stage"] == "assembly":
-            for bk in ("assembly_items", "fasteners_items"):
-                for bom in (sd.get(bk) or []):
-                    consumed_all_time[bom["component_id"]] += q * bom["qty_per_sku"]
-        else:
-            for bom in (sd.get("packaging_items") or []):
-                consumed_all_time[bom["component_id"]] += q * bom["qty_per_sku"]
+        consumed_all_time[d["_id"]] += abs(d.get("qty", 0) or 0)
 
     # ---- On-order: Σ remaining qty across draft + sent + partial SPOs ----
     on_order_by_cid: dict[str, float] = defaultdict(float)

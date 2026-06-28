@@ -94,6 +94,8 @@ export default function StoresIssue() {
   const submit = async () => {
     if (!form.component_id) { toast.error("Pick a component"); return; }
     if (!Number(form.qty) || Number(form.qty) <= 0) { toast.error("Enter a qty > 0"); return; }
+    if (!form.client_for_code) { toast.error("Client is required for every issue"); return; }
+    if (!form.po_id) { toast.error("PO Number is required for every issue"); return; }
     setSaving(true);
     try {
       await api.post("/inventory/issue", {
@@ -150,11 +152,11 @@ export default function StoresIssue() {
 
   const selectedComp = components.find((c) => c.id === form.component_id);
 
-  // POs filtered by selected client (or all if no client picked)
+  // POs filtered to ACTIVE (confirmed / in_progress) and the selected client
   const filteredPos = useMemo(() => {
-    let pool = pos;
+    let pool = pos.filter((p) => ["confirmed", "in_progress"].includes(p.status));
     if (form.client_for_code) {
-      pool = pos.filter((p) => p.client_code === form.client_for_code);
+      pool = pool.filter((p) => p.client_code === form.client_for_code);
     }
     return pool.slice().sort((a, b) => (b.po_number || "").localeCompare(a.po_number || ""));
   }, [pos, form.client_for_code]);
@@ -196,6 +198,22 @@ export default function StoresIssue() {
     return ["(all)", ...named, ...(present.includes("") ? ["(no subtype)"] : [])];
   }, [components, filterCategory]);
 
+  const [activeTab, setActiveTab] = useState("register"); // 'register' | 'coverage'
+  const [coverageRows, setCoverageRows] = useState([]);
+  const [coverageLoading, setCoverageLoading] = useState(false);
+
+  const loadCoverage = async () => {
+    setCoverageLoading(true);
+    try {
+      const { data } = await api.get("/inventory/coverage");
+      setCoverageRows(data.rows || []);
+    } catch (e) {
+      toast.error(e.response?.data?.detail || "Failed to load coverage");
+    } finally { setCoverageLoading(false); }
+  };
+
+  useEffect(() => { if (activeTab === "coverage") loadCoverage(); }, [activeTab]);
+
   const openPrint = async () => {
     try {
       const base = api.defaults.baseURL || "";
@@ -226,6 +244,26 @@ export default function StoresIssue() {
         </div>
       </div>
 
+      {/* Tab toggle */}
+      <div className="flex border border-slate-200 bg-white" data-testid="stores-tabs">
+        <button
+          onClick={() => setActiveTab("register")}
+          className={`px-5 py-2.5 mono text-[11px] uppercase tracking-widest font-bold transition-colors ${activeTab === "register" ? "bg-slate-900 text-white" : "bg-white text-slate-600 hover:bg-slate-50"}`}
+          data-testid="tab-register"
+        >Issue Register</button>
+        <button
+          onClick={() => setActiveTab("coverage")}
+          className={`px-5 py-2.5 mono text-[11px] uppercase tracking-widest font-bold border-l border-slate-200 transition-colors ${activeTab === "coverage" ? "bg-slate-900 text-white" : "bg-white text-slate-600 hover:bg-slate-50"}`}
+          data-testid="tab-coverage"
+        >PO Coverage</button>
+      </div>
+
+      {activeTab === "coverage" ? (
+        <PoCoverageView rows={coverageRows} loading={coverageLoading} onReload={loadCoverage} />
+      ) : (
+        <></>
+      )}
+      {activeTab !== "register" ? null : (<>
       {/* Issue form */}
       {canIssue && (
         <Card className="rounded-none border-slate-200 p-5" data-testid="issue-form">
@@ -418,14 +456,14 @@ export default function StoresIssue() {
           {/* Row 2 — Client / PO / Qty / Issued To / Notes / Submit */}
           <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-end">
             <div className="md:col-span-2">
-              <Label className="mono text-[10px] uppercase tracking-widest">Issued For Client</Label>
+              <Label className="mono text-[10px] uppercase tracking-widest">Issued For Client *</Label>
               <select
                 value={form.client_for_code}
                 onChange={(e) => setForm({ ...form, client_for_code: e.target.value, po_id: "", po_number: "" })}
-                className="mt-1 w-full h-10 border border-slate-300 px-2 text-sm bg-white rounded-none mono"
+                className={`mt-1 w-full h-10 border px-2 text-sm bg-white rounded-none mono ${form.client_for_code ? "border-slate-300" : "border-amber-400"}`}
                 data-testid="issue-client"
               >
-                <option value="">— optional —</option>
+                <option value="">— required —</option>
                 {clients.map((cl) => (
                   <option key={cl.id} value={cl.code}>{cl.code} · {cl.name}</option>
                 ))}
@@ -433,7 +471,7 @@ export default function StoresIssue() {
             </div>
             <div className="md:col-span-2">
               <Label className="mono text-[10px] uppercase tracking-widest">
-                PO Number <span className="text-slate-400 normal-case tracking-normal">· {filteredPos.length}</span>
+                PO Number * <span className="text-slate-400 normal-case tracking-normal">· {filteredPos.length} active</span>
               </Label>
               <select
                 value={form.po_id}
@@ -447,10 +485,10 @@ export default function StoresIssue() {
                     client_for_code: po?.client_code || form.client_for_code,
                   });
                 }}
-                className="mt-1 w-full h-10 border border-slate-300 px-2 text-sm bg-white rounded-none mono"
+                className={`mt-1 w-full h-10 border px-2 text-sm bg-white rounded-none mono ${form.po_id ? "border-slate-300" : "border-amber-400"}`}
                 data-testid="issue-po"
               >
-                <option value="">— optional —</option>
+                <option value="">— required —</option>
                 {filteredPos.map((p) => (
                   <option key={p.id} value={p.id}>{p.po_number}{p.client_code && !form.client_for_code ? ` · ${p.client_code}` : ""}</option>
                 ))}
@@ -611,8 +649,139 @@ export default function StoresIssue() {
           </div>
         )}
       </Card>
+      </>)}
 
       {/* Component picker */}
     </div>
+  );
+}
+
+// ============================================================
+// PO Coverage view — Required vs Issued per (Client × PO × Component)
+// ============================================================
+function PoCoverageView({ rows, loading, onReload }) {
+  const [filterClient, setFilterClient] = useState("");
+  const [filterPO, setFilterPO] = useState("");
+  const [filterStatus, setFilterStatus] = useState("all"); // all | pending | short | covered | over | off_bom
+  const [query, setQuery] = useState("");
+
+  const filtered = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return rows.filter((r) => {
+      if (filterClient && r.client_code !== filterClient) return false;
+      if (filterPO && r.po_number !== filterPO) return false;
+      if (filterStatus !== "all" && r.status !== filterStatus) return false;
+      if (q && !`${r.component_code} ${r.component_name} ${r.po_number} ${r.client_code}`.toLowerCase().includes(q)) return false;
+      return true;
+    });
+  }, [rows, query, filterClient, filterPO, filterStatus]);
+
+  const clients = useMemo(() => [...new Set(rows.map((r) => r.client_code).filter(Boolean))].sort(), [rows]);
+  const allPos = useMemo(() => [...new Set(rows.map((r) => r.po_number).filter(Boolean))].sort(), [rows]);
+
+  const totals = useMemo(() => ({
+    lines: filtered.length,
+    required: filtered.reduce((s, r) => s + (r.required || 0), 0),
+    issued: filtered.reduce((s, r) => s + (r.issued || 0), 0),
+    pending: filtered.filter((r) => r.status === "pending").length,
+    short: filtered.filter((r) => r.status === "short").length,
+    covered: filtered.filter((r) => r.status === "covered" || r.status === "over").length,
+    off_bom: filtered.filter((r) => r.status === "off_bom").length,
+  }), [filtered]);
+
+  const STATUS_STYLE = {
+    pending: "bg-slate-100 text-slate-700 border-slate-300",
+    short:   "bg-red-100 text-red-800 border-red-300 font-bold",
+    covered: "bg-emerald-100 text-emerald-800 border-emerald-300 font-bold",
+    over:    "bg-amber-100 text-amber-900 border-amber-300 font-bold",
+    off_bom: "bg-violet-100 text-violet-800 border-violet-300",
+  };
+
+  if (loading) return <Card className="rounded-none p-12 text-center mono text-sm text-slate-500"><Loader2 className="h-5 w-5 animate-spin inline mr-2" />Loading coverage…</Card>;
+
+  return (
+    <Card className="rounded-none border-slate-200 p-5" data-testid="po-coverage-view">
+      <div className="flex items-center justify-between gap-3 flex-wrap mb-4">
+        <div>
+          <div className="mono text-[10px] uppercase tracking-widest text-slate-500">PO Coverage Tracker</div>
+          <div className="mono text-[11px] text-slate-700 mt-0.5">{totals.lines} component-line{totals.lines === 1 ? "" : "s"} · required {Math.round(totals.required).toLocaleString()} · issued {Math.round(totals.issued).toLocaleString()}</div>
+        </div>
+        <div className="flex gap-1.5">
+          <span className="mono text-[10px] uppercase tracking-widest px-2 py-1 bg-slate-100 text-slate-700 border border-slate-300">{totals.pending} pending</span>
+          <span className="mono text-[10px] uppercase tracking-widest px-2 py-1 bg-red-100 text-red-800 border border-red-300 font-bold">{totals.short} short</span>
+          <span className="mono text-[10px] uppercase tracking-widest px-2 py-1 bg-emerald-100 text-emerald-800 border border-emerald-300 font-bold">{totals.covered} covered</span>
+          <span className="mono text-[10px] uppercase tracking-widest px-2 py-1 bg-violet-100 text-violet-800 border border-violet-300">{totals.off_bom} off-bom</span>
+        </div>
+      </div>
+
+      <div className="flex items-center gap-2 flex-wrap mb-3">
+        <Input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="search component / PO / client…" className="rounded-none h-8 w-72 text-xs" data-testid="coverage-search" />
+        <select value={filterClient} onChange={(e) => setFilterClient(e.target.value)} className="h-8 border border-slate-300 px-2 text-xs bg-white rounded-none mono" data-testid="coverage-client">
+          <option value="">All clients</option>
+          {clients.map((c) => <option key={c} value={c}>{c}</option>)}
+        </select>
+        <select value={filterPO} onChange={(e) => setFilterPO(e.target.value)} className="h-8 border border-slate-300 px-2 text-xs bg-white rounded-none mono" data-testid="coverage-po">
+          <option value="">All POs</option>
+          {allPos.map((p) => <option key={p} value={p}>{p}</option>)}
+        </select>
+        <div className="flex border border-slate-300">
+          {["all", "pending", "short", "covered", "off_bom"].map((s, i) => (
+            <button
+              key={s}
+              onClick={() => setFilterStatus(s)}
+              className={`px-2.5 h-8 mono text-[10px] uppercase tracking-widest ${i > 0 ? "border-l border-slate-300" : ""} ${filterStatus === s ? "bg-slate-900 text-white font-bold" : "bg-white text-slate-600 hover:bg-slate-50"}`}
+              data-testid={`coverage-filter-${s}`}
+            >{s}</button>
+          ))}
+        </div>
+        <Button onClick={onReload} className="rounded-none h-8 bg-slate-900 hover:bg-slate-800 ml-auto mono text-[10px] uppercase tracking-widest" data-testid="coverage-refresh">Refresh</Button>
+      </div>
+
+      <div className="overflow-x-auto border border-slate-200">
+        <table className="w-full text-sm">
+          <thead className="bg-slate-50 border-b border-slate-300">
+            <tr className="text-left mono text-[10px] uppercase tracking-widest text-slate-600">
+              <th className="px-3 py-3">Client</th>
+              <th className="px-3 py-3">PO</th>
+              <th className="px-3 py-3">Component</th>
+              <th className="px-3 py-3">Cat</th>
+              <th className="px-3 py-3 text-right">Required</th>
+              <th className="px-3 py-3 text-right">Issued</th>
+              <th className="px-3 py-3 text-right">Net</th>
+              <th className="px-3 py-3 text-right">Cov%</th>
+              <th className="px-3 py-3">Status</th>
+            </tr>
+          </thead>
+          <tbody>
+            {filtered.map((r) => {
+              const net = (r.required || 0) - (r.issued || 0);
+              return (
+                <tr key={`${r.po_id}|${r.component_id}`} className="border-b border-slate-100 hover:bg-slate-50/60" data-testid={`coverage-row-${r.po_number}-${r.component_code}`}>
+                  <td className="px-3 py-2.5 mono text-[11px] font-bold text-slate-900">{r.client_code || "—"}</td>
+                  <td className="px-3 py-2.5 mono text-[11px] font-bold text-slate-900">{r.po_number || "—"}</td>
+                  <td className="px-3 py-2.5">
+                    <div className="mono font-bold text-slate-900">{r.component_code}</div>
+                    <div className="text-[11px] text-slate-600">{r.component_name}</div>
+                  </td>
+                  <td className="px-3 py-2.5 mono text-[10px] uppercase tracking-widest text-slate-600">{r.category || "—"}</td>
+                  <td className="px-3 py-2.5 text-right mono tabular-nums font-bold text-slate-900">{Math.round(r.required || 0).toLocaleString()}</td>
+                  <td className="px-3 py-2.5 text-right mono tabular-nums">{Math.round(r.issued || 0).toLocaleString()}</td>
+                  <td className={`px-3 py-2.5 text-right mono tabular-nums font-bold ${net > 0 ? "text-red-700" : net < 0 ? "text-amber-700" : "text-emerald-700"}`}>{net > 0 ? net.toLocaleString() : net < 0 ? `+${Math.abs(net).toLocaleString()}` : "0"}</td>
+                  <td className="px-3 py-2.5 text-right mono tabular-nums">{r.coverage_pct}%</td>
+                  <td className="px-3 py-2.5">
+                    <span className={`mono text-[9px] uppercase tracking-widest px-1.5 py-0.5 border ${STATUS_STYLE[r.status] || STATUS_STYLE.pending}`}>
+                      {r.status === "off_bom" ? "off bom" : r.status}
+                    </span>
+                  </td>
+                </tr>
+              );
+            })}
+            {filtered.length === 0 && (
+              <tr><td colSpan={9} className="px-3 py-8 text-center mono text-xs text-slate-500">No rows match filters.</td></tr>
+            )}
+          </tbody>
+        </table>
+      </div>
+    </Card>
   );
 }
