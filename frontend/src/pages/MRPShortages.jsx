@@ -49,12 +49,7 @@ export default function MRPShortages() {
   const allRows = data?.rows || [];
 
   const categories = useMemo(() => {
-    // Always include Tools & Consumables so users see the bucket even
-    // before adding any T&C component (their demand is burn-rate-driven).
-    const set = new Set([
-      ...allRows.map((r) => r.category).filter(Boolean),
-      "Tools & Consumables",
-    ]);
+    const set = new Set(allRows.map((r) => r.category).filter(Boolean));
     return ["all", ...Array.from(set).sort()];
   }, [allRows]);
 
