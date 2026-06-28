@@ -7,7 +7,7 @@ import { Input } from "@/components/ui/input";
 import { ArrowLeft, Camera, AlertTriangle, Search, ChevronDown, ChevronRight, CheckCircle2, Undo2, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
-import { COMPONENT_CATEGORIES } from "@/lib/constants";
+import { COMPONENT_CATEGORIES, BOM_CATEGORIES } from "@/lib/constants";
 
 const STAGES = [
   { key: "forging_check", label: "Forging / Casting" },
@@ -346,7 +346,7 @@ export default function PODetail() {
                 {/* ============ Expand / collapse toggle bar for the 4 component tables ============ */}
                 <div className="flex flex-wrap items-center gap-2 px-4 py-3 bg-slate-50 border border-slate-200" data-testid="table-visibility-toggles">
                   <span className="mono text-[10px] uppercase tracking-[0.2em] text-slate-500 mr-2">Tables:</span>
-                  {COMPONENT_CATEGORIES.map((cat) => {
+                  {BOM_CATEGORIES.map((cat) => {
                     const expanded = tableVisibility[cat] !== false;
                     const accent = CATEGORY_ACCENTS[cat] || { chip: "bg-slate-100 text-slate-700 border-slate-300" };
                     return (
@@ -384,11 +384,11 @@ export default function PODetail() {
                 </div>
 
                 {/* ============ Component breakdowns, in order: Hardware → Assembly → Fasteners → Packaging ============ */}
-                {[...COMPONENT_CATEGORIES, "Uncategorized"].map((category) => {
+                {[...BOM_CATEGORIES, "Uncategorized"].map((category) => {
                   const rows = breakdown.filter((b) => (b.component_category || "Uncategorized") === category);
                   if (rows.length === 0) return null;
                   // Headers ALWAYS render; the table body collapses based on tableVisibility
-                  const canCollapse = COMPONENT_CATEGORIES.includes(category);
+                  const canCollapse = BOM_CATEGORIES.includes(category);
                   const expanded = !canCollapse || tableVisibility[category] !== false;
                   const isHardware = category === "Hardware" || category === "Hardware Items";
                   const groups = groupByComponent(rows, skuFinish);
