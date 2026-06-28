@@ -174,7 +174,7 @@ export default function MRPShortages() {
                 data-testid="mrp-filter-shortages">Shortages only</button>
               <button onClick={() => setFilterMode("all")}
                 className={`px-3 py-1.5 mono text-[10px] uppercase tracking-widest border-l border-slate-300 ${filterMode === "all" ? "bg-slate-900 text-white font-bold" : "text-slate-600 hover:bg-slate-50"}`}
-                data-testid="mrp-filter-all">All components</button>
+                data-testid="mrp-filter-all">All</button>
             </div>
             <div className="flex border border-slate-300 bg-white">
               {categories.map((c) => (
