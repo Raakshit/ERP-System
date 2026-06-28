@@ -51,21 +51,34 @@ export default function StoresIssue() {
   const [filterSubtype, setFilterSubtype] = useState("");
   const [filterSupplier, setFilterSupplier] = useState("");
 
+  // Factory-wide requirement lookup for the chosen component (powers the
+  // green/red "Total Factory Requirement" panel that appears under the
+  // Component picker once one is selected). Pulled from /api/mrp/shortages
+  // which already aggregates required across all open POs + on-hand + on-order.
+  const [shortagesMap, setShortagesMap] = useState({});
+
   const load = async () => {
     setLoading(true);
     try {
-      const [c, r, cl, p, s] = await Promise.all([
+      const [c, r, cl, p, s, sh] = await Promise.all([
         api.get("/components"),
         api.get(`/inventory/issue-register?start=${range.start}&end=${range.end}&include_production=true`),
         api.get("/clients"),
         api.get("/pos"),
         api.get("/suppliers"),
+        api.get("/mrp/shortages"),
       ]);
       setComponents(c.data.filter((x) => x.category !== "Hardware"));
       setData(r.data);
       setClients(cl.data);
       setPos(p.data);
       setSuppliers(s.data);
+      // Build map: component_id → row (for non-Hardware all rows are GLOBAL).
+      const m = {};
+      (sh.data.rows || []).forEach((row) => {
+        if (row.scope === "GLOBAL") m[row.component_id] = row;
+      });
+      setShortagesMap(m);
     } catch (e) {
       toast.error(e.response?.data?.detail || "Failed to load");
     } finally { setLoading(false); }
@@ -309,6 +322,92 @@ export default function StoresIssue() {
               </div>
             </div>
           </div>
+
+          {/* Factory-wide requirement panel — appears under the component picker */}
+          {form.component_id && (() => {
+            const sh = shortagesMap[form.component_id];
+            const enteredQty = Number(form.qty) || 0;
+            if (!sh) {
+              return (
+                <div className="mb-3 border border-slate-200 bg-slate-50 px-3 py-2 mono text-[11px] text-slate-500" data-testid="factory-req-none">
+                  No outstanding PO demand for this component right now — issue is for buffer/stock.
+                </div>
+              );
+            }
+            const required = Math.round(sh.required || 0);
+            const onHand = Math.round(sh.on_hand || 0);
+            const onOrder = Math.round(sh.on_order_qty || 0);
+            const shortage = Math.round(sh.shortage || 0);
+            const covered = shortage <= 0;
+            const exceedsShortage = !covered && enteredQty > 0 && enteredQty > shortage;
+            return (
+              <div
+                className={`mb-3 border ${covered ? "border-emerald-300 bg-emerald-50" : "border-amber-300 bg-amber-50"}`}
+                data-testid="factory-req-panel"
+              >
+                <div className="px-3 py-2 flex items-center justify-between gap-3 flex-wrap">
+                  <div className="mono text-[10px] uppercase tracking-widest font-bold text-slate-700 flex items-center gap-2">
+                    <span className={`inline-block w-2 h-2 ${covered ? "bg-emerald-500" : "bg-amber-500"}`} />
+                    Total factory requirement for <span className="text-slate-900">{selectedComp?.code}</span>
+                  </div>
+                  <div className="mono text-[10px] uppercase tracking-widest text-slate-500">
+                    across {(sh.affected_pos || []).length} PO line{(sh.affected_pos || []).length === 1 ? "" : "s"}
+                  </div>
+                </div>
+                <div className="grid grid-cols-4 border-t border-slate-200 divide-x divide-slate-200">
+                  <div className="px-3 py-2">
+                    <div className="mono text-[9px] uppercase tracking-widest text-slate-500">Required</div>
+                    <div className="display text-xl font-black tabular-nums text-slate-900">{required.toLocaleString()}</div>
+                  </div>
+                  <div className="px-3 py-2">
+                    <div className="mono text-[9px] uppercase tracking-widest text-slate-500">On Hand</div>
+                    <div className={`display text-xl font-black tabular-nums ${onHand >= required ? "text-emerald-700" : "text-amber-700"}`}>{onHand.toLocaleString()}</div>
+                  </div>
+                  <div className="px-3 py-2">
+                    <div className="mono text-[9px] uppercase tracking-widest text-slate-500">On Order</div>
+                    <div className={`display text-xl font-black tabular-nums ${onOrder > 0 ? "text-orange-700" : "text-slate-400"}`}>
+                      {onOrder > 0 ? onOrder.toLocaleString() : "—"}
+                    </div>
+                  </div>
+                  <div className="px-3 py-2">
+                    <div className="mono text-[9px] uppercase tracking-widest text-slate-500">Net Shortage</div>
+                    <div className={`display text-xl font-black tabular-nums ${covered ? "text-emerald-700" : "text-red-700"}`}>
+                      {covered ? "covered" : shortage.toLocaleString()}
+                    </div>
+                  </div>
+                </div>
+                {/* Affected POs (client-wise) */}
+                {(sh.affected_pos || []).length > 0 && (() => {
+                  const byClient = sh.affected_pos.reduce((acc, p) => {
+                    const k = p.client_code || "—";
+                    if (!acc[k]) acc[k] = [];
+                    acc[k].push(p);
+                    return acc;
+                  }, {});
+                  return (
+                    <div className="px-3 py-2 border-t border-slate-200 bg-white flex flex-wrap items-center gap-3 text-[11px]">
+                      <span className="mono text-[9px] uppercase tracking-widest text-slate-500">Outstanding POs:</span>
+                      {Object.entries(byClient).map(([cc, lines]) => {
+                        const total = lines.reduce((s, l) => s + Math.round(l.qty_needed || 0), 0);
+                        return (
+                          <div key={cc} className="flex items-center gap-1.5">
+                            <span className="mono text-[9px] uppercase tracking-widest px-1 py-0.5 bg-blue-100 text-blue-800 font-bold border border-blue-200">{cc}</span>
+                            <span className="mono text-[11px] tabular-nums font-bold text-slate-900">{total.toLocaleString()} pcs</span>
+                            <span className="mono text-[10px] text-slate-500">({lines.length} PO{lines.length === 1 ? "" : "s"})</span>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  );
+                })()}
+                {exceedsShortage && (
+                  <div className="px-3 py-1.5 border-t border-amber-300 bg-amber-100 mono text-[10px] uppercase tracking-widest font-bold text-amber-900" data-testid="factory-req-warning">
+                    ⚠ Issuing {enteredQty.toLocaleString()} pcs — exceeds net shortage of {shortage.toLocaleString()} by {(enteredQty - shortage).toLocaleString()}. Confirm before proceeding.
+                  </div>
+                )}
+              </div>
+            );
+          })()}
 
           {/* Row 2 — Client / PO / Qty / Issued To / Notes / Submit */}
           <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-end">
