@@ -67,7 +67,13 @@ export default function ReorderPlanning() {
 
   const allRows = data?.rows || [];
   const categories = useMemo(() => {
-    const set = new Set(allRows.map((r) => r.category).filter(Boolean));
+    // Always surface the full non-Hardware category set so empty buckets
+    // (e.g. Tools & Consumables before the first item is added) still show
+    // their chip — gives users a clue the bucket exists.
+    const set = new Set([
+      ...allRows.map((r) => r.category).filter(Boolean),
+      "Assembly", "Fasteners", "Packaging", "Tools & Consumables",
+    ]);
     return ["all", ...Array.from(set).sort()];
   }, [allRows]);
 
