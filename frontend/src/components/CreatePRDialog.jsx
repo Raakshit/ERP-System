@@ -30,6 +30,7 @@ export default function CreatePRDialog({ open, onOpenChange, prefillLines = [], 
   const [pickerOpen, setPickerOpen] = useState(false);
   const [compSearch, setCompSearch] = useState("");
   const [saving, setSaving] = useState(false);
+  const [autoSelectedSupplier, setAutoSelectedSupplier] = useState(false);
 
   // load suppliers + components once when opened
   useEffect(() => {
@@ -60,8 +61,43 @@ export default function CreatePRDialog({ open, onOpenChange, prefillLines = [], 
       rate: 0,
       scope: l.scope || "GLOBAL",
     })));
+    // If caller already passed a default supplier (e.g., Reorder Planning
+    // when all selected rows share one), flag it as auto-selected so the
+    // user clearly sees it can be overridden.
+    setAutoSelectedSupplier(Boolean(prefillSupplierId));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
+
+  // Once components are loaded, auto-detect default supplier from the
+  // prefilled lines (only if caller did not already pass one explicitly and
+  // user has not picked anything yet). When all selected components share the
+  // same preferred_supplier_id, we surface it as the default. The dropdown
+  // below stays active so the user can always override.
+  useEffect(() => {
+    if (!open) return;
+    if (supplierId) return;
+    if (prefillSupplierId) return;
+    if (components.length === 0) return;
+    if (lines.length === 0) return;
+    const map = {};
+    components.forEach((c) => { map[c.id] = c; });
+    const supIds = new Set(
+      lines
+        .map((l) => (map[l.component_id]?.preferred_supplier_id || "").trim())
+        .filter(Boolean)
+    );
+    if (supIds.size === 1) {
+      setSupplierId([...supIds][0]);
+      setAutoSelectedSupplier(true);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, components, lines, prefillSupplierId]);
+
+  // If the user manually changes the dropdown, drop the auto badge
+  const onSupplierChange = (val) => {
+    setSupplierId(val);
+    setAutoSelectedSupplier(false);
+  };
 
   const compById = useMemo(() => {
     const m = {};
@@ -149,14 +185,26 @@ export default function CreatePRDialog({ open, onOpenChange, prefillLines = [], 
 
         <div className="grid grid-cols-3 gap-3">
           <div>
-            <Label className="mono text-[10px] uppercase tracking-widest">Supplier *</Label>
+            <div className="flex items-center justify-between">
+              <Label className="mono text-[10px] uppercase tracking-widest">
+                {autoSelectedSupplier ? "Supplier (default — change to override)" : "Supplier *"}
+              </Label>
+              {autoSelectedSupplier && (
+                <span
+                  className="mono text-[9px] uppercase tracking-widest text-emerald-700 bg-emerald-50 border border-emerald-200 px-1.5 py-0.5"
+                  data-testid="create-pr-supplier-auto-badge"
+                >
+                  ★ Default
+                </span>
+              )}
+            </div>
             <select
               value={supplierId}
-              onChange={(e) => setSupplierId(e.target.value)}
-              className="mt-1 w-full h-10 border border-slate-300 px-2 text-sm bg-white rounded-none"
+              onChange={(e) => onSupplierChange(e.target.value)}
+              className={`mt-1 w-full h-10 border px-2 text-sm bg-white rounded-none ${autoSelectedSupplier ? "border-emerald-400" : "border-slate-300"}`}
               data-testid="create-pr-supplier"
             >
-              <option value="">— select —</option>
+              <option value="">— choose another supplier —</option>
               {suppliers.map((s) => (
                 <option key={s.id} value={s.id}>{s.code} · {s.name}</option>
               ))}

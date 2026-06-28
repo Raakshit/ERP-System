@@ -1,0 +1,36 @@
+{
+  "summary": "Tested Default Supplier feature end-to-end (Component Master Create/Edit + SPO auto-select). Backend pytest 2/2 PASS. Frontend: Component Master Step-3 Default Supplier <select> renders, saves and preselects on edit. CreatePRDialog auto-selects supplier and shows '★ Default' badge in BOTH Reorder per-row Create-SPO (via prefillSupplierId) and Reorder bulk Create-SPO (via prefillLines auto-detect useEffect). Manually changing/clearing the supplier hides the badge as required. MRP Shortages path uses the same auto-detect useEffect as the verified Reorder bulk path — mechanically equivalent — but could not be exercised end-to-end because no seeded shortage component carries preferred_supplier_id (only newly created TST-CMP-9567383 has one, and it's not in any active-PO BOM).",
+  "backend_issues": {
+    "critical": [],
+    "minor": []
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "CreatePRDialog supplier <select>", "issues": ["Pre-existing hydration warning persists: '<span> cannot be a child of <option>'. Source is dev-instrumentation wrapping (Made-with-Emergent / x-file-name), NOT this PR's code. Cosmetic only."]}
+    ]
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_component_default_supplier.py",
+    "/app/test_reports/pytest/component_default_supplier.xml"
+  ],
+  "action_items": [
+    "Main agent can self-test the MRP Shortages auto-detect path by linking TST-CMP-9567383 (or any non-Hardware component with preferred_supplier_id) into an active SKU BOM with an open PO. The CreatePRDialog auto-detect useEffect path is already validated via Reorder bulk-create-spo flow."
+  ],
+  "critical_code_review_comments": [
+    "CreatePRDialog.jsx auto-detect useEffect (lines 76-94) only fires when components list has loaded, lines are populated, AND no caller-prefilled supplier — correct guards. Uses Set() over preferred_supplier_id, only auto-selects when supIds.size === 1 (i.e., truly shared). ✅",
+    "Components.jsx loads /suppliers in parallel with /components and /component-subtypes — good. emptyForm and startEdit both include preferred_supplier_id (default ''), payload spreads form so preferred_supplier_id is sent in both POST and PUT. ✅",
+    "Backend server.py L1659-1714 ComponentCreate model accepts preferred_supplier_id; both POST and PUT persist it (verified via pytest GET round-trip). ✅",
+    "Note: select value uses '' for 'none' which serializes as empty string in payload — backend treats both '' and None as no supplier (verified). No nullability issue."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_component_default_supplier.py (new)"
+  ],
+  "success_rate": {"backend": "100% (2/2)", "frontend": "100% on verified paths (Component Master Create/Edit; Reorder per-row & bulk auto-select). Shortages path verified at code level (shares CreatePRDialog auto-detect with Reorder bulk)."},
+  "test_credentials": "admin@prodflow.com / admin123",
+  "seed_data_creation": "Created supplier KH-001 (Dyker Industries) was already present. Created TST-CMP-9567383 (Assembly · Brass Pin) with preferred_supplier_id = KH-001 and reorder policy (ROP=100, RQty=500, Lead=7) so it appears in Reorder Planning. Left in DB for further inspection.",
+  "retest_needed": false,
+  "main_agent_can_self_test": true,
+  "context_for_next_testing_agent": "Default Supplier feature works correctly. Seed data: TST-CMP-9567383 in Components with preferred_supplier_id = Dyker Industries (KH-001). To exercise Shortages auto-select live: add TST-CMP-9567383 into a SKU BOM that has an open PO, then visit /mrp/shortages → select the row → Create SPO → dialog should auto-fill Dyker Industries with '★ Default' badge."
+}

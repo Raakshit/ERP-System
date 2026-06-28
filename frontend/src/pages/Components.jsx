@@ -20,6 +20,7 @@ const emptyForm = {
   category: "Hardware", subtype: "",
   material: "", weight_kg: 0, length_mm: 0, width_mm: 0, height_mm: 0,
   attributes: {},
+  preferred_supplier_id: "",
 };
 
 export default function Components() {
@@ -27,6 +28,7 @@ export default function Components() {
   const canEdit = ["admin", "supervisor"].includes(user?.role);
   const [items, setItems] = useState([]);
   const [subtypes, setSubtypes] = useState([]);
+  const [suppliers, setSuppliers] = useState([]);
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState(null);
   const [form, setForm] = useState(emptyForm);
@@ -46,12 +48,14 @@ export default function Components() {
   const [applyComp, setApplyComp] = useState(null);
 
   const load = async () => {
-    const [c, s] = await Promise.all([
+    const [c, s, sup] = await Promise.all([
       api.get("/components"),
       api.get("/component-subtypes"),
+      api.get("/suppliers"),
     ]);
     setItems(c.data);
     setSubtypes(s.data);
+    setSuppliers(sup.data || []);
   };
   useEffect(() => { load(); }, []);
 
@@ -91,6 +95,7 @@ export default function Components() {
       width_mm: c.width_mm || 0,
       height_mm: c.height_mm || 0,
       attributes: c.attributes || {},
+      preferred_supplier_id: c.preferred_supplier_id || "",
     });
     setStep(3);
     setOpen(true);
@@ -113,6 +118,7 @@ export default function Components() {
         length_mm: parseFloat(form.length_mm) || 0,
         width_mm: parseFloat(form.width_mm) || 0,
         height_mm: parseFloat(form.height_mm) || 0,
+        preferred_supplier_id: form.preferred_supplier_id || "",
       };
       if (editing) {
         await api.put(`/components/${editing.id}`, payload);
@@ -547,6 +553,22 @@ export default function Components() {
                 <div className="col-span-2">
                   <Label className="mono text-[10px] uppercase tracking-widest">Height (mm)</Label>
                   <Input data-testid="comp-form-height" type="number" step="0.1" value={form.height_mm} onChange={(e) => setForm({ ...form, height_mm: e.target.value })} className="mt-1 rounded-none" />
+                </div>
+                {/* Default Supplier — auto-selected when creating SPOs from Shortages / Reorder Planning */}
+                <div className="col-span-2 border-t border-slate-200 pt-3 mt-1">
+                  <Label className="mono text-[10px] uppercase tracking-widest">Default Supplier</Label>
+                  <select
+                    data-testid="comp-form-default-supplier"
+                    value={form.preferred_supplier_id || ""}
+                    onChange={(e) => setForm({ ...form, preferred_supplier_id: e.target.value })}
+                    className="mt-1 w-full h-10 border border-slate-300 px-2 text-sm bg-white rounded-none"
+                  >
+                    <option value="">— none —</option>
+                    {suppliers.map((s) => (
+                      <option key={s.id} value={s.id}>{s.code} · {s.name}</option>
+                    ))}
+                  </select>
+                  <p className="text-[10px] text-slate-500 mt-1 mono">Auto-selected when creating SPOs from Shortages or Reorder Planning. Can always be overridden on the SPO dialog.</p>
                 </div>
                 {/* Subtype-specific extra attributes (Assembly / Fasteners / Packaging only) */}
                 {form.category !== "Hardware" && subtypeFields.length > 0 && (
