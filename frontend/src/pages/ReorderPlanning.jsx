@@ -276,7 +276,7 @@ export default function ReorderPlanning() {
                     />
                   </th>
                   <th className="px-3 py-3 min-w-[280px]">Component</th>
-                  <th className="px-3 py-3 text-right">Avg / Day</th>
+                  <th className="px-3 py-3 text-right">Avg / Month</th>
                   <th className="px-3 py-3 text-right">On Hand</th>
                   <th className="px-3 py-3 text-right">On Order</th>
                   <th className="px-3 py-3 text-right">Days Cover</th>
@@ -420,7 +420,7 @@ function ReorderRow({ r, open, onToggle, canEdit, onEdit, onCreateSPO, isSelecte
           <div className="text-[12px] text-slate-700 leading-snug">{r.component_name}</div>
           <div className="mono text-[9px] uppercase tracking-widest text-slate-400 mt-0.5">{r.category}{r.subtype ? ` · ${r.subtype}` : ""}</div>
         </td>
-        <td className="px-3 py-2.5 text-right mono tabular-nums text-slate-700">{r.avg_daily_use > 0 ? r.avg_daily_use.toFixed(2) : "—"}</td>
+        <td className="px-3 py-2.5 text-right mono tabular-nums text-slate-700">{r.avg_daily_use > 0 ? (r.avg_daily_use * 30).toFixed(0) : "—"}</td>
         <td className="px-3 py-2.5 text-right mono tabular-nums font-bold text-slate-900">{Math.round(r.on_hand).toLocaleString()}</td>
         <td className="px-3 py-2.5 text-right mono tabular-nums text-blue-700">{r.on_order > 0 ? Math.round(r.on_order).toLocaleString() : "—"}</td>
         <td className={`px-3 py-2.5 text-right mono tabular-nums ${coverColor}`}>
@@ -463,7 +463,7 @@ function ReorderRow({ r, open, onToggle, canEdit, onEdit, onCreateSPO, isSelecte
                 <div className="mono text-[10px] uppercase tracking-widest text-slate-500 mb-2">Consumption</div>
                 <div className="space-y-1 text-slate-700">
                   <div>Used in last <strong>{r.used_in_window}</strong> pcs in window</div>
-                  <div>Avg/day: <strong className="mono tabular-nums">{r.avg_daily_use.toFixed(3)}</strong></div>
+                  <div>Avg/month: <strong className="mono tabular-nums">{(r.avg_daily_use * 30).toFixed(1)}</strong></div>
                   <div>Days cover: <strong className="mono tabular-nums">{r.days_cover === null ? "—" : r.days_cover}</strong></div>
                   {r.stockout_date && <div>Projected stock-out: <strong className="text-red-700 mono tabular-nums">{r.stockout_date}</strong></div>}
                 </div>
