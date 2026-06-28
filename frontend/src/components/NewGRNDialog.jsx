@@ -97,6 +97,7 @@ export default function NewGRNDialog({ open, onOpenChange, onCreated, defaultSup
 
   const submit = async () => {
     if (!supplierId) { toast.error("Pick a supplier first"); return; }
+    if (!challanNo.trim()) { toast.error("Challan / DC # is required"); return; }
     const lines = Object.entries(qtyMap)
       .map(([k, v]) => {
         const [pr_id, line_id] = k.split("|");
@@ -133,8 +134,8 @@ export default function NewGRNDialog({ open, onOpenChange, onCreated, defaultSup
             </select>
           </div>
           <div className="col-span-3">
-            <Label className="mono text-[10px] uppercase tracking-widest">Challan / DC #</Label>
-            <Input value={challanNo} onChange={(e) => setChallanNo(e.target.value)} className="mt-1 rounded-none mono" placeholder="vendor DC#" data-testid="grn-challan" />
+            <Label className="mono text-[10px] uppercase tracking-widest">Challan / DC # *</Label>
+            <Input value={challanNo} onChange={(e) => setChallanNo(e.target.value)} className={`mt-1 rounded-none mono ${!challanNo.trim() ? "border-amber-300" : ""}`} placeholder="vendor DC# (required)" data-testid="grn-challan" />
           </div>
           <div className="col-span-3">
             <Label className="mono text-[10px] uppercase tracking-widest">Invoice #</Label>
@@ -232,7 +233,7 @@ export default function NewGRNDialog({ open, onOpenChange, onCreated, defaultSup
         )}
 
         <DialogFooter>
-          <Button onClick={submit} disabled={saving || totals.lines === 0} className="rounded-none bg-[#0052CC] hover:bg-[#0043A6] w-full h-11" data-testid="grn-submit">
+          <Button onClick={submit} disabled={saving || totals.lines === 0 || !challanNo.trim()} className="rounded-none bg-[#0052CC] hover:bg-[#0043A6] w-full h-11" data-testid="grn-submit">
             {saving ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : <PackageCheck className="h-4 w-4 mr-2" />}
             Create GRN
           </Button>
