@@ -5054,6 +5054,88 @@ async def mrp_shortages(_user=Depends(auth_dependency)):
             "affected_pos": sorted(d["affected_pos"], key=lambda x: x.get("delivery_date") or "zzzz"),
         })
 
+    # ============================================================
+    # Tools & Consumables — burn-rate-based "shortage" projection.
+    # T&C items are NEVER in a SKU BOM, so they have no PO-driven demand.
+    # Instead, project required = (avg_daily_burn × forward_window_days),
+    # using Stores-Issue events over the lookback window as the burn source.
+    # forward_window defaults to lead_time_days + 30 (≥ 30 always).
+    # ============================================================
+    TC_LOOKBACK_DAYS = 90
+    TC_FORWARD_BUFFER_DAYS = 30
+    tc_cutoff_dt = (datetime.now(timezone.utc) - timedelta(days=TC_LOOKBACK_DAYS)).date().isoformat()
+    tc_comps = await db.components.find({"category": "Tools & Consumables"}, {"_id": 0}).to_list(20000)
+    if tc_comps:
+        tc_cids = [c["id"] for c in tc_comps]
+        # Sum issued qty per component in window (issues stored as negative)
+        burn_by_cid: dict[str, float] = {}
+        async for d in db.inventory_adjustments.aggregate([
+            {"$match": {
+                "type": "issue",
+                "component_id": {"$in": tc_cids},
+                "created_at": {"$gte": f"{tc_cutoff_dt}T00:00:00"},
+            }},
+            {"$group": {"_id": "$component_id", "qty": {"$sum": "$qty"}}},
+        ]):
+            burn_by_cid[d["_id"]] = abs(d.get("qty", 0) or 0)
+
+        for comp in tc_comps:
+            cid = comp["id"]
+            consumed_window = burn_by_cid.get(cid, 0.0)
+            avg_daily_burn = consumed_window / TC_LOOKBACK_DAYS
+            monthly_burn = avg_daily_burn * 30.0
+            lt_days = int(comp.get("lead_time_days") or 0)
+            forward_days = max(TC_FORWARD_BUFFER_DAYS, lt_days + TC_FORWARD_BUFFER_DAYS)
+            required = avg_daily_burn * forward_days
+            safety_stock = float(comp.get("safety_stock") or 0)
+            required = max(required, safety_stock)
+
+            # On hand — same as non-HW: openings + GLOBAL adjustments − issues
+            opn_global = openings_by_key.get(("GLOBAL", cid), {})
+            opn_total = (opn_global.get("opening_machine") or 0) + (opn_global.get("opening_polish") or 0)
+            adj_total = sum(
+                q for (cc, kcid), q in (
+                    list(adj_machine_by_key.items())
+                    + list(adj_polish_by_key.items())
+                    + list(adj_main_by_key.items())
+                ) if cc == "GLOBAL" and kcid == cid
+            )
+            # Issues are stored as negative inventory_adjustments — already
+            # counted in adj_total. So on_hand = opening + adjustments.
+            on_hand = max(0.0, opn_total + adj_total)
+            on_order_qty = on_order_qty_by_cid.get(cid, 0.0)
+            shortage = max(0.0, required - on_hand - on_order_qty)
+            sup_id = comp.get("preferred_supplier_id") or ""
+            sup = sup_by_id.get(sup_id) if sup_id else None
+            rows.append({
+                "component_id": cid,
+                "component_code": comp["code"],
+                "component_name": comp["name"],
+                "category": comp.get("category", ""),
+                "subtype": comp.get("subtype", ""),
+                "scope": "GLOBAL",
+                "required": round(required, 2),
+                "on_hand": round(on_hand, 2),
+                "on_hand_detail": {
+                    "opening_seeded": opn_total,
+                    "adjustments": adj_total,
+                    "monthly_burn": round(monthly_burn, 2),
+                    "lookback_days": TC_LOOKBACK_DAYS,
+                    "forward_window_days": forward_days,
+                },
+                "shortage": round(shortage, 2),
+                "ok": shortage <= 0,
+                "earliest_required_by": "",
+                "preferred_supplier_id": sup_id,
+                "preferred_supplier_code": (sup or {}).get("code", ""),
+                "preferred_supplier_name": (sup or {}).get("name", ""),
+                "on_order_qty": round(on_order_qty, 2),
+                "on_order_pos": on_order_pos_by_cid.get(cid, []),
+                "affected_pos": [],
+                "demand_basis": "burn_rate",   # marker for the frontend to render this row differently
+                "monthly_burn": round(monthly_burn, 2),
+            })
+
     # Critical first (largest shortage), then by category, then code
     rows.sort(key=lambda r: (-r["shortage"], r["category"] or "", r["component_code"]))
     return {"rows": rows, "po_count": len(active_pos)}

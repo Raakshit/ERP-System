@@ -49,7 +49,12 @@ export default function MRPShortages() {
   const allRows = data?.rows || [];
 
   const categories = useMemo(() => {
-    const set = new Set(allRows.map((r) => r.category).filter(Boolean));
+    // Always include Tools & Consumables so users see the bucket even
+    // before adding any T&C component (their demand is burn-rate-driven).
+    const set = new Set([
+      ...allRows.map((r) => r.category).filter(Boolean),
+      "Tools & Consumables",
+    ]);
     return ["all", ...Array.from(set).sort()];
   }, [allRows]);
 
@@ -302,6 +307,7 @@ function ShortageRow({ r, isSelected, onToggleSelect }) {
   const [open, setOpen] = useState(false);
   const [onOrderOpen, setOnOrderOpen] = useState(false);
   const isShort = r.shortage > 0;
+  const isBurn = r.demand_basis === "burn_rate";
 
   // Group affected POs by client_code for the right-side chip cell
   const posByClient = (r.affected_pos || []).reduce((acc, p) => {
@@ -341,7 +347,14 @@ function ShortageRow({ r, isSelected, onToggleSelect }) {
             {r.scope === "GLOBAL" ? "Global" : r.scope}
           </span>
         </td>
-        <td className="px-3 py-2.5 text-right mono tabular-nums font-bold text-slate-900">{Math.round(r.required).toLocaleString()}</td>
+        <td className="px-3 py-2.5 text-right mono tabular-nums font-bold text-slate-900">
+          {Math.round(r.required).toLocaleString()}
+          {isBurn && (
+            <div className="mono text-[9px] uppercase tracking-widest text-violet-600 font-normal" title="Demand projected from monthly burn rate (Stores Issue history) over lead-time + 30 days">
+              burn × {((r.on_hand_detail?.forward_window_days || 30))}d
+            </div>
+          )}
+        </td>
         <td className="px-3 py-2.5 text-right mono tabular-nums">
           {isShort ? <span className="text-amber-700">{Math.round(r.on_hand).toLocaleString()}</span>
                    : <span className="text-emerald-700">{Math.round(r.on_hand).toLocaleString()}</span>}
@@ -367,24 +380,32 @@ function ShortageRow({ r, isSelected, onToggleSelect }) {
             <span className="text-slate-300">—</span>
           )}
         </td>
-        <td className="px-3 py-2.5 mono text-[11px] tabular-nums text-slate-700">{r.earliest_required_by || "—"}</td>
+        <td className="px-3 py-2.5 mono text-[11px] tabular-nums text-slate-700">{isBurn ? <span className="text-slate-400">n/a</span> : (r.earliest_required_by || "—")}</td>
         <td className="px-3 py-2.5 max-w-[320px]">
-          <div className="flex flex-col gap-1">
-            {clientGroups.slice(0, 4).map((g) => (
-              <div key={g.client_code} className="flex items-center gap-1.5 flex-wrap" data-testid={`mrp-affected-client-${r.component_code}-${g.client_code}`}>
-                <span className="mono text-[9px] uppercase tracking-widest px-1 py-0.5 bg-blue-100 text-blue-800 font-bold border border-blue-200">{g.client_code}</span>
-                {g.po_numbers.slice(0, 3).map((pn) => (
-                  <span key={pn} className="mono text-[10px] uppercase tracking-widest px-1.5 py-0.5 bg-slate-100 text-slate-700 border border-slate-200">{pn}</span>
-                ))}
-                {g.po_numbers.length > 3 && (
-                  <span className="mono text-[10px] text-slate-500">+{g.po_numbers.length - 3}</span>
-                )}
-              </div>
-            ))}
-            {clientGroups.length > 4 && (
-              <span className="mono text-[10px] text-slate-500">+{clientGroups.length - 4} more clients</span>
-            )}
-          </div>
+          {isBurn ? (
+            <div className="flex flex-wrap items-center gap-1.5" data-testid={`mrp-burn-row-${r.component_code}`}>
+              <span className="mono text-[9px] uppercase tracking-widest px-1.5 py-0.5 bg-violet-100 text-violet-800 font-bold border border-violet-200">Burn Rate</span>
+              <span className="mono text-[11px] tabular-nums font-bold text-slate-900">{Math.round(r.monthly_burn || 0).toLocaleString()} / mo</span>
+              <span className="mono text-[10px] text-slate-500">(last {r.on_hand_detail?.lookback_days || 90}d)</span>
+            </div>
+          ) : (
+            <div className="flex flex-col gap-1">
+              {clientGroups.slice(0, 4).map((g) => (
+                <div key={g.client_code} className="flex items-center gap-1.5 flex-wrap" data-testid={`mrp-affected-client-${r.component_code}-${g.client_code}`}>
+                  <span className="mono text-[9px] uppercase tracking-widest px-1 py-0.5 bg-blue-100 text-blue-800 font-bold border border-blue-200">{g.client_code}</span>
+                  {g.po_numbers.slice(0, 3).map((pn) => (
+                    <span key={pn} className="mono text-[10px] uppercase tracking-widest px-1.5 py-0.5 bg-slate-100 text-slate-700 border border-slate-200">{pn}</span>
+                  ))}
+                  {g.po_numbers.length > 3 && (
+                    <span className="mono text-[10px] text-slate-500">+{g.po_numbers.length - 3}</span>
+                  )}
+                </div>
+              ))}
+              {clientGroups.length > 4 && (
+                <span className="mono text-[10px] text-slate-500">+{clientGroups.length - 4} more clients</span>
+              )}
+            </div>
+          )}
         </td>
       </tr>
       {onOrderOpen && (
