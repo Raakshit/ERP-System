@@ -300,7 +300,19 @@ function KpiCard({ label, value, accent, icon: Icon, testid }) {
 
 function ShortageRow({ r, isSelected, onToggleSelect }) {
   const [open, setOpen] = useState(false);
+  const [onOrderOpen, setOnOrderOpen] = useState(false);
   const isShort = r.shortage > 0;
+
+  // Group affected POs by client_code for the right-side chip cell
+  const posByClient = (r.affected_pos || []).reduce((acc, p) => {
+    const k = p.client_code || "—";
+    if (!acc[k]) acc[k] = new Set();
+    acc[k].add(p.po_number);
+    return acc;
+  }, {});
+  const clientGroups = Object.entries(posByClient)
+    .map(([cc, set]) => ({ client_code: cc, po_numbers: [...set] }))
+    .sort((a, b) => a.client_code.localeCompare(b.client_code));
 
   return (
     <>
@@ -338,8 +350,7 @@ function ShortageRow({ r, isSelected, onToggleSelect }) {
           {r.on_order_qty > 0 ? (
             <button
               type="button"
-              onClick={() => setOpen((v) => !v)}
-              title={(r.on_order_pos || []).map((p) => `${p.pr_number || "—"} · ${p.supplier_name || ""} · ${Math.round(p.qty).toLocaleString()}`).join("\n")}
+              onClick={() => setOnOrderOpen((v) => !v)}
               className="font-bold text-orange-700 hover:underline cursor-pointer"
             >
               {Math.round(r.on_order_qty).toLocaleString()}
@@ -357,15 +368,58 @@ function ShortageRow({ r, isSelected, onToggleSelect }) {
             : <span className="text-emerald-700 mono text-xs uppercase tracking-widest">covered</span>}
         </td>
         <td className="px-3 py-2.5 mono text-[11px] tabular-nums text-slate-700">{r.earliest_required_by || "—"}</td>
-        <td className="px-3 py-2.5 max-w-[280px]">
-          <div className="flex flex-wrap gap-1">
-            {[...new Set(r.affected_pos.map((p) => p.po_number))].slice(0, 4).map((pn) => (
-              <span key={pn} className="mono text-[10px] uppercase tracking-widest px-1.5 py-0.5 bg-slate-100 text-slate-700 border border-slate-200">{pn}</span>
+        <td className="px-3 py-2.5 max-w-[320px]">
+          <div className="flex flex-col gap-1">
+            {clientGroups.slice(0, 4).map((g) => (
+              <div key={g.client_code} className="flex items-center gap-1.5 flex-wrap" data-testid={`mrp-affected-client-${r.component_code}-${g.client_code}`}>
+                <span className="mono text-[9px] uppercase tracking-widest px-1 py-0.5 bg-blue-100 text-blue-800 font-bold border border-blue-200">{g.client_code}</span>
+                {g.po_numbers.slice(0, 3).map((pn) => (
+                  <span key={pn} className="mono text-[10px] uppercase tracking-widest px-1.5 py-0.5 bg-slate-100 text-slate-700 border border-slate-200">{pn}</span>
+                ))}
+                {g.po_numbers.length > 3 && (
+                  <span className="mono text-[10px] text-slate-500">+{g.po_numbers.length - 3}</span>
+                )}
+              </div>
             ))}
-            {r.affected_pos.length > 4 && <span className="mono text-[10px] text-slate-500">+{r.affected_pos.length - 4} more</span>}
+            {clientGroups.length > 4 && (
+              <span className="mono text-[10px] text-slate-500">+{clientGroups.length - 4} more clients</span>
+            )}
           </div>
         </td>
       </tr>
+      {onOrderOpen && (
+        <tr className="border-b border-orange-100 bg-orange-50/30" data-testid={`mrp-on-order-detail-${r.component_code}`}>
+          <td></td>
+          <td></td>
+          <td colSpan={9} className="px-3 py-3">
+            <div className="border border-orange-200 bg-orange-50 p-3">
+              <div className="mono text-[10px] uppercase tracking-widest text-orange-700 font-bold mb-1.5 flex items-center gap-1.5">
+                <span className="inline-block w-2 h-2 bg-orange-500" /> Already on order ({Math.round(r.on_order_qty).toLocaleString()} pcs)
+              </div>
+              <table className="w-full text-xs">
+                <thead>
+                  <tr className="text-left text-orange-700 mono text-[10px] uppercase tracking-widest border-b border-orange-200">
+                    <th className="py-1 pr-3">SPO</th>
+                    <th className="py-1 pr-3">Supplier</th>
+                    <th className="py-1 pr-3">Status</th>
+                    <th className="py-1 pr-3 text-right">Remaining qty</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {(r.on_order_pos || []).map((p, i) => (
+                    <tr key={i} className="border-b border-orange-100">
+                      <td className="py-1 pr-3 mono font-bold text-orange-900">{p.pr_number || "—"}</td>
+                      <td className="py-1 pr-3 mono text-slate-700">{p.supplier_name || "—"}</td>
+                      <td className="py-1 pr-3 mono text-[10px] uppercase tracking-widest text-slate-600">{p.status || ""}</td>
+                      <td className="py-1 pr-3 text-right mono tabular-nums font-bold">{Math.round(p.qty).toLocaleString()}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </td>
+        </tr>
+      )}
       {open && (
         <tr className="border-b border-slate-100 bg-slate-50/50">
           <td></td>
@@ -381,33 +435,6 @@ function ShortageRow({ r, isSelected, onToggleSelect }) {
                     ))}
                   </tbody>
                 </table>
-                {(r.on_order_pos || []).length > 0 && (
-                  <div className="mt-4 border border-orange-200 bg-orange-50 p-2.5">
-                    <div className="mono text-[10px] uppercase tracking-widest text-orange-700 font-bold mb-1.5 flex items-center gap-1.5">
-                      <span className="inline-block w-2 h-2 bg-orange-500" /> Already on order ({Math.round(r.on_order_qty).toLocaleString()} pcs)
-                    </div>
-                    <table className="w-full text-xs">
-                      <thead>
-                        <tr className="text-left text-orange-700 mono text-[10px] uppercase tracking-widest border-b border-orange-200">
-                          <th className="py-1 pr-3">SPO</th>
-                          <th className="py-1 pr-3">Supplier</th>
-                          <th className="py-1 pr-3">Status</th>
-                          <th className="py-1 pr-3 text-right">Remaining qty</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {(r.on_order_pos || []).map((p, i) => (
-                          <tr key={i} className="border-b border-orange-100">
-                            <td className="py-1 pr-3 mono font-bold text-orange-900">{p.pr_number || "—"}</td>
-                            <td className="py-1 pr-3 mono text-slate-700">{p.supplier_name || "—"}</td>
-                            <td className="py-1 pr-3 mono text-[10px] uppercase tracking-widest text-slate-600">{p.status || ""}</td>
-                            <td className="py-1 pr-3 text-right mono tabular-nums font-bold">{Math.round(p.qty).toLocaleString()}</td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                )}
               </div>
               <div>
                 <div className="mono text-[10px] uppercase tracking-widest text-slate-500 mb-2">Affected PO line items ({r.affected_pos.length})</div>
