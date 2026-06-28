@@ -17,8 +17,8 @@ import NewGRNDialog from "@/components/NewGRNDialog";
 const STATUS_LABEL = {
   draft:    { label: "Draft",    cls: "bg-slate-200 text-slate-700" },
   sent:     { label: "Sent",     cls: "bg-blue-600 text-white" },
-  partial:  { label: "Partial",  cls: "bg-amber-500 text-white" },
-  received: { label: "Received", cls: "bg-emerald-600 text-white" },
+  partial:  { label: "Recd partial",  cls: "bg-amber-500 text-white" },
+  received: { label: "Recd full", cls: "bg-emerald-600 text-white" },
   closed:   { label: "Closed",   cls: "bg-slate-500 text-white" },
 };
 const STATUS_FILTERS = ["all", "draft", "sent", "partial", "received", "closed"];
