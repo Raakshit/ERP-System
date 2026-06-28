@@ -206,7 +206,20 @@ Build a full-stack production tracking app for a factory. After receiving a Purc
   - Each GRN printable via `printGrn()` helper opening base64-safe HTML in a new tab.
 - **Verified E2E via screenshots + curl**: SPO-2026-0001 (300 + 200 ordered) → SPO sent → GRN-2026-0001 (150+100 with CHN-101) → SPO becomes PARTIAL (250/500) → GRN-2026-0002 (100+50 with CHN-102) → both GRNs visible in row's GRN sub-table AND in Recent GRNs panel.
 
+## v10 Updates (2026-06-28) — Default Supplier on Component Master + SPO Auto-Select
+- **Component Master UI** (`/components`): New "Default Supplier" dropdown in the Create/Edit Component dialog (Step 3 of the wizard). Binds to existing `preferred_supplier_id` field on the component model. Loads suppliers in parallel with components & subtypes.
+- **CreatePRDialog** (used by both Shortages & Reorder Planning):
+  - When all selected lines share the same `preferred_supplier_id`, that supplier is auto-selected in the dialog dropdown the moment components finish loading.
+  - A green `★ Default` badge appears next to the supplier field (data-testid `create-pr-supplier-auto-badge`) with a border highlight, and the field label changes to "Supplier (default — change to override)" so the user knows it can still be changed.
+  - Manually changing the dropdown clears the badge.
+  - Works for: (a) Reorder Planning single-row Create SPO (existing `prefillSupplierId` path), (b) Reorder Planning bulk Create SPO, (c) Shortages bulk Create SPO (new auto-detect useEffect).
+- **Backend** untouched — `preferred_supplier_id` was already supported in `ComponentCreate` model (Phase 3).
+- **Verified E2E**: testing agent confirmed pytest 2/2 PASS for component CRUD round-trip + frontend flows for Component Master Create/Edit and Reorder Planning SPO auto-select with badge.
+
 ## Next Tasks
 - P0: AI Image Recognition Checker flow (Gemini 3 Flash vision via integration_playbook_expert_v2).
 - P1: MRP Phase 4 — Alerts & Live Inventory Dashboard.
 - P2: MRP Phase 5 — Batch/Lot Traceability.
+- P2: Restore Packing Items WIP view + Audit Trail on PO Detail page.
+- P2: Shipping forecast panel using carton weights.
+- Refactor: split `/app/backend/server.py` (>5400 lines) into route modules.
