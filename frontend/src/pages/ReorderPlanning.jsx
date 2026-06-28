@@ -232,7 +232,7 @@ export default function ReorderPlanning() {
                 <button key={c} onClick={() => setCategoryFilter(c)}
                   className={`px-3 py-1.5 mono text-[10px] uppercase tracking-widest ${categoryFilter === c ? "bg-slate-900 text-white font-bold" : "text-slate-600 hover:bg-slate-50"} ${c !== "all" ? "border-l border-slate-300" : ""}`}
                   data-testid={`reorder-cat-${c}`}>
-                  {c === "all" ? "All cats" : c}
+                  {c === "all" ? "All categories" : c}
                 </button>
               ))}
             </div>
