@@ -187,3 +187,26 @@ Build a full-stack production tracking app for a factory. After receiving a Purc
   - Two side-by-side rollups: Top Components Issued + By Person/Dept
   - "Print / PDF" button → register HTML in new tab
 - **Verified E2E**: created an issue (Carton 101 × 25 to Assembly Line 1 for ARK032-BASE) → toast → row visible in register with negative qty + rollups updated.
+
+## v9 Updates (2026-06-28) — GRN Layer on Supplier Purchase Orders
+- **New `grns` collection** with auto-numbered `GRN-YYYY-####` (atomic counter `grn_seq_{year}`).
+- **New shared helper `_build_grn()`**: validates against parent SPOs, mutates SPO line received_qty, generates inventory_adjustments stamped with `grn_id` + `grn_number`, auto-flips SPO status sent→partial→received.
+- **Endpoints**:
+  - `POST /api/grns` — multi-SPO GRN entry (all SPOs must share supplier). Body: `{challan_no, invoice_no, received_date, notes, lines:[{pr_id, line_id, qty_received}]}`. Returns full GRN doc with line breakdown.
+  - `GET /api/grns?supplier_id=&pr_id=&start=&end=` — list with filters
+  - `GET /api/grns/{id}` — single GRN
+  - `GET /api/grns/{id}/print` — vendor-style printable HTML (uses company settings for letterhead)
+  - `GET /api/purchase-requisitions/{id}/grns` — all GRNs against an SPO
+  - `POST /api/purchase-requisitions/{id}/receive` — legacy single-SPO receive, now creates a GRN internally + supports new `challan_no` field
+- **Frontend `/mrp/purchase-requisitions` redesign**:
+  - New top-level **"New GRN"** button (emerald) — opens `NewGRNDialog` (multi-SPO). Pick supplier → sees all OPEN SPOs (sent+partial) with all unfulfilled lines → enter qty on any/all → submit creates one GRN.
+  - New **"Recent GRNs"** toggle button on top — opens an inline panel showing last 50 GRNs across all SPOs with Supplier · SPO(s) · Challan · Invoice · Lines · Qty · Print.
+  - **Each SPO row's expanded view now has a Receipts · GRNs sub-table** — lists every challan for that SPO with date/challan#/invoice/lines/qty/received-by + Print link per GRN.
+  - **Per-SPO Receive dialog** updated with new **Challan / DC No.** field alongside existing Invoice No.
+  - Each GRN printable via `printGrn()` helper opening base64-safe HTML in a new tab.
+- **Verified E2E via screenshots + curl**: SPO-2026-0001 (300 + 200 ordered) → SPO sent → GRN-2026-0001 (150+100 with CHN-101) → SPO becomes PARTIAL (250/500) → GRN-2026-0002 (100+50 with CHN-102) → both GRNs visible in row's GRN sub-table AND in Recent GRNs panel.
+
+## Next Tasks
+- P0: AI Image Recognition Checker flow (Gemini 3 Flash vision via integration_playbook_expert_v2).
+- P1: MRP Phase 4 — Alerts & Live Inventory Dashboard.
+- P2: MRP Phase 5 — Batch/Lot Traceability.

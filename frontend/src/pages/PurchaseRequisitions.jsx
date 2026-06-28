@@ -8,10 +8,11 @@ import { Textarea } from "@/components/ui/textarea";
 import {
   Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter,
 } from "@/components/ui/dialog";
-import { FileText, Loader2, ChevronDown, ChevronRight, Send, PackageCheck, Trash2, XCircle, Search, Plus, Printer } from "lucide-react";
+import { FileText, Loader2, ChevronDown, ChevronRight, Send, PackageCheck, Trash2, XCircle, Search, Plus, Printer, FilePlus } from "lucide-react";
 import { toast } from "sonner";
 import { useAuth } from "@/context/AuthContext";
 import CreatePRDialog from "@/components/CreatePRDialog";
+import NewGRNDialog from "@/components/NewGRNDialog";
 
 const STATUS_LABEL = {
   draft:    { label: "Draft",    cls: "bg-slate-200 text-slate-700" },
@@ -44,9 +45,18 @@ export default function PurchaseRequisitions() {
   const [receivingPR, setReceivingPR] = useState(null);
   const [receiveLines, setReceiveLines] = useState({}); // line_id -> qty
   const [invoiceNo, setInvoiceNo] = useState("");
+  const [challanNo, setChallanNo] = useState("");
+
+  // GRNs cache by pr_id
+  const [grnsByPr, setGrnsByPr] = useState({});
 
   // Create dialog
   const [createOpen, setCreateOpen] = useState(false);
+  // New GRN dialog (multi-SPO)
+  const [grnDialogOpen, setGrnDialogOpen] = useState(false);
+  // Recent GRNs view
+  const [recentGrns, setRecentGrns] = useState([]);
+  const [showRecentGrns, setShowRecentGrns] = useState(false);
 
   const load = async () => {
     setLoading(true);
@@ -57,6 +67,10 @@ export default function PurchaseRequisitions() {
       ]);
       setPrs(pr.data);
       setSuppliers(s.data);
+      try {
+        const g = await api.get("/grns");
+        setRecentGrns(g.data);
+      } catch { /* non-fatal */ }
     } catch (e) {
       toast.error(e.response?.data?.detail || "Failed to load SPOs");
     } finally { setLoading(false); }
@@ -172,6 +186,7 @@ export default function PurchaseRequisitions() {
     });
     setReceiveLines(init);
     setInvoiceNo("");
+    setChallanNo("");
   };
 
   const submitReceive = async () => {
@@ -181,12 +196,39 @@ export default function PurchaseRequisitions() {
       .map(([line_id, q]) => ({ line_id, qty_received: Number(q) }));
     if (lines.length === 0) { toast.error("Enter at least one receipt qty"); return; }
     try {
-      await api.post(`/purchase-requisitions/${receivingPR.id}/receive`, { lines, invoice_no: invoiceNo });
-      toast.success("Receipt recorded · inventory updated");
+      const { data } = await api.post(`/purchase-requisitions/${receivingPR.id}/receive`, {
+        lines, invoice_no: invoiceNo, challan_no: challanNo,
+      });
+      toast.success(`${data.grn?.grn_number || "Receipt"} recorded · inventory updated`);
       setReceivingPR(null);
+      setGrnsByPr((prev) => ({ ...prev, [receivingPR.id]: undefined }));
       load();
     } catch (e) {
       toast.error(e.response?.data?.detail || "Receipt failed");
+    }
+  };
+
+  const loadGrnsFor = async (prId) => {
+    if (grnsByPr[prId]) return;
+    try {
+      const { data } = await api.get(`/purchase-requisitions/${prId}/grns`);
+      setGrnsByPr((prev) => ({ ...prev, [prId]: data }));
+    } catch (e) {
+      console.warn("GRN load failed", e);
+    }
+  };
+
+  const printGrn = async (grn) => {
+    try {
+      const base = api.defaults.baseURL || "";
+      const token = localStorage.getItem("pf_token") || "";
+      const url = `${base}/grns/${grn.id}/print`;
+      const res = await fetch(url, { credentials: "include", headers: token ? { Authorization: `Bearer ${token}` } : {} });
+      const html = await res.text();
+      const blob = new Blob([html], { type: "text/html" });
+      window.open(URL.createObjectURL(blob), "_blank", "noopener,noreferrer");
+    } catch (e) {
+      toast.error("Failed to open GRN print view");
     }
   };
 
@@ -206,6 +248,14 @@ export default function PurchaseRequisitions() {
           </div>
         </div>
         <div className="flex items-center gap-2">
+          {canEdit && (
+            <Button onClick={() => setGrnDialogOpen(true)} className="rounded-none bg-emerald-600 hover:bg-emerald-700" data-testid="prs-new-grn-btn">
+              <FilePlus className="h-4 w-4 mr-2" /> New GRN
+            </Button>
+          )}
+          <Button onClick={() => setShowRecentGrns((v) => !v)} variant="outline" className="rounded-none" data-testid="prs-recent-grns-btn">
+            <PackageCheck className="h-4 w-4 mr-2" /> {showRecentGrns ? "Hide" : "Recent"} GRNs ({recentGrns.length})
+          </Button>
           {canEdit && (
             <Button onClick={() => setCreateOpen(true)} className="rounded-none bg-[#0052CC] hover:bg-[#0043A6]" data-testid="prs-new-btn">
               <Plus className="h-4 w-4 mr-2" /> New SPO
@@ -319,13 +369,19 @@ export default function PurchaseRequisitions() {
                     key={pr.id}
                     pr={pr}
                     open={expanded === pr.id}
-                    onToggle={() => setExpanded(expanded === pr.id ? null : pr.id)}
+                    grns={grnsByPr[pr.id]}
+                    onToggle={() => {
+                      const next = expanded === pr.id ? null : pr.id;
+                      setExpanded(next);
+                      if (next) loadGrnsFor(pr.id);
+                    }}
                     canEdit={canEdit}
                     onSend={() => sendPR(pr)}
                     onReceive={() => openReceive(pr)}
                     onDelete={() => deletePR(pr)}
                     onClose={() => closePR(pr)}
                     onPrint={() => printPR(pr)}
+                    onPrintGrn={printGrn}
                   />
                 ))}
               </tbody>
@@ -347,9 +403,15 @@ export default function PurchaseRequisitions() {
               <div className="text-xs mono text-slate-600">
                 Supplier: <span className="font-bold text-slate-900">{receivingPR.supplier_name}</span>
               </div>
-              <div>
-                <Label className="mono text-[10px] uppercase tracking-widest">Invoice / Challan No.</Label>
-                <Input data-testid="pr-receive-invoice" value={invoiceNo} onChange={(e) => setInvoiceNo(e.target.value)} className="mt-1 rounded-none mono" placeholder="optional" />
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <Label className="mono text-[10px] uppercase tracking-widest">Challan / DC No.</Label>
+                  <Input data-testid="pr-receive-challan" value={challanNo} onChange={(e) => setChallanNo(e.target.value)} className="mt-1 rounded-none mono" placeholder="supplier's challan #" />
+                </div>
+                <div>
+                  <Label className="mono text-[10px] uppercase tracking-widest">Invoice No.</Label>
+                  <Input data-testid="pr-receive-invoice" value={invoiceNo} onChange={(e) => setInvoiceNo(e.target.value)} className="mt-1 rounded-none mono" placeholder="optional" />
+                </div>
               </div>
               <table className="w-full text-xs">
                 <thead className="bg-slate-50 border-b border-slate-200">
@@ -397,13 +459,69 @@ export default function PurchaseRequisitions() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+      {/* Recent GRNs panel */}
+      {showRecentGrns && (
+        <Card className="rounded-none border-slate-200" data-testid="recent-grns-panel">
+          <div className="px-4 py-3 border-b border-slate-200 bg-emerald-50 flex items-center justify-between">
+            <div className="mono text-[10px] uppercase tracking-widest text-emerald-900">Recent GRNs · across all SPOs</div>
+            <div className="mono text-[10px] text-emerald-700">{recentGrns.length} total</div>
+          </div>
+          {recentGrns.length === 0 ? (
+            <div className="p-6 text-center mono text-[11px] text-slate-400">No goods received yet.</div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs">
+                <thead className="bg-white border-b border-slate-200">
+                  <tr className="text-left mono text-[10px] uppercase tracking-widest text-slate-600">
+                    <th className="px-3 py-2">GRN #</th>
+                    <th className="px-3 py-2">Date</th>
+                    <th className="px-3 py-2">Supplier</th>
+                    <th className="px-3 py-2">SPO(s)</th>
+                    <th className="px-3 py-2">Challan #</th>
+                    <th className="px-3 py-2">Invoice #</th>
+                    <th className="px-3 py-2 text-right">Lines</th>
+                    <th className="px-3 py-2 text-right">Total qty</th>
+                    <th className="px-3 py-2">Received by</th>
+                    <th className="px-3 py-2 text-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {recentGrns.slice(0, 50).map((g) => (
+                    <tr key={g.id} className="border-b border-slate-100 hover:bg-slate-50/60" data-testid={`recent-grn-${g.grn_number}`}>
+                      <td className="px-3 py-2 mono font-bold text-emerald-700">{g.grn_number}</td>
+                      <td className="px-3 py-2 mono text-[11px] tabular-nums text-slate-600">{g.received_date || (g.created_at || "").slice(0,10)}</td>
+                      <td className="px-3 py-2">
+                        <div className="mono text-xs font-bold text-slate-900">{g.supplier_code}</div>
+                        <div className="text-[11px] text-slate-700">{g.supplier_name}</div>
+                      </td>
+                      <td className="px-3 py-2 mono text-[11px] text-slate-700">{(g.pr_numbers || []).join(" · ")}</td>
+                      <td className="px-3 py-2 mono text-[11px] text-slate-700">{g.challan_no || "—"}</td>
+                      <td className="px-3 py-2 mono text-[11px] text-slate-700">{g.invoice_no || "—"}</td>
+                      <td className="px-3 py-2 text-right mono tabular-nums">{(g.lines || []).length}</td>
+                      <td className="px-3 py-2 text-right mono tabular-nums font-bold">{Math.round(g.total_qty || 0).toLocaleString()}</td>
+                      <td className="px-3 py-2 text-[11px] text-slate-600">{g.created_by_name}</td>
+                      <td className="px-3 py-2 text-right">
+                        <button onClick={() => printGrn(g)} className="mono text-[10px] uppercase tracking-widest text-slate-500 hover:text-slate-900" data-testid={`recent-grn-print-${g.grn_number}`}>
+                          Print
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </Card>
+      )}
+
       {/* Create dialog */}
       <CreatePRDialog open={createOpen} onOpenChange={setCreateOpen} onCreated={load} />
+      <NewGRNDialog open={grnDialogOpen} onOpenChange={setGrnDialogOpen} onCreated={() => { setGrnsByPr({}); load(); }} />
     </div>
   );
 }
 
-function PRRow({ pr, open, onToggle, canEdit, onSend, onReceive, onDelete, onClose, onPrint }) {
+function PRRow({ pr, open, onToggle, canEdit, onSend, onReceive, onDelete, onClose, onPrint, grns, onPrintGrn }) {
   const st = STATUS_LABEL[pr.status] || { label: pr.status, cls: "bg-slate-200 text-slate-700" };
   const totalRecv = (pr.lines || []).reduce((s, l) => s + (l.received_qty || 0), 0);
   const totalOrd = (pr.lines || []).reduce((s, l) => s + (l.qty || 0), 0);
@@ -497,6 +615,55 @@ function PRRow({ pr, open, onToggle, canEdit, onSend, onReceive, onDelete, onClo
                 <span className="mono uppercase tracking-widest text-slate-500">Notes: </span>{pr.notes}
               </div>
             )}
+
+            {/* GRNs (Goods Receipt Notes) */}
+            <div className="mt-6">
+              <div className="flex items-center justify-between mb-2">
+                <div className="mono text-[10px] uppercase tracking-widest text-slate-500">
+                  Receipts · GRNs ({(grns || []).length})
+                </div>
+              </div>
+              {!grns ? (
+                <div className="mono text-[10px] text-slate-400 italic px-2 py-2">Loading…</div>
+              ) : grns.length === 0 ? (
+                <div className="mono text-[10px] text-slate-400 italic px-2 py-2">No goods received yet against this SPO.</div>
+              ) : (
+                <table className="w-full text-xs border-t border-slate-200">
+                  <thead>
+                    <tr className="text-left text-slate-500 mono text-[10px] uppercase tracking-widest border-b border-slate-200">
+                      <th className="py-1 pr-3">GRN #</th>
+                      <th className="py-1 pr-3">Date</th>
+                      <th className="py-1 pr-3">Challan #</th>
+                      <th className="py-1 pr-3">Invoice #</th>
+                      <th className="py-1 pr-3 text-right">Lines</th>
+                      <th className="py-1 pr-3 text-right">Total qty</th>
+                      <th className="py-1 pr-3">Received by</th>
+                      <th className="py-1 pr-3 text-right">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {grns.map((g) => (
+                      <tr key={g.id} className="border-b border-slate-100 hover:bg-white" data-testid={`grn-row-${g.grn_number}`}>
+                        <td className="py-1.5 pr-3 mono font-bold text-emerald-700">{g.grn_number}</td>
+                        <td className="py-1.5 pr-3 mono text-[11px] tabular-nums text-slate-600">{g.received_date || (g.created_at || "").slice(0,10)}</td>
+                        <td className="py-1.5 pr-3 mono text-[11px] text-slate-700">{g.challan_no || "—"}</td>
+                        <td className="py-1.5 pr-3 mono text-[11px] text-slate-700">{g.invoice_no || "—"}</td>
+                        <td className="py-1.5 pr-3 text-right mono tabular-nums text-slate-700">{(g.lines || []).filter((l) => l.pr_id === pr.id).length}</td>
+                        <td className="py-1.5 pr-3 text-right mono tabular-nums font-bold text-slate-900">
+                          {(g.lines || []).filter((l) => l.pr_id === pr.id).reduce((s, l) => s + (l.qty_received || 0), 0)}
+                        </td>
+                        <td className="py-1.5 pr-3 text-[11px] text-slate-600">{g.created_by_name || "—"}</td>
+                        <td className="py-1.5 pr-3 text-right">
+                          <button onClick={() => onPrintGrn(g)} className="mono text-[10px] uppercase tracking-widest text-slate-500 hover:text-slate-900" data-testid={`grn-print-${g.grn_number}`}>
+                            Print
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+            </div>
           </td>
         </tr>
       )}

@@ -859,14 +859,337 @@ class PRCreate(BaseModel):
 class PRReceiveLine(BaseModel):
     line_id: str
     qty_received: float
-    store: Optional[str] = None       # override store if needed
-    client_code: Optional[str] = None # override scope for HW (else use line.scope)
+    store: Optional[str] = None
+    client_code: Optional[str] = None
 
 
 class PRReceive(BaseModel):
     lines: List[PRReceiveLine]
     invoice_no: Optional[str] = ""
+    challan_no: Optional[str] = ""
     received_date: Optional[str] = None
+    notes: Optional[str] = ""
+
+
+# ── Multi-SPO GRN payload (preferred new path) ──────────────────
+class GRNLineIn(BaseModel):
+    pr_id: str
+    line_id: str
+    qty_received: float
+    store: Optional[str] = None
+    client_code: Optional[str] = None
+
+
+class GRNCreate(BaseModel):
+    challan_no: Optional[str] = ""
+    invoice_no: Optional[str] = ""
+    received_date: Optional[str] = None
+    notes: Optional[str] = ""
+    lines: List[GRNLineIn]
+
+
+async def _next_grn_number() -> str:
+    year = datetime.now(timezone.utc).strftime("%Y")
+    res = await db.counters.find_one_and_update(
+        {"_id": f"grn_seq_{year}"},
+        {"$inc": {"seq": 1}},
+        upsert=True,
+        return_document=True,
+    )
+    seq = (res or {}).get("seq", 1)
+    return f"GRN-{year}-{seq:04d}"
+
+
+async def _build_grn(payload_lines: list, challan_no: str, invoice_no: str,
+                     received_date: str, notes: str, user: dict) -> dict:
+    """Shared GRN materialiser used by both the new GRN endpoint and the legacy
+    per-SPO /receive endpoint. Validates against parent SPOs, mutates SPO line
+    received_qty / status, generates inventory_adjustments stamped with grn id."""
+    if not payload_lines:
+        raise HTTPException(status_code=400, detail="At least one line is required")
+
+    # Group by pr_id, load each SPO once
+    pr_ids = list({li["pr_id"] for li in payload_lines if li.get("pr_id")})
+    prs = await db.purchase_requisitions.find({"id": {"$in": pr_ids}}, {"_id": 0}).to_list(len(pr_ids))
+    if len(prs) != len(pr_ids):
+        raise HTTPException(status_code=404, detail="One or more SPOs not found")
+    pr_by_id = {p["id"]: p for p in prs}
+    for p in prs:
+        if p["status"] not in ("sent", "partial"):
+            raise HTTPException(status_code=400, detail=f"Cannot receive against {p['pr_number']} ({p['status']})")
+
+    # All SPOs must share supplier (one GRN, one supplier)
+    sup_ids = {p["supplier_id"] for p in prs}
+    if len(sup_ids) > 1:
+        raise HTTPException(status_code=400, detail="All selected SPOs must belong to the same supplier")
+    supplier_id = next(iter(sup_ids))
+    supplier = await db.suppliers.find_one({"id": supplier_id}, {"_id": 0}) or {}
+
+    recv_date = (received_date or now_iso()[:10])
+    grn_number = await _next_grn_number()
+    grn_id = new_id()
+    challan_no = (challan_no or "").strip()
+    invoice_no = (invoice_no or "").strip()
+
+    grn_lines: list[dict] = []
+    inventory_docs: list[dict] = []
+
+    for li in payload_lines:
+        pr = pr_by_id.get(li["pr_id"])
+        sp_line = next((ln for ln in pr["lines"] if ln["id"] == li["line_id"]), None)
+        if not sp_line:
+            raise HTTPException(status_code=400, detail=f"Line {li['line_id']} not found on {pr['pr_number']}")
+        qty = float(li.get("qty_received") or 0)
+        if qty <= 0:
+            continue
+        remaining = float(sp_line["qty"]) - float(sp_line.get("received_qty", 0) or 0)
+        if qty > remaining + 1e-6:
+            raise HTTPException(status_code=400, detail=f"Receipt exceeds remaining qty for {sp_line['component_code']} on {pr['pr_number']} (remaining {remaining})")
+
+        sp_line["received_qty"] = float(sp_line.get("received_qty", 0) or 0) + qty
+
+        cc = (li.get("client_code") or sp_line.get("scope") or "GLOBAL").strip() or "GLOBAL"
+        store = (li.get("store") or sp_line.get("store") or "main").strip().lower()
+        if store not in ("machine", "polish", "main"):
+            store = "main"
+
+        adj_id = new_id()
+        reason_bits = [f"GRN {grn_number}", f"SPO {pr['pr_number']}"]
+        if challan_no:
+            reason_bits.append(f"challan {challan_no}")
+        if invoice_no:
+            reason_bits.append(f"inv {invoice_no}")
+        inventory_docs.append({
+            "id": adj_id,
+            "client_code": cc,
+            "component_id": sp_line["component_id"],
+            "component_code": sp_line.get("component_code", ""),
+            "component_name": sp_line.get("component_name", ""),
+            "store": store,
+            "type": "receipt",
+            "qty": qty,
+            "reason": " · ".join(reason_bits),
+            "vendor_name": supplier.get("name", ""),
+            "invoice_no": invoice_no,
+            "challan_no": challan_no,
+            "effective_date": recv_date,
+            "created_at": now_iso(),
+            "created_by": user["id"],
+            "created_by_name": user["name"],
+            "pr_id": pr["id"],
+            "pr_number": pr["pr_number"],
+            "pr_line_id": sp_line["id"],
+            "grn_id": grn_id,
+            "grn_number": grn_number,
+        })
+
+        grn_lines.append({
+            "id": new_id(),
+            "pr_id": pr["id"],
+            "pr_number": pr["pr_number"],
+            "pr_line_id": sp_line["id"],
+            "component_id": sp_line["component_id"],
+            "component_code": sp_line.get("component_code", ""),
+            "component_name": sp_line.get("component_name", ""),
+            "category": sp_line.get("category", ""),
+            "subtype": sp_line.get("subtype", ""),
+            "qty_received": qty,
+            "store": store,
+            "scope": cc,
+            "rate": float(sp_line.get("rate") or 0),
+            "amount": qty * float(sp_line.get("rate") or 0),
+            "inventory_adjustment_id": adj_id,
+        })
+
+    if not grn_lines:
+        raise HTTPException(status_code=400, detail="No non-zero receipt qty provided")
+
+    # Persist GRN + adjustments + SPO updates
+    if inventory_docs:
+        await db.inventory_adjustments.insert_many(inventory_docs)
+
+    grn_doc = {
+        "id": grn_id,
+        "grn_number": grn_number,
+        "supplier_id": supplier_id,
+        "supplier_code": supplier.get("code", ""),
+        "supplier_name": supplier.get("name", ""),
+        "challan_no": challan_no,
+        "invoice_no": invoice_no,
+        "received_date": recv_date,
+        "notes": (notes or "").strip(),
+        "pr_ids": list({ln["pr_id"] for ln in grn_lines}),
+        "pr_numbers": sorted({ln["pr_number"] for ln in grn_lines}),
+        "lines": grn_lines,
+        "total_qty": round(sum(ln["qty_received"] for ln in grn_lines), 2),
+        "total_amount": round(sum(ln["amount"] for ln in grn_lines), 2),
+        "created_at": now_iso(),
+        "created_by": user["id"],
+        "created_by_name": user["name"],
+    }
+    await db.grns.insert_one(grn_doc)
+    grn_doc = strip_id(grn_doc)
+
+    # Update each parent SPO line + status
+    for pr in prs:
+        all_full = all(
+            float(li.get("received_qty", 0) or 0) >= float(li["qty"]) - 1e-6
+            for li in pr["lines"]
+        )
+        any_received = any(float(li.get("received_qty", 0) or 0) > 0 for li in pr["lines"])
+        new_status = "received" if all_full else ("partial" if any_received else pr["status"])
+        await db.purchase_requisitions.update_one(
+            {"id": pr["id"]},
+            {"$set": {
+                "lines": pr["lines"],
+                "status": new_status,
+                "last_received_at": now_iso(),
+            }},
+        )
+
+    return grn_doc
+
+
+@api.post("/purchase-requisitions/{pr_id}/receive")
+async def receive_pr(pr_id: str, payload: PRReceive, user=Depends(require_role("admin", "supervisor"))):
+    """Legacy single-SPO receive — now creates a GRN internally."""
+    if not payload.lines:
+        raise HTTPException(status_code=400, detail="At least one receipt line is required")
+    lines = [
+        {"pr_id": pr_id, "line_id": rcv.line_id, "qty_received": rcv.qty_received,
+         "store": rcv.store, "client_code": rcv.client_code}
+        for rcv in payload.lines
+    ]
+    grn = await _build_grn(
+        payload_lines=lines,
+        challan_no=payload.challan_no or "",
+        invoice_no=payload.invoice_no or "",
+        received_date=payload.received_date,
+        notes=payload.notes or "",
+        user=user,
+    )
+    return strip_id(await db.purchase_requisitions.find_one({"id": pr_id}, {"_id": 0})) | {"grn": grn}
+
+
+@api.post("/grns")
+async def create_grn(payload: GRNCreate, user=Depends(require_role("admin", "supervisor"))):
+    """Multi-SPO GRN — one challan covering lines from multiple SPOs (same supplier)."""
+    lines = [
+        {"pr_id": li.pr_id, "line_id": li.line_id, "qty_received": li.qty_received,
+         "store": li.store, "client_code": li.client_code}
+        for li in payload.lines
+    ]
+    grn = await _build_grn(
+        payload_lines=lines,
+        challan_no=payload.challan_no or "",
+        invoice_no=payload.invoice_no or "",
+        received_date=payload.received_date,
+        notes=payload.notes or "",
+        user=user,
+    )
+    return grn
+
+
+@api.get("/grns")
+async def list_grns(
+    supplier_id: Optional[str] = None,
+    pr_id: Optional[str] = None,
+    start: Optional[str] = None,
+    end: Optional[str] = None,
+    _user=Depends(auth_dependency),
+):
+    q: dict = {}
+    if supplier_id:
+        q["supplier_id"] = supplier_id
+    if pr_id:
+        q["pr_ids"] = pr_id
+    if start:
+        q.setdefault("created_at", {})["$gte"] = f"{start}T00:00:00"
+    if end:
+        q.setdefault("created_at", {})["$lte"] = f"{end}T23:59:59"
+    return await list_docs(db.grns, q, sort=[("created_at", -1)], limit=2000)
+
+
+@api.get("/grns/{grn_id}")
+async def get_grn(grn_id: str, _user=Depends(auth_dependency)):
+    doc = await db.grns.find_one({"id": grn_id}, {"_id": 0})
+    if not doc:
+        raise HTTPException(status_code=404, detail="GRN not found")
+    return doc
+
+
+@api.get("/purchase-requisitions/{pr_id}/grns")
+async def list_grns_for_pr(pr_id: str, _user=Depends(auth_dependency)):
+    return await list_docs(db.grns, {"pr_ids": pr_id}, sort=[("created_at", -1)], limit=500)
+
+
+@api.get("/grns/{grn_id}/print", response_class=HTMLResponse)
+async def print_grn(grn_id: str):
+    grn = await db.grns.find_one({"id": grn_id}, {"_id": 0})
+    if not grn:
+        raise HTTPException(status_code=404, detail="GRN not found")
+    company = await _load_company_settings()
+    rows_html = ""
+    for idx, li in enumerate(grn.get("lines", []), start=1):
+        cat = li.get("category", "")
+        if li.get("subtype"):
+            cat += f" · {li['subtype']}"
+        rows_html += f"""
+        <tr>
+          <td style="text-align:center">{idx}</td>
+          <td><div class="mono" style="font-weight:700">{li.get('component_code','')}</div><div style="font-size:11px;color:#475569">{li.get('component_name','')}</div></td>
+          <td class="mono" style="font-size:11px">{li.get('pr_number','')}</td>
+          <td class="mono" style="font-size:10px;color:#64748b;text-transform:uppercase;letter-spacing:0.12em">{cat}</td>
+          <td style="text-align:right" class="mono">{li.get('qty_received',0):g}</td>
+          <td style="text-align:right" class="mono">{li.get('rate',0):.2f}</td>
+          <td style="text-align:right" class="mono">₹ {li.get('amount',0):,.2f}</td>
+        </tr>"""
+    spo_chips = " · ".join(grn.get("pr_numbers") or [])
+    html = f"""<!DOCTYPE html><html><head><meta charset="utf-8"/><title>{grn['grn_number']} · {grn.get('supplier_name','')}</title>
+<style>
+*{{box-sizing:border-box;}} body{{font-family:ui-sans-serif,system-ui,-apple-system,Arial,sans-serif;color:#0f172a;margin:0;padding:28px;}}
+.mono{{font-family:ui-monospace,Consolas,monospace;}}
+header{{display:flex;justify-content:space-between;border-bottom:2px solid #0f172a;padding-bottom:12px;margin-bottom:20px;}}
+h1{{font-size:24px;margin:0;letter-spacing:-0.02em;}}
+.meta{{font-size:10px;color:#64748b;text-transform:uppercase;letter-spacing:0.16em;}}
+h2{{font-size:11px;text-transform:uppercase;letter-spacing:0.18em;color:#334155;margin:18px 0 8px;font-weight:700;}}
+.grid2{{display:grid;grid-template-columns:1fr 1fr;gap:24px;margin-bottom:18px;}}
+.box{{border:1px solid #e2e8f0;padding:12px 14px;}}
+.name{{font-size:15px;font-weight:700;}}
+table{{width:100%;border-collapse:collapse;font-size:12px;margin-top:8px;}}
+th,td{{border-bottom:1px solid #e2e8f0;padding:7px 9px;text-align:left;vertical-align:top;}}
+th{{font-size:10px;text-transform:uppercase;letter-spacing:0.14em;color:#475569;background:#f8fafc;}}
+tbody tr:nth-child(even) td{{background:#fafbfc;}}
+.totals{{margin-top:14px;display:flex;justify-content:flex-end;}}
+.totals table{{width:320px;}}
+.totals td{{border:none;padding:4px 0;font-size:12px;}}
+.totals .grand td{{border-top:2px solid #0f172a;padding-top:8px;font-size:14px;font-weight:700;}}
+.badge{{display:inline-block;padding:2px 8px;font-size:10px;text-transform:uppercase;letter-spacing:0.16em;font-weight:700;color:#fff;background:#059669;}}
+.btn{{background:#0f172a;color:#fff;padding:8px 14px;font-size:11px;letter-spacing:0.12em;text-transform:uppercase;border:none;cursor:pointer;}}
+.sig{{margin-top:28px;display:grid;grid-template-columns:1fr 1fr;gap:24px;}}
+.sig .line{{border-top:1px solid #0f172a;padding-top:6px;font-size:11px;color:#475569;text-transform:uppercase;letter-spacing:0.12em;}}
+@media print{{ .no-print{{display:none;}} body{{padding:12mm;}} }}
+</style></head><body>
+<header>
+  <div><div class="meta">Goods Receipt Note · against SPO {spo_chips}</div><h1>{grn['grn_number']}</h1>
+  <div class="mono" style="margin-top:4px;font-size:11px;color:#475569">Received {grn.get('received_date','')}</div></div>
+  <div style="text-align:right"><span class="badge">RECEIVED</span><button class="btn no-print" onclick="window.print()" style="margin-top:8px;display:block;margin-left:auto">Save as PDF</button></div>
+</header>
+<div class="grid2">
+  <div class="box"><h2>From (Supplier)</h2><div class="name">{grn.get('supplier_name','—')}</div><div class="mono" style="font-size:11px;color:#475569">{grn.get('supplier_code','')}</div>{f'<div style="font-size:11px;color:#475569;margin-top:4px"><strong>Challan:</strong> {grn.get("challan_no","")}</div>' if grn.get("challan_no") else ''}{f'<div style="font-size:11px;color:#475569"><strong>Invoice:</strong> {grn.get("invoice_no","")}</div>' if grn.get("invoice_no") else ''}</div>
+  <div class="box"><h2>To (Buyer)</h2><div class="name">{company.get('company_name','ProdFlow Factory Ops')}</div>{f'<div style="font-size:11px;color:#475569">{company.get("address","")}</div>' if company.get("address") else ''}{f'<div style="font-size:11px;color:#475569"><strong>GSTIN:</strong> {company.get("gst_number","")}</div>' if company.get("gst_number") else ''}</div>
+</div>
+<h2>Items Received</h2>
+<table><thead><tr><th style="width:36px;text-align:center">#</th><th>Component</th><th>SPO #</th><th>Category</th><th style="text-align:right">Qty</th><th style="text-align:right">Rate (₹)</th><th style="text-align:right">Amount (₹)</th></tr></thead><tbody>{rows_html}</tbody></table>
+<div class="totals"><table>
+<tr><td style="color:#475569">Total Pieces</td><td class="mono" style="text-align:right">{int(grn.get('total_qty',0)):,}</td></tr>
+<tr class="grand"><td>Grand Total</td><td class="mono" style="text-align:right">₹ {grn.get('total_amount',0):,.2f}</td></tr>
+</table></div>
+{f'<div style="margin-top:18px;padding:10px 12px;background:#f8fafc;border-left:3px solid #0f172a"><div class="mono" style="font-size:10px;text-transform:uppercase;letter-spacing:0.16em;color:#475569">Notes</div><div style="font-size:12px;margin-top:4px;white-space:pre-wrap">{grn.get("notes","")}</div></div>' if grn.get("notes") else ''}
+<div class="sig"><div class="line">Received by · {grn.get('created_by_name','')}</div><div class="line">Supplier signature</div></div>
+<p style="margin-top:24px;font-size:10px;color:#94a3b8" class="mono">Generated {now_iso()[:19]} UTC · ProdFlow GRN</p>
+</body></html>"""
+    return HTMLResponse(html)
 
 
 async def _next_pr_number() -> str:
@@ -1006,80 +1329,6 @@ async def send_pr(pr_id: str, _user=Depends(require_role("admin", "supervisor"))
         raise HTTPException(status_code=400, detail=f"PR is already {pr['status']}")
     await db.purchase_requisitions.update_one(
         {"id": pr_id}, {"$set": {"status": "sent", "sent_at": now_iso()}}
-    )
-    return strip_id(await db.purchase_requisitions.find_one({"id": pr_id}))
-
-
-@api.post("/purchase-requisitions/{pr_id}/receive")
-async def receive_pr(pr_id: str, payload: PRReceive, user=Depends(require_role("admin", "supervisor"))):
-    pr = await db.purchase_requisitions.find_one({"id": pr_id}, {"_id": 0})
-    if not pr:
-        raise HTTPException(status_code=404, detail="PR not found")
-    if pr["status"] not in ("sent", "partial"):
-        raise HTTPException(status_code=400, detail=f"Cannot receive against a {pr['status']} PR")
-    if not payload.lines:
-        raise HTTPException(status_code=400, detail="At least one receipt line is required")
-
-    line_by_id = {li["id"]: li for li in pr.get("lines", [])}
-    recv_date = (payload.received_date or now_iso()[:10])
-    inv_no = (payload.invoice_no or "").strip()
-
-    inventory_docs: list[dict] = []
-    for rcv in payload.lines:
-        line = line_by_id.get(rcv.line_id)
-        if not line:
-            raise HTTPException(status_code=400, detail=f"Unknown line_id: {rcv.line_id}")
-        if rcv.qty_received is None or rcv.qty_received <= 0:
-            continue  # skip zero/blank
-        remaining = float(line["qty"]) - float(line.get("received_qty", 0) or 0)
-        if rcv.qty_received > remaining + 1e-6:
-            raise HTTPException(status_code=400, detail=f"Receipt exceeds remaining qty for {line['component_code']} (remaining {remaining})")
-        line["received_qty"] = float(line.get("received_qty", 0) or 0) + float(rcv.qty_received)
-
-        # Build inventory_adjustment doc — store=main for non-HW; HW goes to selected store
-        cc = (rcv.client_code or line.get("scope") or "GLOBAL").strip() or "GLOBAL"
-        store = (rcv.store or line.get("store") or "main").strip().lower()
-        if store not in ("machine", "polish", "main"):
-            store = "main"
-        inventory_docs.append({
-            "id": new_id(),
-            "client_code": cc,
-            "component_id": line["component_id"],
-            "component_code": line.get("component_code", ""),
-            "component_name": line.get("component_name", ""),
-            "store": store,
-            "type": "receipt",
-            "qty": float(rcv.qty_received),
-            "reason": f"SPO {pr['pr_number']} · supplier {pr['supplier_code']}" + (f" · inv {inv_no}" if inv_no else ""),
-            "vendor_name": pr["supplier_name"],
-            "invoice_no": inv_no,
-            "effective_date": recv_date,
-            "created_at": now_iso(),
-            "created_by": user["id"],
-            "created_by_name": user["name"],
-            "pr_id": pr["id"],
-            "pr_number": pr["pr_number"],
-            "pr_line_id": line["id"],
-        })
-
-    if inventory_docs:
-        await db.inventory_adjustments.insert_many(inventory_docs)
-
-    # Recompute PR status
-    all_full = all(
-        float(li.get("received_qty", 0) or 0) >= float(li["qty"]) - 1e-6
-        for li in pr["lines"]
-    )
-    any_received = any(float(li.get("received_qty", 0) or 0) > 0 for li in pr["lines"])
-    new_status = "received" if all_full else ("partial" if any_received else pr["status"])
-
-    await db.purchase_requisitions.update_one(
-        {"id": pr_id},
-        {"$set": {
-            "lines": pr["lines"],
-            "status": new_status,
-            "last_received_at": now_iso(),
-        }},
     )
     return strip_id(await db.purchase_requisitions.find_one({"id": pr_id}))
 
