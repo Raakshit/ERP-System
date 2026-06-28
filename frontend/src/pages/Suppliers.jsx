@@ -29,6 +29,8 @@ export default function Suppliers() {
   const [form, setForm] = useState(empty);
   const [search, setSearch] = useState("");
   const [compSearch, setCompSearch] = useState("");
+  const [catFilter, setCatFilter] = useState("All"); // All | Assembly | Fasteners | Packaging
+  const [subFilter, setSubFilter] = useState("All"); // All | <subtype> | (no subtype)
 
   const load = async () => {
     setLoading(true);
@@ -57,7 +59,7 @@ export default function Suppliers() {
     );
   }, [suppliers, search]);
 
-  const startCreate = () => { setEditing(null); setForm(empty); setOpen(true); };
+  const startCreate = () => { setEditing(null); setForm(empty); setCatFilter("All"); setSubFilter("All"); setCompSearch(""); setOpen(true); };
   const startEdit = (s) => {
     setEditing(s);
     setForm({
@@ -70,6 +72,7 @@ export default function Suppliers() {
       components_supplied: s.components_supplied || [],
       notes: s.notes || "",
     });
+    setCatFilter("All"); setSubFilter("All"); setCompSearch("");
     setOpen(true);
   };
 
@@ -112,11 +115,40 @@ export default function Suppliers() {
 
   const filteredCompList = useMemo(() => {
     const q = compSearch.trim().toLowerCase();
-    if (!q) return components;
-    return components.filter((c) =>
-      `${c.code} ${c.name} ${c.subtype || ""}`.toLowerCase().includes(q)
-    );
-  }, [components, compSearch]);
+    return components.filter((c) => {
+      if (catFilter !== "All" && (c.category || "") !== catFilter) return false;
+      if (subFilter !== "All") {
+        const s = (c.subtype || "").trim();
+        if (subFilter === "(no subtype)") { if (s !== "") return false; }
+        else if (s !== subFilter) return false;
+      }
+      if (q && !`${c.code} ${c.name} ${c.subtype || ""}`.toLowerCase().includes(q)) return false;
+      return true;
+    });
+  }, [components, compSearch, catFilter, subFilter]);
+
+  // Subtype chips only when a specific category is selected
+  const subtypeOptions = useMemo(() => {
+    if (catFilter === "All") return [];
+    const inCat = components.filter((c) => (c.category || "") === catFilter);
+    const present = [...new Set(inCat.map((c) => (c.subtype || "").trim()))];
+    const named = present.filter(Boolean).sort();
+    const hasBlank = present.includes("");
+    return ["All", ...named, ...(hasBlank ? ["(no subtype)"] : [])];
+  }, [components, catFilter]);
+
+  // Reset subtype filter when category changes
+  useEffect(() => { setSubFilter("All"); }, [catFilter]);
+
+  // Per-category counts (for the chip badges)
+  const catCounts = useMemo(() => {
+    const m = { All: components.length };
+    components.forEach((c) => {
+      const k = c.category || "";
+      m[k] = (m[k] || 0) + 1;
+    });
+    return m;
+  }, [components]);
 
   return (
     <div data-testid="suppliers-page">
@@ -255,6 +287,56 @@ export default function Suppliers() {
                     <Search className="h-3.5 w-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400" />
                     <Input placeholder="Search components…" value={compSearch} onChange={(e) => setCompSearch(e.target.value)} className="rounded-none pl-8 h-8 text-xs" data-testid="supplier-comp-search" />
                   </div>
+                  {/* Category filter chips */}
+                  <div className="flex flex-wrap items-center gap-1.5 mt-2" data-testid="supplier-cat-filter-row">
+                    {["All", "Assembly", "Fasteners", "Packaging"].map((cat) => {
+                      const count = catCounts[cat] || 0;
+                      const active = catFilter === cat;
+                      return (
+                        <button
+                          key={cat}
+                          type="button"
+                          data-testid={`supplier-cat-filter-${cat.toLowerCase()}`}
+                          onClick={() => setCatFilter(cat)}
+                          className={`mono text-[10px] uppercase tracking-widest px-2 py-1 border transition-colors ${
+                            active
+                              ? "bg-[#0052CC] border-[#0052CC] text-white"
+                              : "bg-white border-slate-300 text-slate-700 hover:bg-slate-50"
+                          }`}
+                        >
+                          {cat} <span className="ml-1 tabular-nums opacity-75">{count}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                  {/* Subtype filter chips — appear when a specific category is selected */}
+                  {catFilter !== "All" && subtypeOptions.length > 1 && (
+                    <div className="flex flex-wrap items-center gap-1.5 mt-2 pl-2 border-l-2 border-l-[#0052CC]" data-testid="supplier-sub-filter-row">
+                      {subtypeOptions.map((sub) => {
+                        const count = sub === "All"
+                          ? components.filter((c) => (c.category || "") === catFilter).length
+                          : sub === "(no subtype)"
+                            ? components.filter((c) => (c.category || "") === catFilter && !c.subtype).length
+                            : components.filter((c) => (c.category || "") === catFilter && (c.subtype || "") === sub).length;
+                        const active = subFilter === sub;
+                        return (
+                          <button
+                            key={sub}
+                            type="button"
+                            data-testid={`supplier-sub-filter-${sub.replace(/\s+/g, "-").toLowerCase().replace(/[()]/g, "")}`}
+                            onClick={() => setSubFilter(sub)}
+                            className={`mono text-[10px] uppercase tracking-widest px-2 py-1 border transition-colors ${
+                              active
+                                ? "bg-slate-900 border-slate-900 text-white"
+                                : "bg-white border-slate-300 text-slate-600 hover:bg-slate-50"
+                            } ${sub === "(no subtype)" && !active ? "italic text-slate-500" : ""}`}
+                          >
+                            {sub} <span className="ml-1 tabular-nums opacity-75">{count}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
                 {form.components_supplied.length > 0 && (
                   <div className="px-2.5 py-2 border-b border-slate-200 bg-blue-50/40 flex flex-wrap gap-1">

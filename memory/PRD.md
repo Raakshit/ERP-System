@@ -216,6 +216,14 @@ Build a full-stack production tracking app for a factory. After receiving a Purc
 - **Backend** untouched — `preferred_supplier_id` was already supported in `ComponentCreate` model (Phase 3).
 - **Verified E2E**: testing agent confirmed pytest 2/2 PASS for component CRUD round-trip + frontend flows for Component Master Create/Edit and Reorder Planning SPO auto-select with badge.
 
+## v11 Updates (2026-06-28) — Supplier Master Components-Supplied Filters
+- **Supplier Edit/Create dialog** (`/mrp/suppliers` → edit pencil): the "Components Supplied" picker now has filter chips:
+  - **Category** row: `All · Assembly · Fasteners · Packaging` with live counts.
+  - **Subtype** row appears below when a specific category is selected — populated from actual subtypes present in that category (e.g., "Brass Pin", "Grub Screw") + a `(no subtype)` bucket if any exist.
+  - All filters compose with the existing text search; selected-component chips above the list remain unaffected.
+- Pure UI change, zero backend impact. data-testids: `supplier-cat-filter-{cat}`, `supplier-sub-filter-{sub}`.
+- Smoke-tested via screenshot: chips render, counts correct (All 38 / Assembly 3 / Fasteners 15 / Packaging 20), subtype chips appear conditionally.
+
 ## Next Tasks
 - P0: AI Image Recognition Checker flow (Gemini 3 Flash vision via integration_playbook_expert_v2).
 - P1: MRP Phase 4 — Alerts & Live Inventory Dashboard.
