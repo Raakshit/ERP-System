@@ -4193,10 +4193,18 @@ async def issue_register(
     end: Optional[str] = None,             # inclusive
     component_id: Optional[str] = None,
     issued_to: Optional[str] = None,
-    include_production: bool = True,
+    include_production: bool = False,
     _user=Depends(auth_dependency),
 ):
-    """Combined daily register: manual stores issues + SKU-driven consumption (Assembly + Packing)."""
+    """Daily register of manual stores issues.
+
+    NOTE: Production-driven consumption (Assembly + Packing entries) used to
+    be merged into this feed as informational "Prod" rows. As of the new
+    consumption model (Stores Issue is the only event that deducts non-Hardware
+    inventory), those rows are no longer surfaced by default — they would
+    only confuse the audit trail. The query param `include_production` is
+    kept for backwards-compat but defaults to OFF.
+    """
     today = now_iso()[:10]
     start = (start or today)[:10]
     end = (end or start)[:10]

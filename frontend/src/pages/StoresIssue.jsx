@@ -68,7 +68,7 @@ export default function StoresIssue() {
     try {
       const [c, r, cl, p, s, sh] = await Promise.all([
         api.get("/components"),
-        api.get(`/inventory/issue-register?start=${range.start}&end=${range.end}&include_production=true`),
+        api.get(`/inventory/issue-register?start=${range.start}&end=${range.end}`),
         api.get("/clients"),
         api.get("/pos"),
         api.get("/suppliers"),
