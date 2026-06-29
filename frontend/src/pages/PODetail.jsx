@@ -158,7 +158,6 @@ export default function PODetail() {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [entries, setEntries] = useState([]);
-  const [coverage, setCoverage] = useState({ rows: [], totals: null });
   const [tableVisibility, setTableVisibility] = useState({
     Hardware: true,
     Assembly: true,
@@ -199,14 +198,12 @@ export default function PODetail() {
   useEffect(() => {
     (async () => {
       try {
-        const [s, e, c] = await Promise.all([
+        const [s, e] = await Promise.all([
           api.get(`/pos/${poId}/status`),
           api.get(`/production-entries`, { params: { po_id: poId, limit: 50 } }),
-          api.get(`/po/${poId}/coverage`),
         ]);
         setData(s.data);
         setEntries(e.data);
-        setCoverage(c.data || { rows: [], totals: null });
       } finally {
         setLoading(false);
       }
@@ -385,69 +382,6 @@ export default function PODetail() {
                     Collapse all
                   </button>
                 </div>
-
-                {/* ============ Component Coverage panel (Required vs Issued from Stores) ============ */}
-                {coverage.rows && coverage.rows.length > 0 && (
-                  <div className="border border-slate-200 bg-white" data-testid="po-coverage-panel">
-                    <div className="px-4 py-2.5 bg-slate-50 border-b border-slate-200 flex items-center justify-between flex-wrap gap-2">
-                      <div className="mono text-[10px] uppercase tracking-widest text-slate-600 font-bold">
-                        Component Issue Coverage
-                        <span className="ml-2 normal-case tracking-normal text-slate-500">
-                          {coverage.totals?.covered_lines || 0} covered · {coverage.totals?.short_lines || 0} short · {coverage.totals?.pending_lines || 0} pending
-                          {coverage.totals?.off_bom_lines ? ` · ${coverage.totals.off_bom_lines} off-bom` : ""}
-                        </span>
-                      </div>
-                      <div className="mono text-[10px] uppercase tracking-widest text-slate-700 font-bold tabular-nums">
-                        ₹ — &nbsp;{Math.round(coverage.totals?.required || 0).toLocaleString()} required &middot; {Math.round(coverage.totals?.issued || 0).toLocaleString()} issued
-                      </div>
-                    </div>
-                    <div className="overflow-x-auto">
-                      <table className="w-full text-xs">
-                        <thead className="bg-slate-50 border-b border-slate-200">
-                          <tr className="text-left mono text-[10px] uppercase tracking-widest text-slate-600">
-                            <th className="px-3 py-2">Component</th>
-                            <th className="px-3 py-2">Cat</th>
-                            <th className="px-3 py-2 text-right">Required</th>
-                            <th className="px-3 py-2 text-right">Issued</th>
-                            <th className="px-3 py-2 text-right">Net</th>
-                            <th className="px-3 py-2 text-right">Cov%</th>
-                            <th className="px-3 py-2">Status</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {coverage.rows.map((r) => {
-                            const net = (r.required || 0) - (r.issued || 0);
-                            const cls = {
-                              pending: "bg-slate-100 text-slate-700 border-slate-300",
-                              short:   "bg-red-100 text-red-800 border-red-300 font-bold",
-                              covered: "bg-emerald-100 text-emerald-800 border-emerald-300 font-bold",
-                              over:    "bg-amber-100 text-amber-900 border-amber-300 font-bold",
-                              off_bom: "bg-violet-100 text-violet-800 border-violet-300",
-                            }[r.status] || "bg-slate-100 text-slate-700 border-slate-300";
-                            return (
-                              <tr key={r.component_id} className="border-b border-slate-100" data-testid={`po-cov-row-${r.component_code}`}>
-                                <td className="px-3 py-1.5">
-                                  <div className="mono font-bold text-slate-900">{r.component_code}</div>
-                                  <div className="text-[11px] text-slate-600">{r.component_name}</div>
-                                </td>
-                                <td className="px-3 py-1.5 mono text-[10px] uppercase tracking-widest text-slate-600">{r.category || "—"}</td>
-                                <td className="px-3 py-1.5 text-right mono tabular-nums font-bold">{Math.round(r.required || 0).toLocaleString()}</td>
-                                <td className="px-3 py-1.5 text-right mono tabular-nums">{Math.round(r.issued || 0).toLocaleString()}</td>
-                                <td className={`px-3 py-1.5 text-right mono tabular-nums font-bold ${net > 0 ? "text-red-700" : net < 0 ? "text-amber-700" : "text-emerald-700"}`}>{net > 0 ? net.toLocaleString() : net < 0 ? `+${Math.abs(net).toLocaleString()}` : "0"}</td>
-                                <td className="px-3 py-1.5 text-right mono tabular-nums">{r.coverage_pct}%</td>
-                                <td className="px-3 py-1.5">
-                                  <span className={`mono text-[9px] uppercase tracking-widest px-1.5 py-0.5 border ${cls}`}>
-                                    {r.status === "off_bom" ? "off bom" : r.status}
-                                  </span>
-                                </td>
-                              </tr>
-                            );
-                          })}
-                        </tbody>
-                      </table>
-                    </div>
-                  </div>
-                )}
 
                 {/* ============ Component breakdowns, in order: Hardware → Assembly → Fasteners → Packaging ============ */}
                 {[...BOM_CATEGORIES, "Uncategorized"].map((category) => {
