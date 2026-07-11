@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import api from "@/lib/api";
+import HandoffIncomingBar from "@/components/HandoffIncomingBar";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
@@ -97,6 +98,8 @@ export default function WIPFinishing() {
         </div>
         <WIPReportButton stage="finishing_check" accentClass="bg-rose-600 hover:bg-rose-700" />
       </div>
+
+      <HandoffIncomingBar stage="finishing_check" onChange={() => refresh(poId)} />
 
       {/* Pickers */}
       <Card className="rounded-none border-slate-200">

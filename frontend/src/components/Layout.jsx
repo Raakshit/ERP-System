@@ -1,5 +1,6 @@
-import { Link, NavLink, Outlet, useNavigate } from "react-router-dom";
-import { useState } from "react";
+import { Link, NavLink, Outlet, useNavigate, useLocation } from "react-router-dom";
+import { useState, useEffect } from "react";
+import api from "@/lib/api";
 import { useAuth } from "@/context/AuthContext";
 import {
   LayoutDashboard,
@@ -107,6 +108,34 @@ export default function Layout() {
     });
   };
 
+  // WIP handoff counts — { stage → count of pending-receipt items }
+  // Drives the small orange badge on each stage's sidebar entry so operators
+  // see an incoming queue at a glance.
+  const [handoffCounts, setHandoffCounts] = useState({});
+  const location = useLocation();
+  useEffect(() => {
+    let cancelled = false;
+    const fetchCounts = async () => {
+      try {
+        const { data } = await api.get("/production-entries/incoming-counts");
+        if (!cancelled) setHandoffCounts(data || {});
+      } catch {
+        /* silent */
+      }
+    };
+    fetchCounts();
+    const t = setInterval(fetchCounts, 20000);
+    return () => { cancelled = true; clearInterval(t); };
+  }, [location.pathname]);
+  const ROUTE_TO_STAGE = {
+    "/wip/machining": "machining_check",
+    "/wip/polishing": "polishing_check",
+    "/wip/finishing": "finishing_check",
+    "/wip/assembly": "assembly",
+    "/wip/final-checking": "final_checking",
+    "/wip/packing": "packing",
+  };
+
   return (
     <div className="flex h-screen bg-slate-50">
       {/* Sidebar */}
@@ -149,6 +178,8 @@ export default function Layout() {
                 )}
                 {!isCollapsed && sec.items.map((n) => {
                   const Icon = n.icon;
+                  const stageKey = ROUTE_TO_STAGE[n.to];
+                  const pendingCount = stageKey ? (handoffCounts[stageKey] || 0) : 0;
                   return (
                     <NavLink
                       key={n.to}
@@ -164,7 +195,16 @@ export default function Layout() {
                       }
                     >
                       <Icon className="h-4 w-4" strokeWidth={2} />
-                      {n.label}
+                      <span className="flex-1">{n.label}</span>
+                      {pendingCount > 0 && (
+                        <span
+                          className="mono text-[10px] font-bold tabular-nums px-1.5 py-0.5 bg-amber-500 text-white border border-amber-600 min-w-[22px] text-center"
+                          title={`${pendingCount} pending handoff${pendingCount === 1 ? "" : "s"}`}
+                          data-testid={`handoff-badge-${stageKey}`}
+                        >
+                          {pendingCount}
+                        </span>
+                      )}
                     </NavLink>
                   );
                 })}

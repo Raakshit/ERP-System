@@ -3243,6 +3243,11 @@ async def create_entry(payload: ProductionEntryCreate, user: dict = Depends(auth
         if not comp:
             raise HTTPException(status_code=404, detail="Component not found")
 
+    # Two-step handoff: every entry produced by stage N is "pending receipt"
+    # at stage N+1 until that stage physically verifies and accepts it. The
+    # very first stage (forging) has no upstream sender, so its entries are
+    # auto-accepted at creation time.
+    auto_accept = (payload.stage == PRODUCTION_STAGES[0])
     doc = {
         "id": new_id(),
         "po_id": payload.po_id,
@@ -3270,6 +3275,15 @@ async def create_entry(payload: ProductionEntryCreate, user: dict = Depends(auth
         "voided_by": None,
         "voided_by_name": None,
         "void_reason": None,
+        # Handoff tracking (see /production-entries/{id}/accept-handoff etc.)
+        "handoff_status": "accepted" if auto_accept else "pending_receipt",
+        "handoff_accepted_at": now_iso() if auto_accept else None,
+        "handoff_accepted_by_id": user["id"] if auto_accept else None,
+        "handoff_accepted_by_name": user["name"] if auto_accept else None,
+        "handoff_rejected_at": None,
+        "handoff_rejected_by_id": None,
+        "handoff_rejected_by_name": None,
+        "handoff_rejected_reason": None,
     }
     await db.production_entries.insert_one(doc)
 
@@ -3313,6 +3327,117 @@ async def void_entry(
 
 
 # ============================================================
+# Two-step handoff between production stages
+# ============================================================
+class HandoffRejectPayload(BaseModel):
+    reason: str
+
+
+def _next_stage(stage: str) -> Optional[str]:
+    try:
+        idx = PRODUCTION_STAGES.index(stage)
+        return PRODUCTION_STAGES[idx + 1] if idx + 1 < len(PRODUCTION_STAGES) else None
+    except ValueError:
+        return None
+
+
+@api.get("/production-entries/incoming")
+async def incoming_handoffs(
+    stage: str,
+    po_id: Optional[str] = None,
+    _user=Depends(auth_dependency),
+):
+    """Return the queue of entries pending receipt at `stage`. These are
+    entries produced by the previous stage that have not yet been accepted
+    (or rejected) by the current stage.
+    """
+    if stage not in PRODUCTION_STAGES:
+        raise HTTPException(status_code=400, detail="Invalid stage")
+    prev_idx = PRODUCTION_STAGES.index(stage) - 1
+    if prev_idx < 0:
+        return []  # first stage has no upstream sender
+    prev_stage = PRODUCTION_STAGES[prev_idx]
+    q = {
+        "stage": prev_stage,
+        "handoff_status": "pending_receipt",
+        "voided_at": None,
+    }
+    if po_id:
+        q["po_id"] = po_id
+    docs = await db.production_entries.find(q, {"_id": 0}).sort("created_at", 1).to_list(2000)
+    return docs
+
+
+@api.get("/production-entries/incoming-counts")
+async def incoming_counts(_user=Depends(auth_dependency)):
+    """Return the pending-receipt count per receiving-stage (for sidebar badges)."""
+    pipeline = [
+        {"$match": {"handoff_status": "pending_receipt", "voided_at": None}},
+        {"$group": {"_id": "$stage", "n": {"$sum": 1}}},
+    ]
+    by_producer = {d["_id"]: d["n"] async for d in db.production_entries.aggregate(pipeline)}
+    # Map producer_stage → receiver_stage
+    out = {}
+    for i, s in enumerate(PRODUCTION_STAGES):
+        if i == 0:
+            continue
+        out[s] = by_producer.get(PRODUCTION_STAGES[i - 1], 0)
+    return out
+
+
+@api.post("/production-entries/{entry_id}/accept-handoff")
+async def accept_handoff(entry_id: str, user: dict = Depends(auth_dependency)):
+    entry = await db.production_entries.find_one({"id": entry_id}, {"_id": 0})
+    if not entry:
+        raise HTTPException(status_code=404, detail="Entry not found")
+    if entry.get("voided_at"):
+        raise HTTPException(status_code=400, detail="Entry is voided")
+    if entry.get("handoff_status") == "accepted":
+        return strip_id(entry)
+    if entry.get("handoff_status") == "rejected":
+        raise HTTPException(status_code=400, detail="Entry was rejected — sender must resubmit")
+    patch = {
+        "handoff_status": "accepted",
+        "handoff_accepted_at": now_iso(),
+        "handoff_accepted_by_id": user["id"],
+        "handoff_accepted_by_name": user["name"],
+    }
+    await db.production_entries.update_one({"id": entry_id}, {"$set": patch})
+    entry.update(patch)
+    return strip_id(entry)
+
+
+@api.post("/production-entries/{entry_id}/reject-handoff")
+async def reject_handoff(entry_id: str, payload: HandoffRejectPayload, user: dict = Depends(auth_dependency)):
+    reason = (payload.reason or "").strip()
+    if not reason:
+        raise HTTPException(status_code=400, detail="Rejection reason is required")
+    entry = await db.production_entries.find_one({"id": entry_id}, {"_id": 0})
+    if not entry:
+        raise HTTPException(status_code=404, detail="Entry not found")
+    if entry.get("voided_at"):
+        raise HTTPException(status_code=400, detail="Entry is already voided")
+    if entry.get("handoff_status") == "accepted":
+        raise HTTPException(status_code=400, detail="Entry already accepted — void it instead")
+    now = now_iso()
+    patch = {
+        "handoff_status": "rejected",
+        "handoff_rejected_at": now,
+        "handoff_rejected_by_id": user["id"],
+        "handoff_rejected_by_name": user["name"],
+        "handoff_rejected_reason": reason,
+        # Also soft-void so it drops out of buffer / summary math
+        "voided_at": now,
+        "voided_by": user["id"],
+        "voided_by_name": user["name"],
+        "void_reason": f"Rejected at handoff: {reason}",
+    }
+    await db.production_entries.update_one({"id": entry_id}, {"$set": patch})
+    entry.update(patch)
+    return strip_id(entry)
+
+
+# ============================================================
 # WIP STORE (component-level buffer between stages)
 # ============================================================
 # Stage flow for hardware: forging_check → machining_check → polishing_check → finishing_check
@@ -3347,8 +3472,12 @@ async def wip_store(stage: str, _user=Depends(auth_dependency)):
     # Aggregate per-component across all POs. The current stage consumes BOTH
     # OK and NG (rejected) pieces — rejected components were drawn from the
     # upstream pool and then scrapped, so they reduce the available store too.
+    #
+    # HANDOFF: only entries whose handoff has been accepted by the receiving
+    # stage count toward the pool. Pending-receipt qty stays in a separate
+    # "Incoming" strip and does NOT show as available.
     pipeline_prev = [
-        {"$match": {"stage": prev_stage, "voided_at": None}},
+        {"$match": {"stage": prev_stage, "voided_at": None, "handoff_status": {"$in": ["accepted", None]}}},
         {"$group": {"_id": "$component_id", "qty": {"$sum": "$qty_accepted"}}},
     ]
     pipeline_curr = [

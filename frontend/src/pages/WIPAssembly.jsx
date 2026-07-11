@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import api from "@/lib/api";
+import HandoffIncomingBar from "@/components/HandoffIncomingBar";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
@@ -87,6 +88,8 @@ export default function WIPAssembly() {
         </div>
         <WIPReportButton stage="assembly" accentClass="bg-emerald-600 hover:bg-emerald-700" />
       </div>
+
+      <HandoffIncomingBar stage="assembly" onChange={() => refresh(poId)} />
 
       {/* Pickers */}
       <Card className="rounded-none border-slate-200">
