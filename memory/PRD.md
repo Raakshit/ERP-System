@@ -260,10 +260,22 @@ Build a full-stack production tracking app for a factory. After receiving a Purc
 - **Bulk Create SPO dialog**: For every line that already has open SPOs, displays an amber warning row directly under the line: `⚠ ALREADY ON ORDER: 5,310 PCS (SPO-2026-0007 · Dyker · 3,000 · …) — qty auto-reduced from 2,310; edit above to override.` The pre-filled qty is auto-set to `max(0, required − on_order_qty)` so already-covered lines start at zero. Same warning works for the Reorder Planning bulk path.
 - Net effect: user cannot accidentally double-order the same component — they see it on the table, in the expanded panel, and as a per-line warning inside the SPO creation dialog.
 
+## v16 Updates (2026-02-27) — WIP Handoff Inventory Leak FIXED
+- **Bug**: When a department created an OK production entry, the receiving dept could immediately record OK entries against those pieces *without first accepting the handoff*, breaking physical accountability.
+- **Root cause**: Multiple `$match` stages across the WIP aggregation pipelines counted `handoff_status: pending_receipt` entries toward the *next* dept's available buffer.
+- **Fix** (server.py): Every upstream "produced pool" pipeline now filters `"handoff_status": {"$in": ["accepted", None]}`. Confirmed at:
+  - `wip_store` (all 4 hardware stages, line 3549)
+  - `wip_assembly_summary` finished pool (line 3780)
+  - `wip_final_checking_summary` assembled pool (line 3887)
+  - `wip_packing_summary` checked pool (line 3967)
+  - `/pos/{id}/detail` finished_pool (line 3022)
+- Consumption-side aggregations intentionally include *all* current-stage entries — production physically consumes upstream stock the moment it happens, regardless of downstream handoff.
+- **Verified E2E via curl script**: forging → machining → polishing → finishing → assembly → final_checking → packing. At every hop, the receiving dept's `available` = 0 until they accept, then = accepted qty. Confirmed for both component-level (wip_store) and SKU-level (assembly/FC/packing summaries).
+
 ## Next Tasks
 - P0: AI Image Recognition Checker flow (Gemini 3 Flash vision via integration_playbook_expert_v2).
 - P1: MRP Phase 4 — Alerts & Live Inventory Dashboard.
 - P2: MRP Phase 5 — Batch/Lot Traceability.
 - P2: Restore Packing Items WIP view + Audit Trail on PO Detail page.
 - P2: Shipping forecast panel using carton weights.
-- Refactor: split `/app/backend/server.py` (>5400 lines) into route modules.
+- Refactor: split `/app/backend/server.py` (>5800 lines) into route modules.

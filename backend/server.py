@@ -3019,7 +3019,7 @@ async def po_status(po_id: str, _user=Depends(auth_dependency)):
     # with the entry pages. Pools are global per (component, finish).
     finished_pool: dict[tuple, float] = {}
     finishing_pipeline = [
-        {"$match": {"stage": "finishing_check", "voided_at": None}},
+        {"$match": {"stage": "finishing_check", "voided_at": None, "handoff_status": {"$in": ["accepted", None]}}},
         {"$group": {"_id": {"cid": "$component_id", "finish": "$finish"}, "qty": {"$sum": "$qty_accepted"}}},
     ]
     async for doc in db.production_entries.aggregate(finishing_pipeline):
@@ -3777,7 +3777,7 @@ async def wip_assembly_summary(po_id: str, _user=Depends(auth_dependency)):
     # ---- 1) Finished pool per (component_id, finish) across ALL POs ----
     finished_pool: dict[tuple, float] = {}
     finishing_pipeline = [
-        {"$match": {"stage": "finishing_check", "voided_at": None}},
+        {"$match": {"stage": "finishing_check", "voided_at": None, "handoff_status": {"$in": ["accepted", None]}}},
         {"$group": {
             "_id": {"cid": "$component_id", "finish": "$finish"},
             "qty": {"$sum": "$qty_accepted"},
@@ -3884,7 +3884,7 @@ async def wip_final_checking_summary(po_id: str, _user=Depends(auth_dependency))
     # Per-SKU global pool (assembled OK − final_checked OK − final_checked NG) across all POs.
     # NG at final checking also consumed assembled units so it must reduce the store too.
     assembled_pipeline = [
-        {"$match": {"stage": "assembly", "voided_at": None}},
+        {"$match": {"stage": "assembly", "voided_at": None, "handoff_status": {"$in": ["accepted", None]}}},
         {"$group": {"_id": "$sku_id", "qty": {"$sum": "$qty_accepted"}}},
     ]
     checked_pipeline = [
@@ -3964,7 +3964,7 @@ async def wip_packing_summary(po_id: str, _user=Depends(auth_dependency)):
         return "", 0
 
     checked_pipeline = [
-        {"$match": {"stage": "final_checking", "voided_at": None}},
+        {"$match": {"stage": "final_checking", "voided_at": None, "handoff_status": {"$in": ["accepted", None]}}},
         {"$group": {"_id": "$sku_id", "qty": {"$sum": "$qty_accepted"}}},
     ]
     packed_pipeline = [
