@@ -231,7 +231,7 @@ function MachiningRow({ row, store, poId, onRecorded }) {
   const totalChecked = pendingOk + pendingNg;
   // OK qty consumes from the machining store; reject does NOT (assumes scrap of already-machined feed).
   // Operator can over-produce relative to PO — store carries it forward to Polishing.
-  const overdraw = pendingOk > available;
+  const overdraw = (pendingOk + pendingNg) > available;
 
   const submit = async () => {
     if (totalChecked <= 0) {

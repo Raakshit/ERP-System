@@ -207,7 +207,7 @@ function FinalCheckingRow({ row, poId, onRecorded }) {
   const pendingOk = parseFloat(ok) || 0;
   const pendingNg = parseFloat(ng) || 0;
   const totalChecked = pendingOk + pendingNg;
-  const overdraw = pendingOk > row.available_from_assembly;
+  const overdraw = (pendingOk + pendingNg) > row.available_from_assembly;
   const remaining = Math.max(0, row.po_qty - row.checked_ok);
 
   const submit = async () => {

@@ -213,7 +213,7 @@ function AssemblyRow({ row, poId, onRecorded }) {
   const pendingOk = parseFloat(ok) || 0;
   const pendingNg = parseFloat(ng) || 0;
   const totalChecked = pendingOk + pendingNg;
-  const overdraw = pendingOk > row.max_assemblable_now;
+  const overdraw = (pendingOk + pendingNg) > row.max_assemblable_now;
   const remaining = Math.max(0, row.po_qty - row.assembled_ok);
 
   const submit = async () => {

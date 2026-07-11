@@ -220,7 +220,7 @@ function PolishingRow({ row, store, poId, onRecorded }) {
   const pendingOk = parseFloat(ok) || 0;
   const pendingNg = parseFloat(ng) || 0;
   const totalChecked = pendingOk + pendingNg;
-  const overdraw = pendingOk > available;
+  const overdraw = (pendingOk + pendingNg) > available;
 
   const submit = async () => {
     if (totalChecked <= 0) {

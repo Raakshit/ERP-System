@@ -286,8 +286,11 @@ function FinishRow({ comp, row, storeAvailable, poId, onRecorded }) {
   const pendingOk = parseFloat(ok) || 0;
   const pendingNg = parseFloat(ng) || 0;
   const totalChecked = pendingOk + pendingNg;
-  // Block over-draw against the global component-level Finishing Store
-  const overdraw = pendingOk > storeAvailable;
+  // Block over-draw against the global component-level Finishing Store.
+  // Rejections physically consume material too (scrapped pieces were still
+  // drawn from the polished pool), so we validate OK+REJECT against the
+  // available store — not just OK.
+  const overdraw = totalChecked > storeAvailable;
   const remaining = Math.max(0, row.required - row.accepted);
 
   const submit = async () => {
@@ -296,7 +299,7 @@ function FinishRow({ comp, row, storeAvailable, poId, onRecorded }) {
       return;
     }
     if (overdraw) {
-      toast.error(`Insufficient Finishing Store · only ${storeAvailable.toLocaleString()} of ${comp.component_code} polished and ready`);
+      toast.error(`Insufficient Finishing Store · only ${storeAvailable.toLocaleString()} of ${comp.component_code} polished and ready (you entered ${pendingOk} OK + ${pendingNg} reject = ${totalChecked})`);
       return;
     }
     setSubmitting(true);

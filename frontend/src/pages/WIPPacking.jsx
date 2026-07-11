@@ -212,7 +212,7 @@ function PackingRow({ row, poId, onRecorded }) {
   const pendingOk = parseFloat(ok) || 0;
   const pendingNg = parseFloat(ng) || 0;
   const totalChecked = pendingOk + pendingNg;
-  const overdraw = pendingOk > row.available_from_final_check;
+  const overdraw = (pendingOk + pendingNg) > row.available_from_final_check;
   const remaining = Math.max(0, row.po_qty - row.packed_ok);
 
   const submit = async () => {
