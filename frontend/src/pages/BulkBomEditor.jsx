@@ -131,6 +131,7 @@ export default function BulkBomEditor() {
     const n = new Set(p); if (n.has(id)) n.delete(id); else n.add(id); return n;
   });
   const selectAllVisible = () => setSelectedIds(new Set(filtered.map((s) => s.id)));
+  const selectAllSkus = () => setSelectedIds(new Set(skus.map((s) => s.id)));
   const clearAll = () => setSelectedIds(new Set());
 
   // Build comp metadata for the grid columns
@@ -253,6 +254,7 @@ export default function BulkBomEditor() {
             </div>
           </div>
           <div className="flex items-center gap-2 flex-wrap">
+            <button onClick={selectAllSkus} className="mono text-[10px] uppercase tracking-widest text-blue-700 font-bold hover:underline" data-testid="bbe-sku-select-all-total">Select all ({skus.length})</button>
             <button onClick={selectAllVisible} className="mono text-[10px] uppercase tracking-widest text-blue-700 hover:underline" data-testid="bbe-sku-select-all">Select all visible</button>
             <button onClick={clearAll} className="mono text-[10px] uppercase tracking-widest text-slate-500 hover:underline" data-testid="bbe-sku-clear">Clear</button>
           </div>
