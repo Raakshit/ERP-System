@@ -3243,11 +3243,10 @@ async def create_entry(payload: ProductionEntryCreate, user: dict = Depends(auth
         if not comp:
             raise HTTPException(status_code=404, detail="Component not found")
 
-    # Two-step handoff: every entry produced by stage N is "pending receipt"
-    # at stage N+1 until that stage physically verifies and accepts it. The
-    # very first stage (forging) has no upstream sender, so its entries are
-    # auto-accepted at creation time.
-    auto_accept = (payload.stage == PRODUCTION_STAGES[0])
+    # Two-step handoff: every entry produced by any stage (INCLUDING the
+    # first stage, forging_check) starts as "pending_receipt" and must be
+    # explicitly accepted by the next stage before its qty enters that
+    # stage's WIP buffer.
     doc = {
         "id": new_id(),
         "po_id": payload.po_id,
@@ -3276,10 +3275,10 @@ async def create_entry(payload: ProductionEntryCreate, user: dict = Depends(auth
         "voided_by_name": None,
         "void_reason": None,
         # Handoff tracking (see /production-entries/{id}/accept-handoff etc.)
-        "handoff_status": "accepted" if auto_accept else "pending_receipt",
-        "handoff_accepted_at": now_iso() if auto_accept else None,
-        "handoff_accepted_by_id": user["id"] if auto_accept else None,
-        "handoff_accepted_by_name": user["name"] if auto_accept else None,
+        "handoff_status": "pending_receipt",
+        "handoff_accepted_at": None,
+        "handoff_accepted_by_id": None,
+        "handoff_accepted_by_name": None,
         "handoff_rejected_at": None,
         "handoff_rejected_by_id": None,
         "handoff_rejected_by_name": None,
