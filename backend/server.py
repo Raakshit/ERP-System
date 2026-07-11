@@ -3252,10 +3252,13 @@ async def create_entry(payload: ProductionEntryCreate, user: dict = Depends(auth
         if not comp:
             raise HTTPException(status_code=404, detail="Component not found")
 
-    # Two-step handoff: every entry produced by any stage (INCLUDING the
-    # first stage, forging_check) starts as "pending_receipt" and must be
-    # explicitly accepted by the next stage before its qty enters that
-    # stage's WIP buffer.
+    # Two-step handoff: entries that ship OK qty to the next stage start as
+    # "pending_receipt" and must be explicitly accepted downstream. Entries
+    # with zero OK qty (i.e., all-reject) have nothing to hand over, so we
+    # skip the handoff step and mark them "accepted" at creation — this keeps
+    # the next dept's Incoming queue focused on actionable items.
+    ok_qty = float(payload.qty_accepted or 0)
+    auto_accept = ok_qty <= 0
     doc = {
         "id": new_id(),
         "po_id": payload.po_id,
@@ -3284,10 +3287,10 @@ async def create_entry(payload: ProductionEntryCreate, user: dict = Depends(auth
         "voided_by_name": None,
         "void_reason": None,
         # Handoff tracking (see /production-entries/{id}/accept-handoff etc.)
-        "handoff_status": "pending_receipt",
-        "handoff_accepted_at": None,
-        "handoff_accepted_by_id": None,
-        "handoff_accepted_by_name": None,
+        "handoff_status": "accepted" if auto_accept else "pending_receipt",
+        "handoff_accepted_at": now_iso() if auto_accept else None,
+        "handoff_accepted_by_id": user["id"] if auto_accept else None,
+        "handoff_accepted_by_name": (user["name"] + " (auto: 0 OK)") if auto_accept else None,
         "handoff_rejected_at": None,
         "handoff_rejected_by_id": None,
         "handoff_rejected_by_name": None,
@@ -3369,6 +3372,7 @@ async def incoming_handoffs(
         "stage": prev_stage,
         "handoff_status": "pending_receipt",
         "voided_at": None,
+        "qty_accepted": {"$gt": 0},
     }
     if po_id:
         q["po_id"] = po_id
@@ -3380,7 +3384,7 @@ async def incoming_handoffs(
 async def incoming_counts(_user=Depends(auth_dependency)):
     """Return the pending-receipt count per receiving-stage (for sidebar badges)."""
     pipeline = [
-        {"$match": {"handoff_status": "pending_receipt", "voided_at": None}},
+        {"$match": {"handoff_status": "pending_receipt", "voided_at": None, "qty_accepted": {"$gt": 0}}},
         {"$group": {"_id": "$stage", "n": {"$sum": 1}}},
     ]
     by_producer = {d["_id"]: d["n"] async for d in db.production_entries.aggregate(pipeline)}
