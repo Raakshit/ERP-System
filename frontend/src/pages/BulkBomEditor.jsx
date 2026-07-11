@@ -10,7 +10,7 @@ import {
 } from "@/components/ui/dialog";
 import {
   Table2, Search, Loader2, Save, Plus, X, ArrowDownToLine,
-  AlertTriangle, CheckCircle2,
+  AlertTriangle, CheckCircle2, ChevronDown, ChevronRight,
 } from "lucide-react";
 import { toast } from "sonner";
 
@@ -147,6 +147,7 @@ export default function BulkBomEditor() {
     [templates, category]
   );
   const [applyingTplId, setApplyingTplId] = useState(null);
+  const [expandedTplId, setExpandedTplId] = useState(null);
   const applyTemplate = async (tpl, mode) => {
     if (selectedSkuList.length === 0) { toast.error("Select at least one SKU first (Step 1)"); return; }
     if (!window.confirm(`Apply template "${tpl.name}" (${tpl.items?.length || 0} items) to ${selectedSkuList.length} SKU${selectedSkuList.length === 1 ? "" : "s"} in ${mode.toUpperCase()} mode?`)) return;
@@ -369,15 +370,51 @@ export default function BulkBomEditor() {
             {templatesForCategory.map((tpl) => {
               const isApplying = applyingTplId === tpl.id;
               const canApply = selectedSkuList.length > 0;
+              const isExpanded = expandedTplId === tpl.id;
               return (
                 <div key={tpl.id} className="border border-slate-200 bg-white p-3 flex flex-col gap-2" data-testid={`bbe-tpl-${tpl.name.replace(/\s+/g, "-")}`}>
                   <div>
                     <div className="mono font-bold text-slate-900 text-sm truncate">{tpl.name}</div>
                     {tpl.description && <div className="text-[11px] text-slate-600 mt-0.5 line-clamp-2">{tpl.description}</div>}
-                    <div className="mono text-[10px] uppercase tracking-widest text-slate-500 mt-1">
-                      {(tpl.items || []).length} item{(tpl.items || []).length === 1 ? "" : "s"}
-                    </div>
+                    <button
+                      onClick={() => setExpandedTplId(isExpanded ? null : tpl.id)}
+                      className="mt-1 mono text-[10px] uppercase tracking-widest text-slate-500 hover:text-blue-700 inline-flex items-center gap-1"
+                      data-testid={`bbe-tpl-details-${tpl.name.replace(/\s+/g, "-")}`}
+                    >
+                      {isExpanded ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
+                      {(tpl.items || []).length} item{(tpl.items || []).length === 1 ? "" : "s"}{isExpanded ? " · hide" : " · view details"}
+                    </button>
                   </div>
+                  {isExpanded && (
+                    <div className="border border-slate-200 bg-slate-50 max-h-56 overflow-y-auto" data-testid={`bbe-tpl-items-${tpl.name.replace(/\s+/g, "-")}`}>
+                      {(tpl.items || []).length === 0 ? (
+                        <div className="p-3 mono text-[11px] text-slate-500 text-center">Template has no items yet.</div>
+                      ) : (
+                        <table className="w-full text-xs">
+                          <thead className="bg-white border-b border-slate-200 sticky top-0">
+                            <tr className="text-left mono text-[9px] uppercase tracking-widest text-slate-600">
+                              <th className="px-2 py-1.5">Component</th>
+                              <th className="px-2 py-1.5 text-right">Qty / SKU</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {(tpl.items || []).map((it, i) => {
+                              const c = componentsById[it.component_id];
+                              return (
+                                <tr key={`${it.component_id}-${i}`} className="border-b border-slate-100">
+                                  <td className="px-2 py-1">
+                                    <div className="mono font-bold text-slate-900 truncate" title={c?.code || it.component_id}>{c?.code || it.component_code || it.component_id.slice(0, 8)}</div>
+                                    <div className="text-[10px] text-slate-600 truncate" title={c?.name || ""}>{c?.name || it.component_name || ""}</div>
+                                  </td>
+                                  <td className="px-2 py-1 text-right mono tabular-nums font-bold">{it.qty_per_sku}</td>
+                                </tr>
+                              );
+                            })}
+                          </tbody>
+                        </table>
+                      )}
+                    </div>
+                  )}
                   <div className="flex gap-1.5">
                     <button
                       onClick={() => applyTemplate(tpl, "merge")}
