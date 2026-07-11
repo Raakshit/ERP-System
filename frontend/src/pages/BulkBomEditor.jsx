@@ -243,25 +243,7 @@ export default function BulkBomEditor() {
         </div>
       </div>
 
-      {/* Category bucket picker */}
-      <Card className="rounded-none border-slate-200 p-3">
-        <div className="flex items-center gap-2 flex-wrap">
-          <span className="mono text-[10px] uppercase tracking-widest text-slate-500 mr-2">Category bucket:</span>
-          {CATEGORIES.map((c) => (
-            <button key={c.key} onClick={() => setCategory(c.key)}
-              data-testid={`bbe-cat-${c.key}`}
-              className={`px-3 py-1.5 mono text-[10px] uppercase tracking-widest border ${
-                category === c.key
-                  ? `text-white border-transparent ${c.accent}`
-                  : "border-slate-300 text-slate-700 hover:bg-slate-50 bg-white"
-              }`}>
-              {c.key}
-            </button>
-          ))}
-        </div>
-      </Card>
-
-      {/* SKU picker */}
+      {/* Step 1 — SKU picker */}
       <Card className="rounded-none border-slate-200">
         <div className="px-4 py-3 border-b border-slate-200 bg-slate-50 flex items-center justify-between flex-wrap gap-3">
           <div>
@@ -313,12 +295,30 @@ export default function BulkBomEditor() {
         </div>
       </Card>
 
-      {/* Grid */}
+      {/* Step 2 — Choose category */}
+      <Card className="rounded-none border-slate-200 p-3" data-testid="bbe-category-step">
+        <div className="mono text-[10px] uppercase tracking-[0.2em] text-slate-500 mb-2">Step 2 · Choose category</div>
+        <div className="flex items-center gap-2 flex-wrap">
+          {CATEGORIES.map((c) => (
+            <button key={c.key} onClick={() => setCategory(c.key)}
+              data-testid={`bbe-cat-${c.key}`}
+              className={`px-3 py-1.5 mono text-[10px] uppercase tracking-widest border ${
+                category === c.key
+                  ? `text-white border-transparent ${c.accent}`
+                  : "border-slate-300 text-slate-700 hover:bg-slate-50 bg-white"
+              }`}>
+              {c.key}
+            </button>
+          ))}
+        </div>
+      </Card>
+
+      {/* Step 3 — Grid */}
       <Card className="rounded-none border-slate-200">
         <div className="px-4 py-3 border-b border-slate-200 bg-slate-50 flex items-center justify-between flex-wrap gap-3">
           <div>
             <div className="mono text-[10px] uppercase tracking-[0.2em] text-slate-500">
-              Step 2 · Edit qty_per_sku · {category} bucket
+              Step 3 · Edit qty_per_sku · {category} bucket
             </div>
             <div className="display font-bold tracking-tight text-base text-slate-900">
               {selectedSkuList.length} SKU{selectedSkuList.length === 1 ? "" : "s"} × {columnOrder.length} component column{columnOrder.length === 1 ? "" : "s"}
