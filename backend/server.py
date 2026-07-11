@@ -3213,7 +3213,9 @@ async def recognize(
 async def list_entries(
     po_id: Optional[str] = None,
     stage: Optional[str] = None,
-    limit: int = 200,
+    start: Optional[str] = None,   # YYYY-MM-DD (inclusive)
+    end: Optional[str] = None,     # YYYY-MM-DD (inclusive)
+    limit: int = 2000,
     _user=Depends(auth_dependency),
 ):
     q = {}
@@ -3221,6 +3223,13 @@ async def list_entries(
         q["po_id"] = po_id
     if stage:
         q["stage"] = stage
+    if start or end:
+        cq: dict = {}
+        if start:
+            cq["$gte"] = f"{start}T00:00:00"
+        if end:
+            cq["$lte"] = f"{end}T23:59:59"
+        q["created_at"] = cq
     return await list_docs(db.production_entries, q, sort=[("created_at", -1)], limit=limit)
 
 

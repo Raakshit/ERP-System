@@ -1,27 +1,42 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import api from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter, DialogDescription } from "@/components/ui/dialog";
-import { History, Loader2, XCircle, ShieldAlert, ChevronDown, ChevronUp } from "lucide-react";
+import {
+  History, Loader2, XCircle, ShieldAlert, ChevronDown, ChevronUp,
+  CheckCircle2, Clock, AlertOctagon,
+} from "lucide-react";
 import { toast } from "sonner";
 import { useAuth } from "@/context/AuthContext";
 
 /**
- * Drop-in panel showing the last N production entries for a given (po_id, stage).
+ * Daily Entry Register — replaces the old "Recent Entries · Last 30" drawer.
+ * Shows every entry produced by this stage on this PO with:
+ *   • Date · Day · Time columns (parsed from created_at)
+ *   • Component / SKU · Finish · OK · Reject
+ *   • Next-stage acceptance status (pending / accepted / rejected / voided)
+ *   • Void action for supervisors
  *
- * Behavior:
- *   - Lists most-recent entries first (timestamp, checker, component/SKU, OK, NG, finish).
- *   - Operators (role=checker/manager) see entries read-only.
- *   - Supervisors/Admins see a "Void" button per non-voided entry. Voiding opens a
- *     confirm modal with a mandatory reason field; on submit, POSTs to
- *     /api/production-entries/{id}/void and refreshes both this list and the
- *     parent stage data via the `onChange` callback.
- *   - Voided rows are shown greyed-out + strikethrough with the void reason and
- *     who voided it, preserving the audit trail in-place.
- *
- * Use on every WIP page — pass poId, stage, accentClass, and onChange.
+ * Filters:
+ *   • Start / End date range (defaults to today only)
+ *   • Free-text search across component code + name + checker
  */
+const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+
+const todayISO = () => new Date().toISOString().slice(0, 10);
+const parseTs = (iso) => {
+  if (!iso) return { date: "—", day: "—", time: "—" };
+  const d = new Date(iso.length === 10 ? `${iso}T00:00:00` : iso);
+  if (Number.isNaN(d.getTime())) return { date: iso, day: "—", time: "—" };
+  const pad = (n) => String(n).padStart(2, "0");
+  return {
+    date: `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`,
+    day: WEEKDAYS[d.getDay()],
+    time: `${pad(d.getHours())}:${pad(d.getMinutes())}`,
+  };
+};
+
 export default function RecentEntriesDrawer({ poId, stage, accentClass = "bg-slate-700", onChange }) {
   const { user } = useAuth();
   const canVoid = user && (user.role === "admin" || user.role === "supervisor");
@@ -29,43 +44,67 @@ export default function RecentEntriesDrawer({ poId, stage, accentClass = "bg-sla
   const [open, setOpen] = useState(false);
   const [entries, setEntries] = useState([]);
   const [loading, setLoading] = useState(false);
-  const [voidTarget, setVoidTarget] = useState(null); // entry being voided
+  const [voidTarget, setVoidTarget] = useState(null);
   const [reason, setReason] = useState("");
   const [submitting, setSubmitting] = useState(false);
+
+  const [start, setStart] = useState(todayISO());
+  const [end, setEnd] = useState(todayISO());
+  const [query, setQuery] = useState("");
 
   const load = async () => {
     if (!poId || !stage) return;
     setLoading(true);
     try {
-      const { data } = await api.get(`/production-entries`, { params: { po_id: poId, stage, limit: 30 } });
+      const { data } = await api.get(`/production-entries`, {
+        params: { po_id: poId, stage, start, end, limit: 5000 },
+      });
       setEntries(data || []);
     } catch (e) {
-      toast.error(e.response?.data?.detail || "Failed to load recent entries");
-    } finally {
-      setLoading(false);
-    }
+      toast.error(e.response?.data?.detail || "Failed to load entries");
+    } finally { setLoading(false); }
   };
 
-  useEffect(() => { if (open) load(); }, [open, poId, stage]);
+  // eslint-disable-next-line
+  useEffect(() => { if (open) load(); }, [open, poId, stage, start, end]);
+
+  const filtered = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return entries;
+    return entries.filter((e) =>
+      `${e.component_code || ""} ${e.component_name || ""} ${e.sku_code || ""} ${e.checker_name || ""}`
+        .toLowerCase()
+        .includes(q)
+    );
+  }, [entries, query]);
 
   const submitVoid = async () => {
     if (!reason.trim()) { toast.error("Reason is required"); return; }
     setSubmitting(true);
     try {
       await api.post(`/production-entries/${voidTarget.id}/void`, { reason: reason.trim() });
-      toast.success("Entry voided · store balances will refresh");
-      setVoidTarget(null);
-      setReason("");
+      toast.success("Entry voided");
+      setVoidTarget(null); setReason("");
       await load();
       onChange?.();
     } catch (e) {
       toast.error(e.response?.data?.detail || "Void failed");
-    } finally {
-      setSubmitting(false);
-    }
+    } finally { setSubmitting(false); }
   };
 
   if (!poId) return null;
+
+  const totals = filtered.reduce(
+    (a, e) => ({
+      lines: a.lines + 1,
+      ok: a.ok + (e.qty_accepted || 0),
+      ng: a.ng + (e.qty_rejected || 0),
+      pending: a.pending + (e.handoff_status === "pending_receipt" && !e.voided_at ? 1 : 0),
+      accepted: a.accepted + (e.handoff_status === "accepted" ? 1 : 0),
+      rejected: a.rejected + (e.handoff_status === "rejected" ? 1 : 0),
+    }),
+    { lines: 0, ok: 0, ng: 0, pending: 0, accepted: 0, rejected: 0 }
+  );
 
   return (
     <div className="mt-4" data-testid={`recent-entries-${stage}`}>
@@ -78,10 +117,12 @@ export default function RecentEntriesDrawer({ poId, stage, accentClass = "bg-sla
         <div className="flex items-center gap-2">
           <History className="h-4 w-4 text-slate-600" />
           <div className="text-left">
-            <div className="mono text-[10px] uppercase tracking-[0.2em] text-slate-500">Recent Entries · Last 30</div>
+            <div className="mono text-[10px] uppercase tracking-[0.2em] text-slate-500">Daily Entry Register</div>
             <div className="display font-bold tracking-tight text-sm text-slate-900">
               {open ? "Hide" : "Show"} entries for this PO + stage
-              {canVoid && <span className="ml-2 mono text-[10px] font-normal text-amber-700">· void with reason</span>}
+              <span className="ml-2 mono text-[10px] font-normal text-slate-500">
+                · pick a date range to search
+              </span>
             </div>
           </div>
         </div>
@@ -90,51 +131,129 @@ export default function RecentEntriesDrawer({ poId, stage, accentClass = "bg-sla
 
       {open && (
         <div className="border-x border-b border-slate-200 bg-white">
+          {/* Filters strip */}
+          <div className="px-3 py-2 border-b border-slate-200 bg-slate-50 flex items-center gap-2 flex-wrap">
+            <div className="flex items-center gap-1.5">
+              <label className="mono text-[10px] uppercase tracking-widest text-slate-500">From</label>
+              <Input type="date" value={start} onChange={(e) => setStart(e.target.value)} className="rounded-none h-8 w-36 text-xs" data-testid={`register-start-${stage}`} />
+            </div>
+            <div className="flex items-center gap-1.5">
+              <label className="mono text-[10px] uppercase tracking-widest text-slate-500">To</label>
+              <Input type="date" value={end} onChange={(e) => setEnd(e.target.value)} className="rounded-none h-8 w-36 text-xs" data-testid={`register-end-${stage}`} />
+            </div>
+            <div className="flex gap-1">
+              <button
+                onClick={() => { const t = todayISO(); setStart(t); setEnd(t); }}
+                className="px-2 h-8 mono text-[10px] uppercase tracking-widest border border-slate-300 bg-white hover:bg-slate-100"
+                data-testid={`register-today-${stage}`}
+              >Today</button>
+              <button
+                onClick={() => {
+                  const d = new Date(); d.setDate(d.getDate() - 6);
+                  setStart(d.toISOString().slice(0, 10));
+                  setEnd(todayISO());
+                }}
+                className="px-2 h-8 mono text-[10px] uppercase tracking-widest border border-slate-300 bg-white hover:bg-slate-100"
+                data-testid={`register-7d-${stage}`}
+              >Last 7d</button>
+              <button
+                onClick={() => {
+                  const d = new Date(); d.setDate(d.getDate() - 29);
+                  setStart(d.toISOString().slice(0, 10));
+                  setEnd(todayISO());
+                }}
+                className="px-2 h-8 mono text-[10px] uppercase tracking-widest border border-slate-300 bg-white hover:bg-slate-100"
+                data-testid={`register-30d-${stage}`}
+              >Last 30d</button>
+            </div>
+            <Input placeholder="search component / checker…" value={query} onChange={(e) => setQuery(e.target.value)} className="rounded-none h-8 text-xs flex-1 min-w-[180px]" data-testid={`register-search-${stage}`} />
+            <div className="mono text-[10px] uppercase tracking-widest text-slate-600 whitespace-nowrap">
+              {totals.lines} lines · {Math.round(totals.ok).toLocaleString()} ok · {Math.round(totals.ng).toLocaleString()} ng
+              <span className="ml-2 text-emerald-700">{totals.accepted}✓</span>
+              <span className="ml-1 text-amber-700">{totals.pending}⏳</span>
+              <span className="ml-1 text-red-700">{totals.rejected}✗</span>
+            </div>
+          </div>
+
           {loading ? (
             <div className="p-6 flex items-center justify-center text-slate-400 mono text-xs">
               <Loader2 className="h-4 w-4 animate-spin mr-2" /> Loading…
             </div>
-          ) : entries.length === 0 ? (
-            <div className="p-6 text-center text-sm text-slate-400 mono">No entries yet for this PO + stage.</div>
+          ) : filtered.length === 0 ? (
+            <div className="p-6 text-center text-sm text-slate-400 mono">No entries in this range.</div>
           ) : (
             <div className="overflow-x-auto">
               <table className="w-full text-sm">
                 <thead className="bg-slate-50 border-b border-slate-200">
                   <tr className="text-left mono text-[10px] uppercase tracking-widest text-slate-600">
-                    <th className="px-3 py-2.5">When</th>
-                    <th className="px-3 py-2.5">Checker</th>
+                    <th className="px-3 py-2.5">Date</th>
+                    <th className="px-3 py-2.5">Day</th>
+                    <th className="px-3 py-2.5">Time</th>
                     <th className="px-3 py-2.5">Component / SKU</th>
                     <th className="px-3 py-2.5">Finish</th>
                     <th className="px-3 py-2.5 text-right">OK</th>
                     <th className="px-3 py-2.5 text-right">Reject</th>
+                    <th className="px-3 py-2.5">Next Stage</th>
                     <th className="px-3 py-2.5 text-right pr-4">Action</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {entries.map((e) => {
+                  {filtered.map((e) => {
                     const voided = !!e.voided_at;
-                    const ts = (e.created_at || "").replace("T", " ").slice(0, 16);
+                    const { date, day, time } = parseTs(e.created_at);
                     const label = e.component_code || e.sku_code || "—";
                     const sub = e.component_name || e.sku_name || "";
+                    const rowClass = voided ? "text-slate-400 line-through" : "";
+                    let statusCell;
+                    if (voided && e.handoff_status !== "rejected") {
+                      statusCell = <span className="mono text-[10px] uppercase tracking-widest text-slate-400">voided</span>;
+                    } else if (e.handoff_status === "accepted") {
+                      statusCell = (
+                        <div className="flex items-center gap-1.5 text-emerald-700" title={`Accepted by ${e.handoff_accepted_by_name || "—"} at ${(e.handoff_accepted_at || "").slice(0, 16).replace("T", " ")}`}>
+                          <CheckCircle2 className="h-3.5 w-3.5" />
+                          <span className="mono text-[10px] uppercase tracking-widest font-bold">accepted</span>
+                        </div>
+                      );
+                    } else if (e.handoff_status === "rejected") {
+                      statusCell = (
+                        <div className="text-red-700" title={e.handoff_rejected_reason || ""}>
+                          <div className="flex items-center gap-1.5">
+                            <AlertOctagon className="h-3.5 w-3.5" />
+                            <span className="mono text-[10px] uppercase tracking-widest font-bold">rejected</span>
+                          </div>
+                          <div className="text-[10px] mt-0.5 max-w-[180px] truncate">{e.handoff_rejected_reason || "—"}</div>
+                        </div>
+                      );
+                    } else {
+                      statusCell = (
+                        <div className="flex items-center gap-1.5 text-amber-700">
+                          <Clock className="h-3.5 w-3.5" />
+                          <span className="mono text-[10px] uppercase tracking-widest font-bold">pending</span>
+                        </div>
+                      );
+                    }
                     return (
                       <tr key={e.id} className={`border-b border-slate-100 ${voided ? "bg-red-50/40" : "hover:bg-slate-50"}`} data-testid={`entry-row-${e.id}`}>
-                        <td className={`px-3 py-2.5 mono text-[11px] tabular-nums ${voided ? "text-slate-400 line-through" : "text-slate-700"}`}>{ts}</td>
-                        <td className={`px-3 py-2.5 text-xs ${voided ? "text-slate-400 line-through" : "text-slate-700"}`}>{e.checker_name}</td>
-                        <td className={`px-3 py-2.5 ${voided ? "text-slate-400 line-through" : ""}`}>
+                        <td className={`px-3 py-2.5 mono text-[11px] tabular-nums ${rowClass || "text-slate-700"}`}>{date}</td>
+                        <td className={`px-3 py-2.5 mono text-[11px] ${rowClass || "text-slate-600"}`}>{day}</td>
+                        <td className={`px-3 py-2.5 mono text-[11px] tabular-nums ${rowClass || "text-slate-700"}`}>{time}</td>
+                        <td className={`px-3 py-2.5 ${rowClass}`}>
                           <div className="mono font-bold text-[12px]">{label}</div>
                           {sub && <div className="text-[10px] text-slate-500">{sub}</div>}
                         </td>
-                        <td className={`px-3 py-2.5 mono text-[11px] ${voided ? "text-slate-400 line-through" : "text-slate-700"}`}>{e.finish || "—"}</td>
-                        <td className={`px-3 py-2.5 text-right mono tabular-nums font-bold ${voided ? "text-slate-400 line-through" : "text-emerald-700"}`}>{(e.qty_accepted || 0).toLocaleString()}</td>
-                        <td className={`px-3 py-2.5 text-right mono tabular-nums ${voided ? "text-slate-400 line-through" : (e.qty_rejected ? "text-red-700" : "text-slate-400")}`}>{e.qty_rejected ? e.qty_rejected.toLocaleString() : "·"}</td>
+                        <td className={`px-3 py-2.5 mono text-[11px] ${rowClass || "text-slate-700"}`}>{e.finish || "—"}</td>
+                        <td className={`px-3 py-2.5 text-right mono tabular-nums font-bold ${rowClass || "text-emerald-700"}`}>{(e.qty_accepted || 0).toLocaleString()}</td>
+                        <td className={`px-3 py-2.5 text-right mono tabular-nums ${rowClass || (e.qty_rejected ? "text-red-700" : "text-slate-400")}`}>{e.qty_rejected ? e.qty_rejected.toLocaleString() : "·"}</td>
+                        <td className="px-3 py-2.5">{statusCell}</td>
                         <td className="px-3 py-2.5 text-right pr-4">
-                          {voided ? (
+                          {voided && e.handoff_status !== "rejected" ? (
                             <div className="text-right">
                               <div className="mono text-[10px] uppercase tracking-widest text-red-700 font-bold">Voided</div>
-                              <div className="text-[10px] text-slate-500 max-w-[200px] truncate" title={e.void_reason}>{e.void_reason || ""}</div>
-                              <div className="text-[10px] text-slate-400">by {e.voided_by_name}</div>
+                              <div className="text-[10px] text-slate-500 max-w-[160px] truncate" title={e.void_reason}>{e.void_reason || ""}</div>
                             </div>
-                          ) : canVoid ? (
+                          ) : e.handoff_status === "rejected" ? (
+                            <span className="mono text-[10px] text-slate-400">—</span>
+                          ) : canVoid && !voided ? (
                             <Button
                               variant="outline"
                               size="sm"
@@ -175,7 +294,6 @@ export default function RecentEntriesDrawer({ poId, stage, accentClass = "bg-sla
               <div><span className="text-slate-500 mono text-[10px] uppercase tracking-widest">When · </span><span className="mono">{(voidTarget.created_at || "").replace("T", " ").slice(0, 16)}</span></div>
               <div><span className="text-slate-500 mono text-[10px] uppercase tracking-widest">Item · </span><span className="mono font-bold">{voidTarget.component_code || voidTarget.sku_code}</span></div>
               <div><span className="text-slate-500 mono text-[10px] uppercase tracking-widest">Qty · </span><span className="mono text-emerald-700 font-bold">{voidTarget.qty_accepted} OK</span>{voidTarget.qty_rejected ? <span className="mono text-red-700 font-bold ml-1.5">· {voidTarget.qty_rejected} NG</span> : null}</div>
-              <div><span className="text-slate-500 mono text-[10px] uppercase tracking-widest">Entered by · </span><span>{voidTarget.checker_name}</span></div>
             </div>
           )}
           <div>
@@ -191,12 +309,7 @@ export default function RecentEntriesDrawer({ poId, stage, accentClass = "bg-sla
           </div>
           <DialogFooter className="flex sm:justify-end gap-2 pt-2">
             <Button variant="outline" onClick={() => { setVoidTarget(null); setReason(""); }} className="rounded-none" data-testid="void-cancel">Cancel</Button>
-            <Button
-              onClick={submitVoid}
-              disabled={submitting || !reason.trim()}
-              className={`rounded-none ${accentClass}`}
-              data-testid="void-confirm"
-            >
+            <Button onClick={submitVoid} disabled={submitting || !reason.trim()} className={`rounded-none ${accentClass}`} data-testid="void-confirm">
               {submitting ? <Loader2 className="h-4 w-4 animate-spin" /> : "Confirm Void"}
             </Button>
           </DialogFooter>
