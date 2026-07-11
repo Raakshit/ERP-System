@@ -3381,7 +3381,64 @@ async def incoming_counts(_user=Depends(auth_dependency)):
         if i == 0:
             continue
         out[s] = by_producer.get(PRODUCTION_STAGES[i - 1], 0)
+    # Forging (first stage) is a special case — it CAN have its own entries
+    # pending receipt at machining, but forging_check does not receive from
+    # anyone. However rejections come back TO forging too — see rejected-counts.
+    out[PRODUCTION_STAGES[0]] = 0
     return out
+
+
+@api.get("/production-entries/rejected-counts")
+async def rejected_counts(_user=Depends(auth_dependency)):
+    """Return the count of unacknowledged rejections per SENDER stage.
+    Used to draw a red "sent-back" badge on the sender's sidebar entry so the
+    sending dept sees "next stage rejected N of your submissions, please
+    resend correct qty".
+    """
+    pipeline = [
+        {"$match": {
+            "handoff_status": "rejected",
+            "rejection_acknowledged_at": None,
+        }},
+        {"$group": {"_id": "$stage", "n": {"$sum": 1}}},
+    ]
+    return {d["_id"]: d["n"] async for d in db.production_entries.aggregate(pipeline)}
+
+
+@api.get("/production-entries/rejected")
+async def rejected_entries(
+    stage: str,
+    _user=Depends(auth_dependency),
+):
+    """Return unacknowledged rejected entries produced by `stage`. Shown on
+    the sender's WIP page so they can act — usually create a fresh entry
+    with the corrected qty.
+    """
+    if stage not in PRODUCTION_STAGES:
+        raise HTTPException(status_code=400, detail="Invalid stage")
+    docs = await db.production_entries.find({
+        "stage": stage,
+        "handoff_status": "rejected",
+        "rejection_acknowledged_at": None,
+    }, {"_id": 0}).sort("handoff_rejected_at", -1).to_list(500)
+    return docs
+
+
+@api.post("/production-entries/{entry_id}/acknowledge-rejection")
+async def acknowledge_rejection(entry_id: str, user: dict = Depends(auth_dependency)):
+    entry = await db.production_entries.find_one({"id": entry_id}, {"_id": 0})
+    if not entry:
+        raise HTTPException(status_code=404, detail="Entry not found")
+    if entry.get("handoff_status") != "rejected":
+        raise HTTPException(status_code=400, detail="Entry is not in rejected state")
+    patch = {
+        "rejection_acknowledged_at": now_iso(),
+        "rejection_acknowledged_by_id": user["id"],
+        "rejection_acknowledged_by_name": user["name"],
+    }
+    await db.production_entries.update_one({"id": entry_id}, {"$set": patch})
+    entry.update(patch)
+    return strip_id(entry)
 
 
 @api.post("/production-entries/{entry_id}/accept-handoff")

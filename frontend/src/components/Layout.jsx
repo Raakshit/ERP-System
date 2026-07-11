@@ -108,17 +108,24 @@ export default function Layout() {
     });
   };
 
-  // WIP handoff counts — { stage → count of pending-receipt items }
-  // Drives the small orange badge on each stage's sidebar entry so operators
-  // see an incoming queue at a glance.
+  // WIP handoff counts:
+  //   handoffCounts   — pending-receipt items (amber, "incoming" queue)
+  //   rejectedCounts  — unacknowledged rejections coming BACK from next stage (red)
   const [handoffCounts, setHandoffCounts] = useState({});
+  const [rejectedCounts, setRejectedCounts] = useState({});
   const location = useLocation();
   useEffect(() => {
     let cancelled = false;
     const fetchCounts = async () => {
       try {
-        const { data } = await api.get("/production-entries/incoming-counts");
-        if (!cancelled) setHandoffCounts(data || {});
+        const [inc, rej] = await Promise.all([
+          api.get("/production-entries/incoming-counts"),
+          api.get("/production-entries/rejected-counts"),
+        ]);
+        if (!cancelled) {
+          setHandoffCounts(inc.data || {});
+          setRejectedCounts(rej.data || {});
+        }
       } catch {
         /* silent */
       }
@@ -128,6 +135,7 @@ export default function Layout() {
     return () => { cancelled = true; clearInterval(t); };
   }, [location.pathname]);
   const ROUTE_TO_STAGE = {
+    "/wip/forging": "forging_check",
     "/wip/machining": "machining_check",
     "/wip/polishing": "polishing_check",
     "/wip/finishing": "finishing_check",
@@ -180,6 +188,7 @@ export default function Layout() {
                   const Icon = n.icon;
                   const stageKey = ROUTE_TO_STAGE[n.to];
                   const pendingCount = stageKey ? (handoffCounts[stageKey] || 0) : 0;
+                  const rejectedCount = stageKey ? (rejectedCounts[stageKey] || 0) : 0;
                   return (
                     <NavLink
                       key={n.to}
@@ -196,6 +205,15 @@ export default function Layout() {
                     >
                       <Icon className="h-4 w-4" strokeWidth={2} />
                       <span className="flex-1">{n.label}</span>
+                      {rejectedCount > 0 && (
+                        <span
+                          className="mono text-[10px] font-bold tabular-nums px-1.5 py-0.5 bg-red-600 text-white border border-red-700 min-w-[22px] text-center"
+                          title={`${rejectedCount} rejected — resend correct qty`}
+                          data-testid={`rejected-badge-${stageKey}`}
+                        >
+                          {rejectedCount}
+                        </span>
+                      )}
                       {pendingCount > 0 && (
                         <span
                           className="mono text-[10px] font-bold tabular-nums px-1.5 py-0.5 bg-amber-500 text-white border border-amber-600 min-w-[22px] text-center"

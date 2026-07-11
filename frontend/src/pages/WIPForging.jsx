@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import api from "@/lib/api";
+import HandoffRejectedBar from "@/components/HandoffRejectedBar";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
@@ -86,6 +87,8 @@ export default function WIPForging() {
         </div>
         <WIPReportButton stage="forging_check" accentClass="bg-orange-600 hover:bg-orange-700" />
       </div>
+
+      <HandoffRejectedBar stage="forging_check" onChange={() => refresh(poId)} />
 
       {/* Pickers */}
       <Card className="rounded-none border-slate-200">

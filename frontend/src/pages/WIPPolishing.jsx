@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import api from "@/lib/api";
+import HandoffRejectedBar from "@/components/HandoffRejectedBar";
 import HandoffIncomingBar from "@/components/HandoffIncomingBar";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -94,6 +95,7 @@ export default function WIPPolishing() {
       </div>
 
       <HandoffIncomingBar stage="polishing_check" onChange={() => refresh(poId)} />
+      <HandoffRejectedBar stage="polishing_check" onChange={() => refresh(poId)} />
 
       {/* Pickers */}
       <Card className="rounded-none border-slate-200">

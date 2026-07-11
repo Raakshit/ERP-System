@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import api from "@/lib/api";
+import HandoffRejectedBar from "@/components/HandoffRejectedBar";
 import HandoffIncomingBar from "@/components/HandoffIncomingBar";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -85,6 +86,7 @@ export default function WIPFinalChecking() {
       </div>
 
       <HandoffIncomingBar stage="final_checking" onChange={() => refresh(poId)} />
+      <HandoffRejectedBar stage="final_checking" onChange={() => refresh(poId)} />
 
       {/* Pickers */}
       <Card className="rounded-none border-slate-200">
