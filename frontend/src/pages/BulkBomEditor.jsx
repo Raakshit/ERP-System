@@ -453,10 +453,22 @@ export default function BulkBomEditor() {
               {selectedSkuList.length} SKU{selectedSkuList.length === 1 ? "" : "s"} × {columnOrder.length} component column{columnOrder.length === 1 ? "" : "s"}
             </div>
           </div>
-          <Button variant="outline" onClick={() => setAddColOpen(true)} disabled={selectedSkuList.length === 0}
-            className="rounded-none h-9" data-testid="bbe-add-column">
-            <Plus className="h-3.5 w-3.5 mr-1" /> Add component column
-          </Button>
+          <div className="flex items-center gap-2 flex-wrap">
+            {pendingEdits.length > 0 && (
+              <div className="mono text-[11px] text-amber-700 flex items-center gap-1.5">
+                <AlertTriangle className="h-3.5 w-3.5" /> {pendingEdits.length} unsaved
+              </div>
+            )}
+            <Button onClick={saveAll} disabled={saving || pendingEdits.length === 0}
+              className={`rounded-none h-9 ${catMeta?.accent || "bg-slate-900"}`} data-testid="bbe-save-all-step4">
+              {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4 mr-1.5" />}
+              Save {pendingEdits.length || ""} change{pendingEdits.length === 1 ? "" : "s"}
+            </Button>
+            <Button variant="outline" onClick={() => setAddColOpen(true)} disabled={selectedSkuList.length === 0}
+              className="rounded-none h-9" data-testid="bbe-add-column">
+              <Plus className="h-3.5 w-3.5 mr-1" /> Add component column
+            </Button>
+          </div>
         </div>
 
         {loading ? (
