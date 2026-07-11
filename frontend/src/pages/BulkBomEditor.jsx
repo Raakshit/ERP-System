@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { Link } from "react-router-dom";
 import api from "@/lib/api";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -42,6 +43,7 @@ export default function BulkBomEditor() {
   const [skus, setSkus] = useState([]);
   const [clients, setClients] = useState([]);
   const [components, setComponents] = useState([]);
+  const [templates, setTemplates] = useState([]);
   const [loading, setLoading] = useState(true);
 
   // SKU filters
@@ -64,10 +66,16 @@ export default function BulkBomEditor() {
   const loadAll = async () => {
     setLoading(true);
     try {
-      const [s, c, comp] = await Promise.all([api.get("/skus"), api.get("/clients"), api.get("/components")]);
+      const [s, c, comp, tpl] = await Promise.all([
+        api.get("/skus"),
+        api.get("/clients"),
+        api.get("/components"),
+        api.get("/bom-templates"),
+      ]);
       setSkus(s.data || []);
       setClients(c.data || []);
       setComponents(comp.data || []);
+      setTemplates(tpl.data || []);
     } catch (e) {
       toast.error(e.response?.data?.detail || "Failed to load data");
     } finally {
@@ -132,6 +140,28 @@ export default function BulkBomEditor() {
   });
   const selectAllVisible = () => setSelectedIds(new Set(filtered.map((s) => s.id)));
   const clearAll = () => setSelectedIds(new Set());
+
+  // BOM template picker — apply a template to the selected SKUs' current-category bucket.
+  const templatesForCategory = useMemo(
+    () => templates.filter((t) => t.category === category),
+    [templates, category]
+  );
+  const [applyingTplId, setApplyingTplId] = useState(null);
+  const applyTemplate = async (tpl, mode) => {
+    if (selectedSkuList.length === 0) { toast.error("Select at least one SKU first (Step 1)"); return; }
+    if (!window.confirm(`Apply template "${tpl.name}" (${tpl.items?.length || 0} items) to ${selectedSkuList.length} SKU${selectedSkuList.length === 1 ? "" : "s"} in ${mode.toUpperCase()} mode?`)) return;
+    setApplyingTplId(tpl.id);
+    try {
+      await api.post(`/bom-templates/${tpl.id}/apply`, {
+        sku_ids: selectedSkuList.map((s) => s.id),
+        mode,
+      });
+      toast.success(`Applied to ${selectedSkuList.length} SKU${selectedSkuList.length === 1 ? "" : "s"}`);
+      await loadAll();
+    } catch (e) {
+      toast.error(e.response?.data?.detail || "Apply failed");
+    } finally { setApplyingTplId(null); }
+  };
 
   // Build comp metadata for the grid columns
   const componentsById = useMemo(() => Object.fromEntries(components.map((c) => [c.id, c])), [components]);
@@ -313,12 +343,74 @@ export default function BulkBomEditor() {
         </div>
       </Card>
 
-      {/* Step 3 — Grid */}
+      {/* Step 3 — Choose predefined BOM template */}
+      <Card className="rounded-none border-slate-200" data-testid="bbe-template-step">
+        <div className="px-4 py-3 border-b border-slate-200 bg-slate-50 flex items-center justify-between flex-wrap gap-3">
+          <div>
+            <div className="mono text-[10px] uppercase tracking-[0.2em] text-slate-500">Step 3 · Choose predefined BOM template</div>
+            <div className="display font-bold tracking-tight text-base text-slate-900">
+              {templatesForCategory.length} template{templatesForCategory.length === 1 ? "" : "s"} available for {category}
+            </div>
+          </div>
+          <Link
+            to="/bom-templates"
+            className="mono text-[10px] uppercase tracking-widest text-blue-700 hover:underline"
+            data-testid="bbe-manage-templates"
+          >
+            + Manage templates
+          </Link>
+        </div>
+        {templatesForCategory.length === 0 ? (
+          <div className="p-6 text-center text-sm text-slate-400 mono">
+            No templates for {category} yet. Click &ldquo;+ Manage templates&rdquo; to create one.
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2 p-3">
+            {templatesForCategory.map((tpl) => {
+              const isApplying = applyingTplId === tpl.id;
+              const canApply = selectedSkuList.length > 0;
+              return (
+                <div key={tpl.id} className="border border-slate-200 bg-white p-3 flex flex-col gap-2" data-testid={`bbe-tpl-${tpl.name.replace(/\s+/g, "-")}`}>
+                  <div>
+                    <div className="mono font-bold text-slate-900 text-sm truncate">{tpl.name}</div>
+                    {tpl.description && <div className="text-[11px] text-slate-600 mt-0.5 line-clamp-2">{tpl.description}</div>}
+                    <div className="mono text-[10px] uppercase tracking-widest text-slate-500 mt-1">
+                      {(tpl.items || []).length} item{(tpl.items || []).length === 1 ? "" : "s"}
+                    </div>
+                  </div>
+                  <div className="flex gap-1.5">
+                    <button
+                      onClick={() => applyTemplate(tpl, "merge")}
+                      disabled={!canApply || isApplying}
+                      title={canApply ? "Add / overwrite matching lines, keep others" : "Select SKUs in Step 1 first"}
+                      className={`flex-1 mono text-[10px] uppercase tracking-widest px-2 py-1.5 border ${canApply ? "border-blue-600 text-blue-700 hover:bg-blue-50" : "border-slate-200 text-slate-400 cursor-not-allowed"}`}
+                      data-testid={`bbe-tpl-merge-${tpl.name.replace(/\s+/g, "-")}`}
+                    >
+                      {isApplying ? <Loader2 className="h-3 w-3 animate-spin inline" /> : "Merge"}
+                    </button>
+                    <button
+                      onClick={() => applyTemplate(tpl, "replace")}
+                      disabled={!canApply || isApplying}
+                      title={canApply ? "Wipe the category bucket and use only these lines" : "Select SKUs in Step 1 first"}
+                      className={`flex-1 mono text-[10px] uppercase tracking-widest px-2 py-1.5 border ${canApply ? "border-amber-600 text-amber-800 hover:bg-amber-50" : "border-slate-200 text-slate-400 cursor-not-allowed"}`}
+                      data-testid={`bbe-tpl-replace-${tpl.name.replace(/\s+/g, "-")}`}
+                    >
+                      {isApplying ? <Loader2 className="h-3 w-3 animate-spin inline" /> : "Replace"}
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </Card>
+
+      {/* Step 4 — Grid */}
       <Card className="rounded-none border-slate-200">
         <div className="px-4 py-3 border-b border-slate-200 bg-slate-50 flex items-center justify-between flex-wrap gap-3">
           <div>
             <div className="mono text-[10px] uppercase tracking-[0.2em] text-slate-500">
-              Step 3 · Edit qty_per_sku · {category} bucket
+              Step 4 · Edit qty_per_sku · {category} bucket
             </div>
             <div className="display font-bold tracking-tight text-base text-slate-900">
               {selectedSkuList.length} SKU{selectedSkuList.length === 1 ? "" : "s"} × {columnOrder.length} component column{columnOrder.length === 1 ? "" : "s"}
