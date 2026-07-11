@@ -3979,6 +3979,7 @@ async def upsert_inventory_opening(payload: dict, _user=Depends(auth_dependency)
     doc["id"] = new_id()
     doc["created_at"] = now_iso()
     await db.inventory_openings.insert_one(doc)
+    doc.pop("_id", None)
     return doc
 
 
