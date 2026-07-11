@@ -260,18 +260,6 @@ export default function BulkBomEditor() {
             </div>
           </div>
         </div>
-        <div className="flex items-center gap-2">
-          {pendingEdits.length > 0 && (
-            <div className="mono text-[11px] text-amber-700 flex items-center gap-1.5">
-              <AlertTriangle className="h-3.5 w-3.5" /> {pendingEdits.length} unsaved change{pendingEdits.length === 1 ? "" : "s"}
-            </div>
-          )}
-          <Button onClick={saveAll} disabled={saving || pendingEdits.length === 0}
-            className={`rounded-none ${catMeta?.accent || "bg-slate-900"}`} data-testid="bbe-save-all">
-            {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4 mr-1.5" />}
-            Save {pendingEdits.length || ""} change{pendingEdits.length === 1 ? "" : "s"}
-          </Button>
-        </div>
       </div>
 
       {/* Step 1 — SKU picker */}
@@ -301,7 +289,17 @@ export default function BulkBomEditor() {
           <FilterSelect testid="bbe-prodtype" label="Product Type" value={filterProdType} onChange={setFilterProdType} options={uniq("product_type")} />
           <FilterSelect testid="bbe-collection" label="Collection" value={filterCollection} onChange={setFilterCollection} options={uniq("collection")} />
           <FilterSelect testid="bbe-size" label="Size" value={filterSize} onChange={setFilterSize} options={uniq("size")} />
-          <Button variant="outline" onClick={() => { setSearch(""); setFilterClient(""); setFilterProdCat(""); setFilterProdType(""); setFilterCollection(""); setFilterSize(""); }} className="rounded-none h-9 mono text-[10px] uppercase tracking-widest">Clear filters</Button>
+          <div>
+            <Label className="mono text-[9px] uppercase tracking-widest text-slate-500 opacity-0 select-none">Reset</Label>
+            <Button
+              variant="outline"
+              onClick={() => { setSearch(""); setFilterClient(""); setFilterProdCat(""); setFilterProdType(""); setFilterCollection(""); setFilterSize(""); }}
+              className="mt-0.5 rounded-none h-9 w-full mono text-[10px] uppercase tracking-widest"
+              data-testid="bbe-clear-filters"
+            >
+              Clear filters
+            </Button>
+          </div>
         </div>
         <div className="border-t border-slate-200 max-h-56 overflow-y-auto">
           {filtered.length === 0 ? (
@@ -353,13 +351,25 @@ export default function BulkBomEditor() {
               {templatesForCategory.length} template{templatesForCategory.length === 1 ? "" : "s"} available for {category}
             </div>
           </div>
-          <Link
-            to="/bom-templates"
-            className="mono text-[10px] uppercase tracking-widest text-blue-700 hover:underline"
-            data-testid="bbe-manage-templates"
-          >
-            + Manage templates
-          </Link>
+          <div className="flex items-center gap-2 flex-wrap">
+            {pendingEdits.length > 0 && (
+              <div className="mono text-[11px] text-amber-700 flex items-center gap-1.5">
+                <AlertTriangle className="h-3.5 w-3.5" /> {pendingEdits.length} unsaved
+              </div>
+            )}
+            <Button onClick={saveAll} disabled={saving || pendingEdits.length === 0}
+              className={`rounded-none h-9 ${catMeta?.accent || "bg-slate-900"}`} data-testid="bbe-save-all-step3">
+              {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4 mr-1.5" />}
+              Save {pendingEdits.length || ""} change{pendingEdits.length === 1 ? "" : "s"}
+            </Button>
+            <Link
+              to="/bom-templates"
+              className="mono text-[10px] uppercase tracking-widest text-blue-700 hover:underline whitespace-nowrap"
+              data-testid="bbe-manage-templates"
+            >
+              + Manage templates
+            </Link>
+          </div>
         </div>
         {templatesForCategory.length === 0 ? (
           <div className="p-6 text-center text-sm text-slate-400 mono">
