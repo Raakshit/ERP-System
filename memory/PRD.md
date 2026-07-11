@@ -260,6 +260,20 @@ Build a full-stack production tracking app for a factory. After receiving a Purc
 - **Bulk Create SPO dialog**: For every line that already has open SPOs, displays an amber warning row directly under the line: `⚠ ALREADY ON ORDER: 5,310 PCS (SPO-2026-0007 · Dyker · 3,000 · …) — qty auto-reduced from 2,310; edit above to override.` The pre-filled qty is auto-set to `max(0, required − on_order_qty)` so already-covered lines start at zero. Same warning works for the Reorder Planning bulk path.
 - Net effect: user cannot accidentally double-order the same component — they see it on the table, in the expanded panel, and as a per-line warning inside the SPO creation dialog.
 
+## v17 Updates (2026-02-27) — Dashboard Reset + Urgent Attention Widget
+- **User request**: Clear all previous dashboard widgets and rebuild it iteratively. First widget: shortfall alerts.
+- **New endpoint** `GET /api/dashboard/shortfall-alerts` (server.py end): For every active PO × SKU × hardware BOM component in the SKU's finish, computes the *max achievable OK sets* given permanent rejections upstream (machining/polishing/finishing NG). Fires an alert only when:
+  1. `max_achievable < required_qty` for at least one bottleneck component.
+  2. Rejections actually happened for that component (`total_rejections > 0`).
+  3. **Rejection-caused**: In a hypothetical zero-rejection world the SKU *would* have been fulfillable (filters out "not-enough-started" cases which don't belong here).
+- **Ceiling math** per (component, finish F): `forge_ok − machining_ng − polishing_ng − other_finish_committed − finishing_ng_in_F`. Then pro-rata allocation across competing POs by demand share.
+- **Frontend**: `Dashboard.jsx` fully rewritten. Old KPIs, charts, checker stats REMOVED. New sections:
+  - "Urgent Attention Needed" (heading requested by user) — grid of alert cards per (PO, SKU).
+  - Each card shows: client code, PO number + client name, delivery date, SKU code+name+finish, Required / Packed OK / Max Achievable / Shortfall numbers, bottleneck component code+name + stage where heaviest rejection happened + rejected qty, and an "Open PO Detail" CTA that routes to `/pos/{po_id}`.
+  - Empty state: green "All Clear" card if no alerts.
+  - Placeholder note at bottom: "Additional dashboard sections will appear here as you define them" — signals to the user that more widgets are coming.
+- **Verified end-to-end** with a curl-driven scenario: PO needs 200 sets → forge 200 OK + polish 60 NG for BASE component → alert fires with `max=140, shortfall=60 (30%)`, bottleneck at Polishing, rejected 60 pcs. Confirmed 100%-shortfall/no-production SKUs are correctly *excluded*.
+
 ## v16 Updates (2026-02-27) — WIP Handoff Inventory Leak FIXED
 - **Bug**: When a department created an OK production entry, the receiving dept could immediately record OK entries against those pieces *without first accepting the handoff*, breaking physical accountability.
 - **Root cause**: Multiple `$match` stages across the WIP aggregation pipelines counted `handoff_status: pending_receipt` entries toward the *next* dept's available buffer.

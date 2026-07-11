@@ -3,11 +3,8 @@ import { Link } from "react-router-dom";
 import api from "@/lib/api";
 import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
-import {
-  BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid,
-  LineChart, Line,
-} from "recharts";
-import { TrendingUp, Package, AlertTriangle, CheckCircle2, XCircle, RotateCcw, Activity } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { AlertTriangle, ArrowRight, Loader2, ShieldCheck, XCircle, Factory } from "lucide-react";
 
 const PageHeader = ({ title, sub }) => (
   <div className="px-6 lg:px-10 py-8 border-b border-slate-200 bg-white">
@@ -16,175 +13,204 @@ const PageHeader = ({ title, sub }) => (
   </div>
 );
 
-const StatLabel = ({ children }) => (
-  <div className="mono text-[10px] uppercase tracking-[0.2em] text-slate-500">{children}</div>
-);
-
-const Kpi = ({ label, value, sub, icon: Icon, accent = "text-slate-900", testid }) => (
-  <div data-testid={testid} className="bg-white border border-slate-200 p-5 flex flex-col gap-2">
-    <div className="flex items-start justify-between">
-      <StatLabel>{label}</StatLabel>
-      {Icon && <Icon className="h-4 w-4 text-slate-400" strokeWidth={2} />}
+const SectionHeader = ({ eyebrow, title, count, accent }) => (
+  <div className="flex items-end justify-between gap-4 mb-4">
+    <div>
+      <div className="mono text-[10px] uppercase tracking-[0.3em] text-slate-500">{eyebrow}</div>
+      <h2 className="display text-xl lg:text-2xl font-black tracking-tight text-slate-900 mt-1">{title}</h2>
     </div>
-    <div className={`display text-4xl font-black tracking-tighter mono tabular-nums ${accent}`}>{value}</div>
-    {sub && <div className="text-xs text-slate-500 mono">{sub}</div>}
+    {typeof count === "number" && (
+      <div className={`mono text-[11px] uppercase tracking-widest px-2.5 py-1 border ${accent}`}>
+        {count} {count === 1 ? "item" : "items"}
+      </div>
+    )}
   </div>
 );
 
+function Stat({ label, value, tone = "slate" }) {
+  const toneMap = {
+    slate: "text-slate-900",
+    red:   "text-rose-700",
+    green: "text-emerald-700",
+    amber: "text-amber-700",
+  };
+  return (
+    <div className="flex flex-col">
+      <div className="mono text-[10px] uppercase tracking-[0.2em] text-slate-500">{label}</div>
+      <div className={`display text-2xl font-black tabular-nums mono ${toneMap[tone] || toneMap.slate}`}>{value}</div>
+    </div>
+  );
+}
+
+function ShortfallCard({ a }) {
+  return (
+    <div
+      data-testid={`shortfall-card-${a.po_number}-${a.sku_code}`}
+      className="bg-white border-l-4 border-rose-500 border-y border-r border-slate-200 shadow-sm hover:shadow-md transition-shadow"
+    >
+      <div className="p-5">
+        {/* Top row: client / po / delivery / severity */}
+        <div className="flex items-start justify-between gap-4 flex-wrap">
+          <div className="flex items-center gap-3 flex-wrap">
+            <Badge variant="outline" className="rounded-none border-slate-300 mono text-[10px] uppercase tracking-wider">
+              {a.client_code}
+            </Badge>
+            <span className="text-slate-400">·</span>
+            <span className="mono text-sm font-bold text-slate-900">PO {a.po_number}</span>
+            {a.client_name && (
+              <span className="text-xs text-slate-500 truncate max-w-[220px]">{a.client_name}</span>
+            )}
+            {a.delivery_date && (
+              <>
+                <span className="text-slate-400">·</span>
+                <span className="mono text-[11px] text-slate-500">
+                  Delivery: <span className="text-slate-700 font-bold">{a.delivery_date}</span>
+                </span>
+              </>
+            )}
+          </div>
+          <Badge className="rounded-none bg-rose-600 hover:bg-rose-600 text-white mono text-[10px] uppercase tracking-widest">
+            <AlertTriangle className="h-3 w-3 mr-1" strokeWidth={2.5} />
+            {a.shortfall_pct}% short
+          </Badge>
+        </div>
+
+        {/* SKU */}
+        <div className="mt-3 flex items-baseline gap-3 flex-wrap">
+          <div className="mono text-sm font-bold text-slate-900">{a.sku_code}</div>
+          <div className="text-sm text-slate-700">{a.sku_name}</div>
+          {a.finish && a.finish !== "—" && (
+            <Badge variant="outline" className="rounded-none border-slate-300 mono text-[10px]">
+              {a.finish}
+            </Badge>
+          )}
+        </div>
+
+        {/* Numbers row */}
+        <div className="mt-4 grid grid-cols-2 sm:grid-cols-4 gap-4 border-t border-slate-200 pt-4">
+          <Stat label="Required" value={a.required_qty.toLocaleString()} />
+          <Stat label="Packed OK" value={a.packed_ok.toLocaleString()} tone="green" />
+          <Stat label="Max Achievable" value={a.max_achievable.toLocaleString()} tone="amber" />
+          <Stat label="Shortfall" value={`-${a.shortfall.toLocaleString()}`} tone="red" />
+        </div>
+
+        {/* Bottleneck */}
+        {a.bottleneck && (
+          <div className="mt-4 bg-rose-50 border border-rose-200 p-3">
+            <div className="mono text-[10px] uppercase tracking-[0.2em] text-rose-700 mb-1">Bottleneck Component</div>
+            <div className="flex items-baseline gap-2 flex-wrap">
+              <span className="mono text-sm font-bold text-slate-900">{a.bottleneck.component_code}</span>
+              <span className="text-sm text-slate-700">{a.bottleneck.component_name}</span>
+              <span className="mono text-[11px] text-slate-500 ml-auto">
+                {a.bottleneck.qty_per_sku} pcs / set
+              </span>
+            </div>
+            {a.bottleneck_stage_label && a.bottleneck_rejected_qty > 0 && (
+              <div className="mt-2 flex items-center gap-2 text-xs mono text-rose-800">
+                <XCircle className="h-3.5 w-3.5" />
+                <span>
+                  Heaviest loss at <span className="font-bold">{a.bottleneck_stage_label}</span>:{" "}
+                  <span className="font-bold">{a.bottleneck_rejected_qty.toLocaleString()}</span> rejected
+                </span>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Action */}
+        <div className="mt-4 flex items-center justify-end">
+          <Link to={`/pos/${a.po_id}`}>
+            <Button
+              data-testid={`shortfall-open-po-${a.po_number}`}
+              size="sm"
+              variant="outline"
+              className="rounded-none mono text-[11px] uppercase tracking-widest border-slate-300 hover:bg-slate-900 hover:text-white hover:border-slate-900"
+            >
+              Open PO Detail <ArrowRight className="h-3.5 w-3.5 ml-2" />
+            </Button>
+          </Link>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export default function Dashboard() {
-  const [data, setData] = useState(null);
+  const [alerts, setAlerts] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
 
   useEffect(() => {
     (async () => {
       try {
-        const { data } = await api.get("/dashboard/overview");
-        setData(data);
+        const { data } = await api.get("/dashboard/shortfall-alerts");
+        setAlerts(data.alerts || []);
+      } catch (e) {
+        setError(e?.response?.data?.detail || "Failed to load alerts");
       } finally {
         setLoading(false);
       }
     })();
   }, []);
 
-  if (loading) {
-    return (
-      <div className="p-10 text-slate-500 mono text-xs uppercase tracking-widest">Loading…</div>
-    );
-  }
-  if (!data) return null;
-
-  const { kpis, stage_breakdown, bottleneck, daily_output, checker_stats } = data;
-
   return (
     <div data-testid="dashboard-page">
       <PageHeader sub="── Management View" title="Production Dashboard" />
 
       <div className="p-6 lg:p-10 space-y-8">
-        {/* KPIs */}
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-          <Kpi testid="kpi-total-pos" label="Active POs" value={kpis.in_progress + kpis.open_pos} sub={`${kpis.total_pos} total`} icon={Package} />
-          <Kpi testid="kpi-accepted" label="Accepted" value={kpis.total_accepted.toLocaleString()} sub={`${kpis.acceptance_rate}% of checked`} accent="text-emerald-700" icon={CheckCircle2} />
-          <Kpi testid="kpi-rejected" label="Rejected" value={kpis.total_rejected.toLocaleString()} sub="Across all stages" accent="text-red-700" icon={XCircle} />
-          <Kpi testid="kpi-rework" label="Rework" value={kpis.total_rework.toLocaleString()} accent="text-amber-700" icon={RotateCcw} />
-        </div>
+        {/* URGENT ATTENTION NEEDED */}
+        <section data-testid="urgent-attention-section">
+          <SectionHeader
+            eyebrow="── Shortfall Detector"
+            title="Urgent Attention Needed"
+            count={alerts?.length ?? undefined}
+            accent="border-rose-300 text-rose-700 bg-rose-50"
+          />
 
-        {/* Bottleneck */}
-        {bottleneck && (
-          <div data-testid="bottleneck-card" className="bg-slate-900 text-white p-6 flex items-center gap-6">
-            <div className="h-14 w-14 bg-[#FF4500] flex items-center justify-center">
-              <AlertTriangle className="h-7 w-7" strokeWidth={2.5} />
-            </div>
-            <div className="flex-1">
-              <div className="mono text-[10px] uppercase tracking-[0.3em] text-[#FF4500]">Bottleneck Stage</div>
-              <div className="display text-2xl font-black tracking-tight mt-1">{bottleneck.label}</div>
-              <div className="mono text-xs text-slate-300 mt-1">
-                {bottleneck.accepted} accepted · {bottleneck.checked} checked · {bottleneck.rejected} rejected
+          <div className="mono text-[11px] text-slate-500 mb-4 max-w-3xl">
+            SKUs on active POs where cumulative rejections mean the current pipeline can no longer
+            reach the PO&apos;s required quantity — even under best-case yield from here on.
+          </div>
+
+          {loading ? (
+            <Card className="rounded-none border-slate-200 p-10 flex items-center justify-center text-slate-500 mono text-xs">
+              <Loader2 className="h-4 w-4 animate-spin mr-2" /> Scanning active POs…
+            </Card>
+          ) : error ? (
+            <Card className="rounded-none border-rose-300 bg-rose-50 p-6 mono text-xs text-rose-700">
+              {error}
+            </Card>
+          ) : alerts.length === 0 ? (
+            <Card className="rounded-none border-emerald-200 bg-emerald-50/60 p-8 flex items-start gap-4">
+              <div className="h-10 w-10 flex items-center justify-center bg-emerald-100 border border-emerald-300 text-emerald-700">
+                <ShieldCheck className="h-5 w-5" strokeWidth={2} />
               </div>
-            </div>
-          </div>
-        )}
-
-        {/* Stage breakdown */}
-        <Card className="rounded-none border-slate-200">
-          <div className="p-6 border-b border-slate-200">
-            <StatLabel>Department-Wise Output</StatLabel>
-            <h2 className="display text-xl font-bold mt-1 text-slate-900">Stage Throughput</h2>
-          </div>
-          <div className="p-6">
-            <ResponsiveContainer width="100%" height={300}>
-              <BarChart data={stage_breakdown} barSize={28}>
-                <CartesianGrid strokeDasharray="2 4" stroke="#e2e8f0" />
-                <XAxis dataKey="label" tick={{ fontSize: 11, fontFamily: "IBM Plex Mono" }} stroke="#94a3b8" />
-                <YAxis tick={{ fontSize: 11, fontFamily: "IBM Plex Mono" }} stroke="#94a3b8" />
-                <Tooltip contentStyle={{ borderRadius: 0, fontFamily: "IBM Plex Mono", fontSize: 12 }} />
-                <Bar dataKey="accepted" fill="#059669" name="Accepted" />
-                <Bar dataKey="rejected" fill="#DC2626" name="Rejected" />
-                <Bar dataKey="rework" fill="#D97706" name="Rework" />
-              </BarChart>
-            </ResponsiveContainer>
-          </div>
-        </Card>
-
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-          {/* Daily output */}
-          <Card className="rounded-none border-slate-200">
-            <div className="p-6 border-b border-slate-200">
-              <StatLabel>Last 7 Days</StatLabel>
-              <h2 className="display text-xl font-bold mt-1 text-slate-900">Daily Accepted Qty</h2>
-            </div>
-            <div className="p-6">
-              {daily_output.length === 0 ? (
-                <div className="text-sm text-slate-500 mono py-10 text-center">No production entries yet.</div>
-              ) : (
-                <ResponsiveContainer width="100%" height={240}>
-                  <LineChart data={daily_output}>
-                    <CartesianGrid strokeDasharray="2 4" stroke="#e2e8f0" />
-                    <XAxis dataKey="date" tick={{ fontSize: 10, fontFamily: "IBM Plex Mono" }} stroke="#94a3b8" />
-                    <YAxis tick={{ fontSize: 11, fontFamily: "IBM Plex Mono" }} stroke="#94a3b8" />
-                    <Tooltip contentStyle={{ borderRadius: 0, fontFamily: "IBM Plex Mono", fontSize: 12 }} />
-                    <Line type="monotone" dataKey="accepted" stroke="#0052CC" strokeWidth={2.5} dot={{ r: 4 }} />
-                  </LineChart>
-                </ResponsiveContainer>
-              )}
-            </div>
-          </Card>
-
-          {/* Checker stats */}
-          <Card className="rounded-none border-slate-200">
-            <div className="p-6 border-b border-slate-200">
-              <StatLabel>Activity</StatLabel>
-              <h2 className="display text-xl font-bold mt-1 text-slate-900">Checker Performance</h2>
-            </div>
-            <div className="p-2">
-              <table className="w-full text-sm">
-                <thead>
-                  <tr className="text-left mono text-[10px] uppercase tracking-widest text-slate-500">
-                    <th className="px-4 py-2">Checker</th>
-                    <th className="px-4 py-2 text-right">Entries</th>
-                    <th className="px-4 py-2 text-right">Accepted</th>
-                    <th className="px-4 py-2 text-right">Rejected</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {checker_stats.length === 0 ? (
-                    <tr><td colSpan={4} className="text-center text-sm text-slate-500 mono py-8">No checker activity yet.</td></tr>
-                  ) : (
-                    checker_stats.map((c, i) => (
-                      <tr key={c.checker} className={i % 2 ? "bg-slate-50" : ""}>
-                        <td className="px-4 py-2 font-semibold text-slate-800">{c.checker}</td>
-                        <td className="px-4 py-2 text-right mono tabular-nums">{c.entries}</td>
-                        <td className="px-4 py-2 text-right mono tabular-nums text-emerald-700">{c.accepted}</td>
-                        <td className="px-4 py-2 text-right mono tabular-nums text-red-700">{c.rejected}</td>
-                      </tr>
-                    ))
-                  )}
-                </tbody>
-              </table>
-            </div>
-          </Card>
-        </div>
-
-        {/* Quick links */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          <Link to="/pos" className="group">
-            <Card className="rounded-none border-slate-200 p-6 flex items-center gap-4 hover:bg-slate-100 transition-colors">
-              <Activity className="h-8 w-8 text-[#0052CC]" strokeWidth={2} />
               <div>
-                <div className="display font-bold text-slate-900">Purchase Orders</div>
-                <div className="text-xs text-slate-500 mono">Upload Excel · Track completion</div>
+                <div className="mono text-[10px] uppercase tracking-[0.2em] text-emerald-700">All Clear</div>
+                <div className="display text-lg font-black text-slate-900 mt-1">
+                  No PO is at risk of shortfall right now.
+                </div>
+                <div className="text-xs text-slate-600 mt-1 mono">
+                  Every active PO has enough OK inventory + upstream capacity to cover its required qty.
+                </div>
               </div>
             </Card>
-          </Link>
-          <Link to="/scanner" className="group">
-            <Card className="rounded-none border-slate-200 p-6 flex items-center gap-4 bg-slate-900 hover:bg-slate-800 text-white transition-colors">
-              <TrendingUp className="h-8 w-8 text-[#FF4500]" strokeWidth={2.5} />
-              <div>
-                <div className="display font-bold">Open Mobile Scanner</div>
-                <div className="text-xs text-slate-300 mono">AI-assisted component check</div>
-              </div>
-            </Card>
-          </Link>
-        </div>
+          ) : (
+            <div className="grid grid-cols-1 xl:grid-cols-2 gap-4" data-testid="shortfall-alerts-grid">
+              {alerts.map((a) => (
+                <ShortfallCard key={`${a.po_id}-${a.sku_id}`} a={a} />
+              ))}
+            </div>
+          )}
+        </section>
+
+        {/* Placeholder note — rest of dashboard will be rebuilt per user's next asks */}
+        <section className="border-t border-dashed border-slate-300 pt-8">
+          <div className="flex items-center gap-3 text-slate-400 mono text-[11px] uppercase tracking-widest">
+            <Factory className="h-4 w-4" />
+            <span>Additional dashboard sections will appear here as you define them.</span>
+          </div>
+        </section>
       </div>
     </div>
   );

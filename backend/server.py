@@ -5847,6 +5847,243 @@ async def serve_file(path: str, request: Request, auth: str = Query(None)):
 
 
 # ============================================================
+# ============================================================
+# DASHBOARD — Shortfall Alerts ("Urgent Attention Needed")
+# ============================================================
+# For every active PO × SKU × Hardware BOM component (in the SKU's finish F),
+# compute whether the *max possible OK sets* this SKU can ever be shipped at
+# is BELOW the PO's required qty. Rejections at forging/machining/polishing/
+# finishing (F) permanently reduce this ceiling. Downstream WIP is
+# SKU-committed and we assume "no more rejections from here on out" — this is
+# a conservative "even in a perfect world, can we still make it?" alert. If
+# the answer is no, this SKU appears on the dashboard as urgent.
+@api.get("/dashboard/shortfall-alerts")
+async def dashboard_shortfall_alerts(_user=Depends(auth_dependency)):
+    active_pos = await db.pos.find(
+        {"status": {"$in": ["confirmed", "in_progress"]}}, {"_id": 0},
+    ).to_list(10000)
+    if not active_pos:
+        return {"alerts": []}
+
+    # SKUs referenced by active POs (for BOM + finish lookup)
+    sku_codes = list({item["sku_code"] for po in active_pos for item in (po.get("items") or [])})
+    skus = await db.skus.find({"code": {"$in": sku_codes}}, {"_id": 0}).to_list(20000)
+    sku_by_code = {s["code"]: s for s in skus}
+
+    # ---- 1) Global per-component hardware totals (pre-finish stages) ----
+    hw_pipeline = [
+        {"$match": {"stage": {"$in": ["forging_check", "machining_check", "polishing_check"]}, "voided_at": None}},
+        {"$group": {"_id": {"cid": "$component_id", "stage": "$stage"},
+                    "ok": {"$sum": "$qty_accepted"}, "ng": {"$sum": "$qty_rejected"}}},
+    ]
+    hw_ok: dict[tuple, float] = {}
+    hw_ng: dict[tuple, float] = {}
+    async for d in db.production_entries.aggregate(hw_pipeline):
+        cid = d["_id"].get("cid"); stg = d["_id"].get("stage")
+        if cid and stg:
+            hw_ok[(cid, stg)] = d.get("ok", 0) or 0
+            hw_ng[(cid, stg)] = d.get("ng", 0) or 0
+
+    # ---- 2) Finishing totals per (cid, finish) ----
+    fin_pipeline = [
+        {"$match": {"stage": "finishing_check", "voided_at": None}},
+        {"$group": {"_id": {"cid": "$component_id", "finish": "$finish"},
+                    "ok": {"$sum": "$qty_accepted"}, "ng": {"$sum": "$qty_rejected"}}},
+    ]
+    fin_ok: dict[tuple, float] = {}
+    fin_ng: dict[tuple, float] = {}
+    async for d in db.production_entries.aggregate(fin_pipeline):
+        cid = d["_id"].get("cid"); f = (d["_id"].get("finish") or "—")
+        if cid:
+            fin_ok[(cid, f)] = d.get("ok", 0) or 0
+            fin_ng[(cid, f)] = d.get("ng", 0) or 0
+
+    # Cache per-component finishing totals (across all finishes)
+    fin_ok_total_by_cid: dict[str, float] = {}
+    fin_ng_total_by_cid: dict[str, float] = {}
+    for (cid, _), v in fin_ok.items():
+        fin_ok_total_by_cid[cid] = fin_ok_total_by_cid.get(cid, 0) + v
+    for (cid, _), v in fin_ng.items():
+        fin_ng_total_by_cid[cid] = fin_ng_total_by_cid.get(cid, 0) + v
+
+    # ---- 3) Packed OK per (po_id, sku_id) — subtract from remaining need ----
+    packed_pipe = [
+        {"$match": {"stage": "packing", "voided_at": None}},
+        {"$group": {"_id": {"po": "$po_id", "sku": "$sku_id"}, "ok": {"$sum": "$qty_accepted"}}},
+    ]
+    packed_map: dict[tuple, float] = {}
+    async for d in db.production_entries.aggregate(packed_pipe):
+        packed_map[(d["_id"].get("po"), d["_id"].get("sku"))] = d.get("ok", 0) or 0
+
+    # ---- 4) Total remaining demand per (cid, finish) across ALL active POs ----
+    # Used to allocate the constrained ceiling pro-rata across competing POs.
+    demand_by_cf: dict[tuple, float] = {}
+    for po in active_pos:
+        for item in (po.get("items") or []):
+            sku = sku_by_code.get(item["sku_code"])
+            if not sku:
+                continue
+            finish = (sku.get("finish") or "—").strip() or "—"
+            already_packed = packed_map.get((po["id"], sku["id"]), 0) or 0
+            remaining_sets = max(0.0, float(item["qty"]) - already_packed)
+            if remaining_sets <= 0:
+                continue
+            for bom in (sku.get("bom") or []):
+                cid = bom.get("component_id"); qps = bom.get("qty_per_sku") or 0
+                if not cid or qps <= 0:
+                    continue
+                demand_by_cf[(cid, finish)] = demand_by_cf.get((cid, finish), 0) + remaining_sets * qps
+
+    # ---- 5) Ceiling per (cid, finish): max OK pieces that CAN still exist in F ----
+    # forge_ok = total OK forged (pre-finish stages don't discriminate by finish)
+    # Losses that permanently reduce the pool: machining_ng, polishing_ng, plus
+    # pieces already committed to other finishes (finishing OK + NG in F' != F).
+    # Ceiling for THIS finish = forge_ok - all_pre_finish_ng - other_finish_commitments - own_finish_ng
+    def ceiling_for(cid: str, finish: str) -> float:
+        forge_ok = hw_ok.get((cid, "forging_check"), 0)
+        mach_ng = hw_ng.get((cid, "machining_check"), 0)
+        pol_ng  = hw_ng.get((cid, "polishing_check"), 0)
+        total_fin_ok = fin_ok_total_by_cid.get(cid, 0)
+        total_fin_ng = fin_ng_total_by_cid.get(cid, 0)
+        my_fin_ok = fin_ok.get((cid, finish), 0)
+        my_fin_ng = fin_ng.get((cid, finish), 0)
+        other_finish_committed = (total_fin_ok - my_fin_ok) + (total_fin_ng - my_fin_ng)
+        return max(0.0, forge_ok - mach_ng - pol_ng - other_finish_committed - my_fin_ng)
+
+    # ---- 6) Cache clients for code→name lookup ----
+    clients = await db.clients.find({}, {"_id": 0}).to_list(2000)
+    client_name_by_code = {c["code"]: c.get("name", "") for c in clients}
+
+    # Cache component metadata for names
+    all_cids = list({cid for (cid, _) in demand_by_cf.keys()})
+    comps = await db.components.find({"id": {"$in": all_cids}}, {"_id": 0}).to_list(20000) if all_cids else []
+    comp_by_id = {c["id"]: c for c in comps}
+
+    # ---- 7) Per active PO × SKU: compute max achievable sets ----
+    alerts = []
+    for po in active_pos:
+        for item in (po.get("items") or []):
+            sku = sku_by_code.get(item["sku_code"])
+            if not sku:
+                continue
+            bom = sku.get("bom") or []
+            if not bom:
+                continue
+            finish = (sku.get("finish") or "—").strip() or "—"
+            required_sets = float(item["qty"])
+            packed_sets_this = packed_map.get((po["id"], sku["id"]), 0) or 0
+            remaining_needed_sets = max(0.0, required_sets - packed_sets_this)
+            if remaining_needed_sets <= 0:
+                continue  # already fulfilled
+
+            bottleneck_component = None
+            bottleneck_max_sets = None
+            per_component: list[dict] = []
+            for b in bom:
+                cid = b.get("component_id"); qps = b.get("qty_per_sku") or 0
+                if not cid or qps <= 0:
+                    continue
+                ceil_pieces = ceiling_for(cid, finish)
+                demand_pieces = demand_by_cf.get((cid, finish), 0)
+                # Fair-share of the ceiling for THIS PO's remaining need:
+                my_remaining_pieces = remaining_needed_sets * qps
+                if demand_pieces > 0:
+                    my_share_pieces = min(my_remaining_pieces, ceil_pieces * (my_remaining_pieces / demand_pieces))
+                else:
+                    my_share_pieces = my_remaining_pieces
+                # Max sets THIS component can support = packed + share/qps
+                max_sets_from_this = packed_sets_this + (my_share_pieces / qps)
+                per_component.append({
+                    "component_id": cid,
+                    "component_code": comp_by_id.get(cid, {}).get("code", b.get("component_code", "")),
+                    "component_name": comp_by_id.get(cid, {}).get("name", b.get("component_name", "")),
+                    "qty_per_sku": qps,
+                    "ceiling_pieces": round(ceil_pieces, 2),
+                    "total_demand_pieces": round(demand_pieces, 2),
+                    "max_sets_from_this": round(max_sets_from_this, 2),
+                })
+                if bottleneck_max_sets is None or max_sets_from_this < bottleneck_max_sets:
+                    bottleneck_max_sets = max_sets_from_this
+                    bottleneck_component = {
+                        "component_id": cid,
+                        "component_code": comp_by_id.get(cid, {}).get("code", b.get("component_code", "")),
+                        "component_name": comp_by_id.get(cid, {}).get("name", b.get("component_name", "")),
+                        "qty_per_sku": qps,
+                    }
+
+            if bottleneck_max_sets is None:
+                continue
+            max_achievable_sets = int(bottleneck_max_sets)
+            if max_achievable_sets >= int(required_sets):
+                continue  # can still fulfil
+
+            # Identify the stage where the loss dominated for the bottleneck component
+            bcid = bottleneck_component["component_id"]
+            bqps = bottleneck_component["qty_per_sku"]
+            losses = {
+                "machining_check": hw_ng.get((bcid, "machining_check"), 0),
+                "polishing_check": hw_ng.get((bcid, "polishing_check"), 0),
+                "finishing_check": fin_ng.get((bcid, finish), 0),
+            }
+            total_rejections = sum(losses.values())
+
+            # Only surface alerts that were CAUSED by rejections. Two guards:
+            #   1. Rejections must have actually happened for this component/finish.
+            #   2. In a HYPOTHETICAL zero-rejection world, this SKU would have been
+            #      fulfillable — i.e., the shortfall is not simply "not enough
+            #      material started" (that belongs on a different widget).
+            if total_rejections <= 0:
+                continue
+
+            # Hypothetical ceiling: pretend no NG anywhere in the pipeline. Only
+            # already-OK-finished pieces committed to OTHER finishes are locked out.
+            other_finish_ok = fin_ok_total_by_cid.get(bcid, 0) - fin_ok.get((bcid, finish), 0)
+            hyp_ceiling_pieces = max(0.0, hw_ok.get((bcid, "forging_check"), 0) - other_finish_ok)
+            demand_pieces = demand_by_cf.get((bcid, finish), 0)
+            my_remaining_pieces = (required_sets - packed_sets_this) * bqps
+            if demand_pieces > 0:
+                hyp_share_pieces = min(my_remaining_pieces, hyp_ceiling_pieces * (my_remaining_pieces / demand_pieces))
+            else:
+                hyp_share_pieces = my_remaining_pieces
+            hyp_max_sets = packed_sets_this + (hyp_share_pieces / bqps if bqps > 0 else 0)
+            if hyp_max_sets < required_sets:
+                # Even without any rejections, this PO couldn't be fulfilled —
+                # so the shortfall is really "not-enough-started", not rejection-driven.
+                continue
+
+            shortfall_sets = int(required_sets) - max_achievable_sets
+            shortfall_pct = (shortfall_sets / required_sets * 100) if required_sets > 0 else 0
+
+            worst_stage = max(losses.items(), key=lambda kv: kv[1])
+
+            alerts.append({
+                "po_id": po["id"],
+                "po_number": po["po_number"],
+                "client_code": po.get("client_code", ""),
+                "client_name": client_name_by_code.get(po.get("client_code", ""), po.get("client_name", "")),
+                "delivery_date": po.get("delivery_date"),
+                "sku_id": sku["id"],
+                "sku_code": sku["code"],
+                "sku_name": sku["name"],
+                "finish": finish,
+                "required_qty": int(required_sets),
+                "packed_ok": int(packed_sets_this),
+                "max_achievable": max_achievable_sets,
+                "shortfall": shortfall_sets,
+                "shortfall_pct": round(shortfall_pct, 1),
+                "bottleneck": bottleneck_component,
+                "bottleneck_stage": worst_stage[0],
+                "bottleneck_stage_label": STAGE_LABELS.get(worst_stage[0], "") if worst_stage[0] else "",
+                "bottleneck_rejected_qty": int(worst_stage[1] or 0),
+                "component_breakdown": per_component,
+            })
+
+    # Worst shortfalls first
+    alerts.sort(key=lambda a: (-a["shortfall_pct"], -a["shortfall"]))
+    return {"alerts": alerts}
+
+
+# ============================================================
 # META
 # ============================================================
 @api.get("/")
