@@ -4,7 +4,7 @@ import api from "@/lib/api";
 import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { AlertTriangle, ArrowRight, Loader2, ShieldCheck, XCircle, Factory } from "lucide-react";
+import { AlertTriangle, ArrowRight, Loader2, ShieldCheck, Factory } from "lucide-react";
 
 const PageHeader = ({ title, sub }) => (
   <div className="px-6 lg:px-10 py-8 border-b border-slate-200 bg-white">
@@ -21,7 +21,7 @@ const SectionHeader = ({ eyebrow, title, count, accent }) => (
     </div>
     {typeof count === "number" && (
       <div className={`mono text-[11px] uppercase tracking-widest px-2.5 py-1 border ${accent}`}>
-        {count} {count === 1 ? "item" : "items"}
+        {count} {count === 1 ? "component" : "components"}
       </div>
     )}
   </div>
@@ -30,7 +30,7 @@ const SectionHeader = ({ eyebrow, title, count, accent }) => (
 function Stat({ label, value, tone = "slate" }) {
   const toneMap = {
     slate: "text-slate-900",
-    red:   "text-rose-700",
+    red: "text-rose-700",
     green: "text-emerald-700",
     amber: "text-amber-700",
   };
@@ -42,14 +42,38 @@ function Stat({ label, value, tone = "slate" }) {
   );
 }
 
+function LifeStageRow({ stage }) {
+  const hasNg = stage.ng > 0;
+  const survival = stage.ok + stage.ng;
+  return (
+    <div
+      data-testid={`life-stage-${stage.stage}`}
+      className={`grid grid-cols-12 gap-2 items-center py-2 px-3 border-b border-slate-100 last:border-b-0 ${
+        hasNg ? "bg-rose-50/60" : "bg-white"
+      }`}
+    >
+      <div className="col-span-5 mono text-xs text-slate-700 truncate">{stage.label}</div>
+      <div className="col-span-2 text-right mono text-sm tabular-nums text-emerald-700 font-bold">
+        {stage.ok.toLocaleString()}
+      </div>
+      <div className={`col-span-2 text-right mono text-sm tabular-nums font-bold ${hasNg ? "text-rose-700" : "text-slate-300"}`}>
+        {hasNg ? `-${stage.ng.toLocaleString()}` : "0"}
+      </div>
+      <div className="col-span-3 text-right mono text-[11px] text-slate-500 tabular-nums">
+        {survival > 0 ? `${stage.ok.toLocaleString()} kept` : "—"}
+      </div>
+    </div>
+  );
+}
+
 function ShortfallCard({ a }) {
   return (
     <div
-      data-testid={`shortfall-card-${a.po_number}-${a.sku_code}`}
+      data-testid={`shortfall-card-${a.po_number}-${a.component_code}-${a.finish}`}
       className="bg-white border-l-4 border-rose-500 border-y border-r border-slate-200 shadow-sm hover:shadow-md transition-shadow"
     >
       <div className="p-5">
-        {/* Top row: client / po / delivery / severity */}
+        {/* Top row: client / po / delivery */}
         <div className="flex items-start justify-between gap-4 flex-wrap">
           <div className="flex items-center gap-3 flex-wrap">
             <Badge variant="outline" className="rounded-none border-slate-300 mono text-[10px] uppercase tracking-wider">
@@ -71,14 +95,14 @@ function ShortfallCard({ a }) {
           </div>
           <Badge className="rounded-none bg-rose-600 hover:bg-rose-600 text-white mono text-[10px] uppercase tracking-widest">
             <AlertTriangle className="h-3 w-3 mr-1" strokeWidth={2.5} />
-            {a.shortfall_pct}% short
+            Bottleneck
           </Badge>
         </div>
 
-        {/* SKU */}
+        {/* Component identity */}
         <div className="mt-3 flex items-baseline gap-3 flex-wrap">
-          <div className="mono text-sm font-bold text-slate-900">{a.sku_code}</div>
-          <div className="text-sm text-slate-700">{a.sku_name}</div>
+          <div className="mono text-base font-bold text-slate-900">{a.component_code}</div>
+          <div className="text-sm text-slate-700">{a.component_name}</div>
           {a.finish && a.finish !== "—" && (
             <Badge variant="outline" className="rounded-none border-slate-300 mono text-[10px]">
               {a.finish}
@@ -86,34 +110,55 @@ function ShortfallCard({ a }) {
           )}
         </div>
 
-        {/* Numbers row */}
-        <div className="mt-4 grid grid-cols-2 sm:grid-cols-4 gap-4 border-t border-slate-200 pt-4">
-          <Stat label="Required" value={a.required_qty.toLocaleString()} />
-          <Stat label="Packed OK" value={a.packed_ok.toLocaleString()} tone="green" />
-          <Stat label="Max Achievable" value={a.max_achievable.toLocaleString()} tone="amber" />
-          <Stat label="Shortfall" value={`-${a.shortfall.toLocaleString()}`} tone="red" />
+        {/* Numbers row (component pieces) */}
+        <div className="mt-4 grid grid-cols-3 gap-4 border-t border-slate-200 pt-4">
+          <Stat label="Required (pcs)" value={a.required_pieces.toLocaleString()} />
+          <Stat label="Max Achievable (pcs)" value={a.max_achievable_pieces.toLocaleString()} tone="amber" />
+          <Stat label="Shortfall (pcs)" value={`-${a.shortfall_pieces.toLocaleString()}`} tone="red" />
         </div>
 
-        {/* Bottleneck */}
-        {a.bottleneck && (
-          <div className="mt-4 bg-rose-50 border border-rose-200 p-3">
-            <div className="mono text-[10px] uppercase tracking-[0.2em] text-rose-700 mb-1">Bottleneck Component</div>
-            <div className="flex items-baseline gap-2 flex-wrap">
-              <span className="mono text-sm font-bold text-slate-900">{a.bottleneck.component_code}</span>
-              <span className="text-sm text-slate-700">{a.bottleneck.component_name}</span>
-              <span className="mono text-[11px] text-slate-500 ml-auto">
-                {a.bottleneck.qty_per_sku} pcs / set
-              </span>
+        {/* Component Life */}
+        <div className="mt-5">
+          <div className="mono text-[10px] uppercase tracking-[0.2em] text-slate-500 mb-2">
+            Component Life · OK ↦ NG at each stage
+          </div>
+          <div className="border border-slate-200">
+            <div className="grid grid-cols-12 gap-2 items-center py-1.5 px-3 bg-slate-100 border-b border-slate-200">
+              <div className="col-span-5 mono text-[10px] uppercase tracking-widest text-slate-600">Stage</div>
+              <div className="col-span-2 text-right mono text-[10px] uppercase tracking-widest text-emerald-700">OK</div>
+              <div className="col-span-2 text-right mono text-[10px] uppercase tracking-widest text-rose-700">Rejected</div>
+              <div className="col-span-3 text-right mono text-[10px] uppercase tracking-widest text-slate-500">Survived</div>
             </div>
-            {a.bottleneck_stage_label && a.bottleneck_rejected_qty > 0 && (
-              <div className="mt-2 flex items-center gap-2 text-xs mono text-rose-800">
-                <XCircle className="h-3.5 w-3.5" />
-                <span>
-                  Heaviest loss at <span className="font-bold">{a.bottleneck_stage_label}</span>:{" "}
-                  <span className="font-bold">{a.bottleneck_rejected_qty.toLocaleString()}</span> rejected
-                </span>
-              </div>
-            )}
+            {a.life_stages.map((s) => (
+              <LifeStageRow key={s.stage} stage={s} />
+            ))}
+          </div>
+          {a.committed_to_other_finishes > 0 && (
+            <div className="mt-2 mono text-[10px] text-slate-500">
+              Note: {a.committed_to_other_finishes.toLocaleString()} pcs of this component are already committed to
+              other finishes (their pool is separate).
+            </div>
+          )}
+        </div>
+
+        {/* Affected SKUs */}
+        {a.affected_skus?.length > 0 && (
+          <div className="mt-4 bg-slate-50 border border-slate-200 p-3">
+            <div className="mono text-[10px] uppercase tracking-[0.2em] text-slate-500 mb-2">
+              SKUs in this PO that need it
+            </div>
+            <div className="space-y-1">
+              {a.affected_skus.map((s) => (
+                <div key={s.sku_code} className="flex items-center gap-2 flex-wrap text-xs">
+                  <span className="mono font-bold text-slate-900">{s.sku_code}</span>
+                  <span className="text-slate-600 truncate max-w-[280px]">{s.sku_name}</span>
+                  <span className="ml-auto mono text-slate-500">
+                    {s.sku_qty} sets × {s.qty_per_sku} ={" "}
+                    <span className="text-slate-900 font-bold">{s.pieces_required.toLocaleString()} pcs</span>
+                  </span>
+                </div>
+              ))}
+            </div>
           </div>
         )}
 
@@ -121,7 +166,7 @@ function ShortfallCard({ a }) {
         <div className="mt-4 flex items-center justify-end">
           <Link to={`/pos/${a.po_id}`}>
             <Button
-              data-testid={`shortfall-open-po-${a.po_number}`}
+              data-testid={`shortfall-open-po-${a.po_number}-${a.component_code}`}
               size="sm"
               variant="outline"
               className="rounded-none mono text-[11px] uppercase tracking-widest border-slate-300 hover:bg-slate-900 hover:text-white hover:border-slate-900"
@@ -158,7 +203,6 @@ export default function Dashboard() {
       <PageHeader sub="── Management View" title="Production Dashboard" />
 
       <div className="p-6 lg:p-10 space-y-8">
-        {/* URGENT ATTENTION NEEDED */}
         <section data-testid="urgent-attention-section">
           <SectionHeader
             eyebrow="── Shortfall Detector"
@@ -168,8 +212,9 @@ export default function Dashboard() {
           />
 
           <div className="mono text-[11px] text-slate-500 mb-4 max-w-3xl">
-            SKUs on active POs where cumulative rejections mean the current pipeline can no longer
-            reach the PO&apos;s required quantity — even under best-case yield from here on.
+            Every component × finish on an active PO where cumulative rejections have permanently
+            reduced the maximum achievable OK pieces below what this PO requires. Life-stage table
+            shows where the loss happened.
           </div>
 
           {loading ? (
@@ -188,23 +233,22 @@ export default function Dashboard() {
               <div>
                 <div className="mono text-[10px] uppercase tracking-[0.2em] text-emerald-700">All Clear</div>
                 <div className="display text-lg font-black text-slate-900 mt-1">
-                  No PO is at risk of shortfall right now.
+                  No component on any active PO is currently a bottleneck.
                 </div>
                 <div className="text-xs text-slate-600 mt-1 mono">
-                  Every active PO has enough OK inventory + upstream capacity to cover its required qty.
+                  Every component has enough OK pieces in the pipeline to cover PO demand.
                 </div>
               </div>
             </Card>
           ) : (
             <div className="grid grid-cols-1 xl:grid-cols-2 gap-4" data-testid="shortfall-alerts-grid">
               {alerts.map((a) => (
-                <ShortfallCard key={`${a.po_id}-${a.sku_id}`} a={a} />
+                <ShortfallCard key={`${a.po_id}-${a.component_id}-${a.finish}`} a={a} />
               ))}
             </div>
           )}
         </section>
 
-        {/* Placeholder note — rest of dashboard will be rebuilt per user's next asks */}
         <section className="border-t border-dashed border-slate-300 pt-8">
           <div className="flex items-center gap-3 text-slate-400 mono text-[11px] uppercase tracking-widest">
             <Factory className="h-4 w-4" />
