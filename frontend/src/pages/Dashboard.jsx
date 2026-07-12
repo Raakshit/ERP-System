@@ -2,7 +2,6 @@ import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import api from "@/lib/api";
 import { Card } from "@/components/ui/card";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { AlertTriangle, ArrowRight, Loader2, ShieldCheck, Factory } from "lucide-react";
 
@@ -26,189 +25,6 @@ const SectionHeader = ({ eyebrow, title, count, accent }) => (
     )}
   </div>
 );
-
-function Stat({ label, value, tone = "slate" }) {
-  const toneMap = {
-    slate: "text-slate-900",
-    red: "text-rose-700",
-    green: "text-emerald-700",
-    amber: "text-amber-700",
-  };
-  return (
-    <div className="flex flex-col">
-      <div className="mono text-[10px] uppercase tracking-[0.2em] text-slate-500">{label}</div>
-      <div className={`display text-2xl font-black tabular-nums mono ${toneMap[tone] || toneMap.slate}`}>{value}</div>
-    </div>
-  );
-}
-
-function LifeStageRow({ stage }) {
-  const hasNg = stage.ng > 0;
-  const survival = stage.ok + stage.ng;
-  return (
-    <div
-      data-testid={`life-stage-${stage.stage}`}
-      className={`grid grid-cols-12 gap-2 items-center py-2 px-3 border-b border-slate-100 last:border-b-0 ${
-        hasNg ? "bg-rose-50/60" : "bg-white"
-      }`}
-    >
-      <div className="col-span-5 mono text-xs text-slate-700 truncate">{stage.label}</div>
-      <div className="col-span-2 text-right mono text-sm tabular-nums text-emerald-700 font-bold">
-        {stage.ok.toLocaleString()}
-      </div>
-      <div className={`col-span-2 text-right mono text-sm tabular-nums font-bold ${hasNg ? "text-rose-700" : "text-slate-300"}`}>
-        {hasNg ? `-${stage.ng.toLocaleString()}` : "0"}
-      </div>
-      <div className="col-span-3 text-right mono text-[11px] text-slate-500 tabular-nums">
-        {survival > 0 ? `${stage.ok.toLocaleString()} kept` : "—"}
-      </div>
-    </div>
-  );
-}
-
-function ShortfallCard({ a }) {
-  return (
-    <div
-      data-testid={`shortfall-card-${a.po_number}-${a.component_code}`}
-      className="bg-white border-l-4 border-rose-500 border-y border-r border-slate-200 shadow-sm hover:shadow-md transition-shadow"
-    >
-      <div className="p-5">
-        {/* Top row: client / po / delivery */}
-        <div className="flex items-start justify-between gap-4 flex-wrap">
-          <div className="flex items-center gap-3 flex-wrap">
-            <Badge variant="outline" className="rounded-none border-slate-300 mono text-[10px] uppercase tracking-wider">
-              {a.client_code}
-            </Badge>
-            <span className="text-slate-400">·</span>
-            <span className="mono text-sm font-bold text-slate-900">PO {a.po_number}</span>
-            {a.client_name && (
-              <span className="text-xs text-slate-500 truncate max-w-[220px]">{a.client_name}</span>
-            )}
-            {a.delivery_date && (
-              <>
-                <span className="text-slate-400">·</span>
-                <span className="mono text-[11px] text-slate-500">
-                  Delivery: <span className="text-slate-700 font-bold">{a.delivery_date}</span>
-                </span>
-              </>
-            )}
-          </div>
-          <Badge className="rounded-none bg-rose-600 hover:bg-rose-600 text-white mono text-[10px] uppercase tracking-widest">
-            <AlertTriangle className="h-3 w-3 mr-1" strokeWidth={2.5} />
-            Bottleneck
-          </Badge>
-        </div>
-
-        {/* Component identity */}
-        <div className="mt-3 flex items-baseline gap-3 flex-wrap">
-          <div className="mono text-base font-bold text-slate-900">{a.component_code}</div>
-          <div className="text-sm text-slate-700">{a.component_name}</div>
-        </div>
-
-        {/* Numbers row (component-level totals) */}
-        <div className="mt-4 grid grid-cols-3 gap-4 border-t border-slate-200 pt-4">
-          <Stat label="Required (pcs)" value={a.required_pieces.toLocaleString()} />
-          <Stat label="Max Achievable (pcs)" value={a.max_achievable_pieces.toLocaleString()} tone="amber" />
-          <Stat label="Shortfall (pcs)" value={`-${a.shortfall_pieces.toLocaleString()}`} tone="red" />
-        </div>
-
-        {/* Hardware Life */}
-        <div className="mt-5">
-          <div className="mono text-[10px] uppercase tracking-[0.2em] text-slate-500 mb-2">
-            Component Life · Hardware Stages
-          </div>
-          <div className="border border-slate-200">
-            <div className="grid grid-cols-12 gap-2 items-center py-1.5 px-3 bg-slate-100 border-b border-slate-200">
-              <div className="col-span-5 mono text-[10px] uppercase tracking-widest text-slate-600">Stage</div>
-              <div className="col-span-2 text-right mono text-[10px] uppercase tracking-widest text-emerald-700">OK</div>
-              <div className="col-span-2 text-right mono text-[10px] uppercase tracking-widest text-rose-700">Rejected</div>
-              <div className="col-span-3 text-right mono text-[10px] uppercase tracking-widest text-slate-500">Survived</div>
-            </div>
-            {a.life_hw_stages.map((s) => (
-              <LifeStageRow key={s.stage} stage={s} />
-            ))}
-          </div>
-        </div>
-
-        {/* Per-Finish Breakdown */}
-        {a.finish_breakdown?.length > 0 && (
-          <div className="mt-5">
-            <div className="mono text-[10px] uppercase tracking-[0.2em] text-slate-500 mb-2">
-              Finishing · Per-Finish for this PO
-            </div>
-            <div className="border border-slate-200">
-              <div className="grid grid-cols-12 gap-2 items-center py-1.5 px-3 bg-slate-100 border-b border-slate-200">
-                <div className="col-span-4 mono text-[10px] uppercase tracking-widest text-slate-600">Finish</div>
-                <div className="col-span-2 text-right mono text-[10px] uppercase tracking-widest text-slate-600">Need</div>
-                <div className="col-span-2 text-right mono text-[10px] uppercase tracking-widest text-emerald-700">Fin OK</div>
-                <div className="col-span-2 text-right mono text-[10px] uppercase tracking-widest text-rose-700">Fin NG</div>
-                <div className="col-span-2 text-right mono text-[10px] uppercase tracking-widest text-rose-700">Short</div>
-              </div>
-              {a.finish_breakdown.map((f) => (
-                <div
-                  key={f.finish}
-                  data-testid={`finish-row-${f.finish}`}
-                  className={`grid grid-cols-12 gap-2 items-center py-2 px-3 border-b border-slate-100 last:border-b-0 ${
-                    f.shortfall_pieces > 0 ? "bg-rose-50/60" : "bg-white"
-                  }`}
-                >
-                  <div className="col-span-4 mono text-xs text-slate-800 truncate">{f.finish}</div>
-                  <div className="col-span-2 text-right mono text-sm tabular-nums text-slate-900 font-bold">
-                    {f.required_pieces.toLocaleString()}
-                  </div>
-                  <div className="col-span-2 text-right mono text-sm tabular-nums text-emerald-700 font-bold">
-                    {f.finish_ok.toLocaleString()}
-                  </div>
-                  <div className={`col-span-2 text-right mono text-sm tabular-nums font-bold ${f.finish_ng > 0 ? "text-rose-700" : "text-slate-300"}`}>
-                    {f.finish_ng > 0 ? `-${f.finish_ng.toLocaleString()}` : "0"}
-                  </div>
-                  <div className={`col-span-2 text-right mono text-sm tabular-nums font-bold ${f.shortfall_pieces > 0 ? "text-rose-700" : "text-slate-300"}`}>
-                    {f.shortfall_pieces > 0 ? `-${f.shortfall_pieces.toLocaleString()}` : "0"}
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
-        )}
-
-        {/* Affected SKUs */}
-        {a.affected_skus?.length > 0 && (
-          <div className="mt-4 bg-slate-50 border border-slate-200 p-3">
-            <div className="mono text-[10px] uppercase tracking-[0.2em] text-slate-500 mb-2">
-              SKUs in this PO that need it
-            </div>
-            <div className="space-y-1">
-              {a.affected_skus.map((s) => (
-                <div key={s.sku_code} className="flex items-center gap-2 flex-wrap text-xs">
-                  <span className="mono font-bold text-slate-900">{s.sku_code}</span>
-                  <span className="text-slate-600 truncate max-w-[280px]">{s.sku_name}</span>
-                  <span className="ml-auto mono text-slate-500">
-                    {s.sku_qty} sets × {s.qty_per_sku} ={" "}
-                    <span className="text-slate-900 font-bold">{s.pieces_required.toLocaleString()} pcs</span>
-                  </span>
-                </div>
-              ))}
-            </div>
-          </div>
-        )}
-
-        {/* Action */}
-        <div className="mt-4 flex items-center justify-end">
-          <Link to={`/pos/${a.po_id}`}>
-            <Button
-              data-testid={`shortfall-open-po-${a.po_number}-${a.component_code}`}
-              size="sm"
-              variant="outline"
-              className="rounded-none mono text-[11px] uppercase tracking-widest border-slate-300 hover:bg-slate-900 hover:text-white hover:border-slate-900"
-            >
-              Open PO Detail <ArrowRight className="h-3.5 w-3.5 ml-2" />
-            </Button>
-          </Link>
-        </div>
-      </div>
-    </div>
-  );
-}
 
 export default function Dashboard() {
   const [alerts, setAlerts] = useState(null);
@@ -241,12 +57,6 @@ export default function Dashboard() {
             accent="border-rose-300 text-rose-700 bg-rose-50"
           />
 
-          <div className="mono text-[11px] text-slate-500 mb-4 max-w-3xl">
-            Every component × finish on an active PO where cumulative rejections have permanently
-            reduced the maximum achievable OK pieces below what this PO requires. Life-stage table
-            shows where the loss happened.
-          </div>
-
           {loading ? (
             <Card className="rounded-none border-slate-200 p-10 flex items-center justify-center text-slate-500 mono text-xs">
               <Loader2 className="h-4 w-4 animate-spin mr-2" /> Scanning active POs…
@@ -265,15 +75,60 @@ export default function Dashboard() {
                 <div className="display text-lg font-black text-slate-900 mt-1">
                   No component on any active PO is currently a bottleneck.
                 </div>
-                <div className="text-xs text-slate-600 mt-1 mono">
-                  Every component has enough OK pieces in the pipeline to cover PO demand.
-                </div>
               </div>
             </Card>
           ) : (
-            <div className="grid grid-cols-1 xl:grid-cols-2 gap-4" data-testid="shortfall-alerts-grid">
+            <div className="bg-white border border-slate-200" data-testid="shortfall-alerts-table">
+              {/* Header */}
+              <div className="grid grid-cols-12 gap-3 items-center px-4 py-2.5 bg-slate-100 border-b border-slate-200 mono text-[10px] uppercase tracking-widest text-slate-600">
+                <div className="col-span-1">Client</div>
+                <div className="col-span-1">PO</div>
+                <div className="col-span-4">Component</div>
+                <div className="col-span-1 text-right">Required</div>
+                <div className="col-span-1 text-right">Max</div>
+                <div className="col-span-1 text-right text-rose-700">Short</div>
+                <div className="col-span-1 text-right text-rose-700">Rejected</div>
+                <div className="col-span-2 text-right">Action</div>
+              </div>
+              {/* Rows */}
               {alerts.map((a) => (
-                <ShortfallCard key={`${a.po_id}-${a.component_id}`} a={a} />
+                <div
+                  key={`${a.po_id}-${a.component_id}`}
+                  data-testid={`shortfall-row-${a.po_number}-${a.component_code}`}
+                  className="grid grid-cols-12 gap-3 items-center px-4 py-3 border-b border-slate-100 last:border-b-0 hover:bg-rose-50/40"
+                >
+                  <div className="col-span-1 mono text-xs font-bold text-slate-900 truncate">{a.client_code}</div>
+                  <div className="col-span-1 mono text-xs font-bold text-slate-900 truncate">{a.po_number}</div>
+                  <div className="col-span-4 flex items-center gap-2 min-w-0">
+                    <AlertTriangle className="h-3.5 w-3.5 text-rose-600 shrink-0" strokeWidth={2.5} />
+                    <span className="mono text-sm font-bold text-slate-900 truncate">{a.component_code}</span>
+                    <span className="text-xs text-slate-500 truncate">{a.component_name}</span>
+                  </div>
+                  <div className="col-span-1 text-right mono text-sm tabular-nums text-slate-900 font-bold">
+                    {a.required_pieces.toLocaleString()}
+                  </div>
+                  <div className="col-span-1 text-right mono text-sm tabular-nums text-amber-700 font-bold">
+                    {a.max_achievable_pieces.toLocaleString()}
+                  </div>
+                  <div className="col-span-1 text-right mono text-sm tabular-nums text-rose-700 font-bold">
+                    -{a.shortfall_pieces.toLocaleString()}
+                  </div>
+                  <div className="col-span-1 text-right mono text-sm tabular-nums text-rose-700 font-bold">
+                    {a.total_rejected_pieces.toLocaleString()}
+                  </div>
+                  <div className="col-span-2 text-right">
+                    <Link to={`/pos/${a.po_id}`}>
+                      <Button
+                        data-testid={`shortfall-open-po-${a.po_number}-${a.component_code}`}
+                        size="sm"
+                        variant="outline"
+                        className="rounded-none mono text-[10px] uppercase tracking-widest border-slate-300 hover:bg-slate-900 hover:text-white hover:border-slate-900"
+                      >
+                        Open PO <ArrowRight className="h-3 w-3 ml-1.5" />
+                      </Button>
+                    </Link>
+                  </div>
+                </div>
               ))}
             </div>
           )}
