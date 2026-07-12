@@ -5481,7 +5481,10 @@ async def mrp_reorder_planning(
     ]):
         consumed_total[d["_id"]] += abs(d.get("qty", 0) or 0)
 
-    # ---- On-hand: opening (GLOBAL) + GLOBAL adjustments − consumption (all-time) ----
+    # ---- On-hand: opening (GLOBAL) + GLOBAL adjustments ----
+    # Note: inventory_adjustments already carries Stores Issue events as NEGATIVE
+    # qty rows, so summing them here naturally nets down on_hand. Do NOT also
+    # subtract `consumed_all_time` — that would double-count issues.
     openings = await db.inventory_openings.find({"client_code": "GLOBAL"}, {"_id": 0}).to_list(20000)
     opening_by_cid = {o["component_id"]: (o.get("opening_machine") or 0) + (o.get("opening_polish") or 0) for o in openings}
     adj_by_cid: dict[str, float] = defaultdict(float)
@@ -5491,7 +5494,8 @@ async def mrp_reorder_planning(
     ]):
         adj_by_cid[d["_id"]] = d.get("qty", 0) or 0
 
-    # All-time consumption — same model: sum of issue events (no time window).
+    # Historical Stores Issue draws — kept purely for display / audit (not part
+    # of on_hand math, which already nets these via adj_by_cid above).
     consumed_all_time: dict[str, float] = defaultdict(float)
     async for d in db.inventory_adjustments.aggregate([
         {"$match": {"type": "issue", "component_id": {"$in": list(cid_set)}}},
@@ -5532,8 +5536,7 @@ async def mrp_reorder_planning(
         cid = c["id"]
         opening = opening_by_cid.get(cid, 0) or 0
         adj = adj_by_cid.get(cid, 0) or 0
-        consumed = consumed_all_time.get(cid, 0) or 0
-        on_hand = max(0.0, opening + adj - consumed)
+        on_hand = max(0.0, opening + adj)
         on_order = on_order_by_cid.get(cid, 0) or 0
         used_in_window = consumed_total.get(cid, 0) or 0
         avg_daily = used_in_window / lookback_days if lookback_days else 0
