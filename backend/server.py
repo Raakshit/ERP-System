@@ -6065,6 +6065,21 @@ async def dashboard_shortfall_alerts(_user=Depends(auth_dependency)):
              "ok": int(hw_ok.get((cid, "polishing_check"), 0)), "ng": int(pol_ng)},
         ]
 
+        # Finishing totals (across all finishes for this component)
+        fin_ok_total_c = int(sum(v for (c, _f), v in fin_ok.items() if c == cid))
+        fin_ng_total_c = int(fin_ng_total)
+
+        # Stages where rejections happened, in order
+        rejected_stages = []
+        if int(forge_ng) > 0:
+            rejected_stages.append({"stage": "forging_check", "label": STAGE_LABELS.get("forging_check", "Forging"), "ng": int(forge_ng)})
+        if int(mach_ng) > 0:
+            rejected_stages.append({"stage": "machining_check", "label": STAGE_LABELS.get("machining_check", "Machining"), "ng": int(mach_ng)})
+        if int(pol_ng) > 0:
+            rejected_stages.append({"stage": "polishing_check", "label": STAGE_LABELS.get("polishing_check", "Polishing"), "ng": int(pol_ng)})
+        if fin_ng_total_c > 0:
+            rejected_stages.append({"stage": "finishing_check", "label": STAGE_LABELS.get("finishing_check", "Finishing"), "ng": fin_ng_total_c})
+
         po = po_by_id.get(po_id, {})
         comp = comp_by_id.get(cid, {})
         alerts.append({
@@ -6080,8 +6095,14 @@ async def dashboard_shortfall_alerts(_user=Depends(auth_dependency)):
             "max_achievable_pieces": total_max,
             "shortfall_pieces": total_short,
             "total_rejected_pieces": total_rejections,
+            "forge_ok": int(forge_ok_c),
+            "machining_ok": int(hw_ok.get((cid, "machining_check"), 0)),
+            "polishing_ok": int(hw_ok.get((cid, "polishing_check"), 0)),
+            "finishing_ok": fin_ok_total_c,
+            "finishing_ng": fin_ng_total_c,
+            "rejected_stages": rejected_stages,
             "life_hw_stages": life_hw,
-            "finish_breakdown": finish_breakdown,   # per-finish rows (Finishing stage)
+            "finish_breakdown": finish_breakdown,
             "affected_skus": all_skus,
         })
 

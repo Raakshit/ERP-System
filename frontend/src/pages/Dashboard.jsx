@@ -83,12 +83,14 @@ export default function Dashboard() {
               <div className="grid grid-cols-12 gap-3 items-center px-4 py-2.5 bg-slate-100 border-b border-slate-200 mono text-[10px] uppercase tracking-widest text-slate-600">
                 <div className="col-span-1">Client</div>
                 <div className="col-span-1">PO</div>
-                <div className="col-span-4">Component</div>
+                <div className="col-span-3">Component</div>
                 <div className="col-span-1 text-right">Required</div>
-                <div className="col-span-1 text-right">Max</div>
-                <div className="col-span-1 text-right text-rose-700">Short</div>
-                <div className="col-span-1 text-right text-rose-700">Rejected</div>
-                <div className="col-span-2 text-right">Action</div>
+                <div className="col-span-1 text-right">Forging</div>
+                <div className="col-span-1 text-right">Machining</div>
+                <div className="col-span-1 text-right">Polishing</div>
+                <div className="col-span-1 text-right">Finishing</div>
+                <div className="col-span-1 text-rose-700">Rejected in</div>
+                <div className="col-span-1 text-right">Action</div>
               </div>
               {/* Rows */}
               {alerts.map((a) => (
@@ -99,7 +101,7 @@ export default function Dashboard() {
                 >
                   <div className="col-span-1 mono text-xs font-bold text-slate-900 truncate">{a.client_code}</div>
                   <div className="col-span-1 mono text-xs font-bold text-slate-900 truncate">{a.po_number}</div>
-                  <div className="col-span-4 flex items-center gap-2 min-w-0">
+                  <div className="col-span-3 flex items-center gap-2 min-w-0">
                     <AlertTriangle className="h-3.5 w-3.5 text-rose-600 shrink-0" strokeWidth={2.5} />
                     <span className="mono text-sm font-bold text-slate-900 truncate">{a.component_code}</span>
                     <span className="text-xs text-slate-500 truncate">{a.component_name}</span>
@@ -107,16 +109,31 @@ export default function Dashboard() {
                   <div className="col-span-1 text-right mono text-sm tabular-nums text-slate-900 font-bold">
                     {a.required_pieces.toLocaleString()}
                   </div>
-                  <div className="col-span-1 text-right mono text-sm tabular-nums text-amber-700 font-bold">
-                    {a.max_achievable_pieces.toLocaleString()}
+                  <div className="col-span-1 text-right mono text-sm tabular-nums text-emerald-700 font-bold">
+                    {a.forge_ok.toLocaleString()}
                   </div>
-                  <div className="col-span-1 text-right mono text-sm tabular-nums text-rose-700 font-bold">
-                    -{a.shortfall_pieces.toLocaleString()}
+                  <div className="col-span-1 text-right mono text-sm tabular-nums text-emerald-700 font-bold">
+                    {a.machining_ok.toLocaleString()}
                   </div>
-                  <div className="col-span-1 text-right mono text-sm tabular-nums text-rose-700 font-bold">
-                    {a.total_rejected_pieces.toLocaleString()}
+                  <div className="col-span-1 text-right mono text-sm tabular-nums text-emerald-700 font-bold">
+                    {a.polishing_ok.toLocaleString()}
                   </div>
-                  <div className="col-span-2 text-right">
+                  <div className="col-span-1 text-right mono text-sm tabular-nums text-emerald-700 font-bold">
+                    {a.finishing_ok.toLocaleString()}
+                  </div>
+                  <div className="col-span-1 flex flex-wrap gap-1">
+                    {a.rejected_stages.map((r) => (
+                      <span
+                        key={r.stage}
+                        data-testid={`rej-chip-${a.component_code}-${r.stage}`}
+                        className="mono text-[10px] uppercase tracking-wider px-1.5 py-0.5 bg-rose-100 text-rose-800 border border-rose-300"
+                        title={`${r.ng.toLocaleString()} rejected`}
+                      >
+                        {r.label} <span className="font-bold">-{r.ng.toLocaleString()}</span>
+                      </span>
+                    ))}
+                  </div>
+                  <div className="col-span-1 text-right">
                     <Link to={`/pos/${a.po_id}`}>
                       <Button
                         data-testid={`shortfall-open-po-${a.po_number}-${a.component_code}`}
@@ -124,7 +141,7 @@ export default function Dashboard() {
                         variant="outline"
                         className="rounded-none mono text-[10px] uppercase tracking-widest border-slate-300 hover:bg-slate-900 hover:text-white hover:border-slate-900"
                       >
-                        Open PO <ArrowRight className="h-3 w-3 ml-1.5" />
+                        Open <ArrowRight className="h-3 w-3 ml-1" />
                       </Button>
                     </Link>
                   </div>
