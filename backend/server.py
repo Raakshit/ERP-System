@@ -5850,11 +5850,13 @@ async def serve_file(path: str, request: Request, auth: str = Query(None)):
 # ============================================================
 # DASHBOARD — Shortfall Alerts ("Urgent Attention Needed")
 # ============================================================
-# One alert card per (Active PO × Hardware component × Finish) whose current
-# rejection losses have permanently reduced the "max achievable OK pieces"
-# below what this PO requires (across all its SKUs using that component in
-# that finish). Card also carries the component's life-cycle numbers at each
-# stage so the owner can see WHERE and WHY the bottleneck formed.
+# One alert per (Active PO × Hardware component) whose cumulative rejections
+# have permanently reduced the max achievable OK pieces below what this PO
+# requires across all finishes. Each card shows the component's life at every
+# hardware stage AND a per-finish breakdown so the owner sees where the pool
+# got eaten. Allocation of the surviving pool between competing finishes is
+# pro-rata by finish demand, so shortfalls in one finish don't hide behind
+# spare capacity claimed by another.
 @api.get("/dashboard/shortfall-alerts")
 async def dashboard_shortfall_alerts(_user=Depends(auth_dependency)):
     active_pos = await db.pos.find(
@@ -5863,12 +5865,11 @@ async def dashboard_shortfall_alerts(_user=Depends(auth_dependency)):
     if not active_pos:
         return {"alerts": []}
 
-    # SKUs referenced by active POs (for BOM + finish lookup)
     sku_codes = list({item["sku_code"] for po in active_pos for item in (po.get("items") or [])})
     skus = await db.skus.find({"code": {"$in": sku_codes}}, {"_id": 0}).to_list(20000)
     sku_by_code = {s["code"]: s for s in skus}
 
-    # ---- 1) Global per-component hardware totals (pre-finish stages) ----
+    # ---- 1) Per-component hardware totals (pre-finish stages) ----
     hw_pipeline = [
         {"$match": {"stage": {"$in": ["forging_check", "machining_check", "polishing_check"]}, "voided_at": None}},
         {"$group": {"_id": {"cid": "$component_id", "stage": "$stage"},
@@ -5896,14 +5897,7 @@ async def dashboard_shortfall_alerts(_user=Depends(auth_dependency)):
             fin_ok[(cid, f)] = d.get("ok", 0) or 0
             fin_ng[(cid, f)] = d.get("ng", 0) or 0
 
-    fin_ok_total_by_cid: dict[str, float] = {}
-    fin_ng_total_by_cid: dict[str, float] = {}
-    for (cid, _), v in fin_ok.items():
-        fin_ok_total_by_cid[cid] = fin_ok_total_by_cid.get(cid, 0) + v
-    for (cid, _), v in fin_ng.items():
-        fin_ng_total_by_cid[cid] = fin_ng_total_by_cid.get(cid, 0) + v
-
-    # ---- 3) Packed OK per (po_id, sku_id) — subtract from remaining need ----
+    # ---- 3) Packed OK per (po_id, sku_id) ----
     packed_pipe = [
         {"$match": {"stage": "packing", "voided_at": None}},
         {"$group": {"_id": {"po": "$po_id", "sku": "$sku_id"}, "ok": {"$sum": "$qty_accepted"}}},
@@ -5912,9 +5906,8 @@ async def dashboard_shortfall_alerts(_user=Depends(auth_dependency)):
     async for d in db.production_entries.aggregate(packed_pipe):
         packed_map[(d["_id"].get("po"), d["_id"].get("sku"))] = d.get("ok", 0) or 0
 
-    # ---- 4) Per-PO demand per (cid, finish): pieces this PO still needs ----
-    # sku_breakup captures which SKUs in this PO drive that demand, for display.
-    po_demand: dict[tuple, dict] = {}  # (po_id, cid, finish) -> {pieces, skus[]}
+    # ---- 4) Per-PO demand per (cid, finish) + list of SKUs driving it ----
+    po_cf_demand: dict[tuple, dict] = {}  # (po_id, cid, finish) -> {pieces, skus[]}
     for po in active_pos:
         for item in (po.get("items") or []):
             sku = sku_by_code.get(item["sku_code"])
@@ -5930,98 +5923,146 @@ async def dashboard_shortfall_alerts(_user=Depends(auth_dependency)):
                 if not cid or qps <= 0:
                     continue
                 key = (po["id"], cid, finish)
-                d = po_demand.setdefault(key, {"pieces_required": 0.0, "skus": []})
+                d = po_cf_demand.setdefault(key, {"pieces_required": 0.0, "skus": []})
                 pieces = remaining_sets * qps
                 d["pieces_required"] += pieces
                 d["skus"].append({
-                    "sku_code": item["sku_code"],
-                    "sku_name": item["sku_name"],
-                    "sku_qty": float(item["qty"]),
-                    "already_packed": already_packed,
-                    "qty_per_sku": qps,
-                    "pieces_required": pieces,
+                    "sku_code": item["sku_code"], "sku_name": item["sku_name"],
+                    "sku_qty": float(item["qty"]), "already_packed": already_packed,
+                    "qty_per_sku": qps, "pieces_required": pieces,
                 })
 
-    # ---- 5) Cross-PO demand per (cid, finish) — for pro-rata allocation ----
+    # ---- 5) Cross-PO demand per (cid, finish) ----
     demand_by_cf: dict[tuple, float] = {}
-    for (_po, cid, finish), d in po_demand.items():
+    for (_po, cid, finish), d in po_cf_demand.items():
         demand_by_cf[(cid, finish)] = demand_by_cf.get((cid, finish), 0) + d["pieces_required"]
 
-    def ceiling_for(cid: str, finish: str) -> float:
+    # ---- 6) Per-cid total demand & finish-share of surviving upstream pool ----
+    demand_by_cid: dict[str, float] = {}
+    finishes_by_cid: dict[str, set] = {}
+    for (cid, finish), pieces in demand_by_cf.items():
+        demand_by_cid[cid] = demand_by_cid.get(cid, 0) + pieces
+        finishes_by_cid.setdefault(cid, set()).add(finish)
+
+    # For each cid: how many pieces are actually alive & recoverable?
+    def alive_pool(cid: str) -> float:
         forge_ok = hw_ok.get((cid, "forging_check"), 0)
         mach_ng = hw_ng.get((cid, "machining_check"), 0)
         pol_ng = hw_ng.get((cid, "polishing_check"), 0)
-        total_fin_ok = fin_ok_total_by_cid.get(cid, 0)
-        total_fin_ng = fin_ng_total_by_cid.get(cid, 0)
-        my_fin_ok = fin_ok.get((cid, finish), 0)
-        my_fin_ng = fin_ng.get((cid, finish), 0)
-        other_finish_committed = (total_fin_ok - my_fin_ok) + (total_fin_ng - my_fin_ng)
-        return max(0.0, forge_ok - mach_ng - pol_ng - other_finish_committed - my_fin_ng)
+        fin_ng_total = sum(v for (c, _f), v in fin_ng.items() if c == cid)
+        return max(0.0, forge_ok - mach_ng - pol_ng - fin_ng_total)
 
-    # ---- 6) Cache clients + components metadata ----
+    def committed_ok_pieces_in_other_finishes(cid: str, finish: str) -> float:
+        # OK-finished pieces already in other finishes' pools; NOT available to this finish.
+        return sum(v for (c, f), v in fin_ok.items() if c == cid and f != finish)
+
+    # Allocate available_in_F = fin_ok[F] + (upstream_unfinished * demand[F]/total_demand[cid])
+    # where upstream_unfinished = alive_pool - sum(fin_ok across finishes)
+    def available_for_cf(cid: str, finish: str) -> float:
+        total_alive = alive_pool(cid)
+        total_committed_ok = sum(v for (c, _f), v in fin_ok.items() if c == cid)
+        upstream_unfinished = max(0.0, total_alive - total_committed_ok)
+        total_demand_cid = demand_by_cid.get(cid, 0)
+        if total_demand_cid <= 0:
+            return 0.0
+        my_finish_demand = demand_by_cf.get((cid, finish), 0)
+        share = upstream_unfinished * (my_finish_demand / total_demand_cid)
+        return fin_ok.get((cid, finish), 0) + share
+
+    # ---- 7) Cache clients + components metadata ----
     clients = await db.clients.find({}, {"_id": 0}).to_list(2000)
     client_name_by_code = {c["code"]: c.get("name", "") for c in clients}
-    all_cids = list({cid for (_po, cid, _f) in po_demand.keys()})
+    all_cids = list({cid for (_po, cid, _f) in po_cf_demand.keys()})
     comps = await db.components.find({"id": {"$in": all_cids}}, {"_id": 0}).to_list(20000) if all_cids else []
     comp_by_id = {c["id"]: c for c in comps}
     po_by_id = {p["id"]: p for p in active_pos}
 
-    # ---- 7) Build one alert per (PO, component, finish) in shortfall ----
+    # ---- 8) Build alerts per (PO, cid) aggregating all finishes ----
+    # Bucket PO demand by (po, cid)
+    by_po_cid: dict[tuple, list] = {}
+    for (po_id, cid, finish), d in po_cf_demand.items():
+        by_po_cid.setdefault((po_id, cid), []).append((finish, d))
+
     alerts = []
-    for (po_id, cid, finish), d in po_demand.items():
-        required_pieces = d["pieces_required"]
-        if required_pieces <= 0:
+    for (po_id, cid), rows in by_po_cid.items():
+        # Total component pieces required by this PO
+        total_required = sum(r[1]["pieces_required"] for r in rows)
+        if total_required <= 0:
             continue
 
-        ceil_pieces = ceiling_for(cid, finish)
-        total_demand = demand_by_cf.get((cid, finish), 0)
-        # Pro-rata this PO's share of the constrained ceiling
-        if total_demand > 0:
-            my_share = min(required_pieces, ceil_pieces * (required_pieces / total_demand))
-        else:
-            my_share = required_pieces
-        max_achievable_pieces = int(my_share)
-        if max_achievable_pieces >= int(required_pieces):
-            continue  # not short
+        # Per-finish breakdown for this PO/cid
+        finish_breakdown = []
+        po_max_pieces = 0.0
+        all_skus: list = []
+        any_finish_rejections = False
 
-        # Rejections that reduce this (cid, finish) pool. Pre-finish rejections
-        # (machining/polishing) are cross-finish; finishing rejections are
-        # per-finish. Other-finish OK/NG "steal" from this pool too.
-        forge_ok = hw_ok.get((cid, "forging_check"), 0)
-        mach_ok = hw_ok.get((cid, "machining_check"), 0)
+        # Also compute the "hypothetical no-rejection" total for the filter guard
+        forge_ok_c = hw_ok.get((cid, "forging_check"), 0)
+        hyp_alive_all_finishes = forge_ok_c  # no NG anywhere in hypothetical world
+
+        for finish, d in sorted(rows, key=lambda x: -x[1]["pieces_required"]):
+            req = d["pieces_required"]
+            avail_pieces = available_for_cf(cid, finish)
+            # PO's share within this finish (across competing POs on the same finish)
+            total_finish_demand = demand_by_cf.get((cid, finish), 0)
+            if total_finish_demand > 0:
+                po_share = min(req, avail_pieces * (req / total_finish_demand))
+            else:
+                po_share = 0.0
+            po_share = int(po_share)
+            short = max(0, int(req) - po_share)
+            po_max_pieces += po_share
+            all_skus.extend(d["skus"])
+
+            f_ng = int(fin_ng.get((cid, finish), 0))
+            if f_ng > 0:
+                any_finish_rejections = True
+
+            finish_breakdown.append({
+                "finish": finish,
+                "required_pieces": int(req),
+                "available_pieces": po_share,
+                "shortfall_pieces": short,
+                "finish_ok": int(fin_ok.get((cid, finish), 0)),
+                "finish_ng": f_ng,
+                "sku_codes": [s["sku_code"] for s in d["skus"]],
+            })
+
+        total_max = int(po_max_pieces)
+        total_short = int(total_required) - total_max
+        if total_short <= 0:
+            continue
+
+        # Rejection-caused guard: any NG in the pipeline for this component?
         mach_ng = hw_ng.get((cid, "machining_check"), 0)
-        pol_ok = hw_ok.get((cid, "polishing_check"), 0)
         pol_ng = hw_ng.get((cid, "polishing_check"), 0)
-        my_fin_ok = fin_ok.get((cid, finish), 0)
-        my_fin_ng = fin_ng.get((cid, finish), 0)
-        total_rejections = mach_ng + pol_ng + my_fin_ng
+        forge_ng = hw_ng.get((cid, "forging_check"), 0)
+        fin_ng_total = sum(v for (c, _f), v in fin_ng.items() if c == cid)
+        total_rejections = int(mach_ng + pol_ng + forge_ng + fin_ng_total)
         if total_rejections <= 0:
-            continue  # shortfall not rejection-driven
+            continue
 
-        # Hypothetical zero-rejection ceiling — filters out "not-enough-started"
-        other_finish_ok = fin_ok_total_by_cid.get(cid, 0) - my_fin_ok
-        hyp_ceiling = max(0.0, forge_ok - other_finish_ok)
-        if total_demand > 0:
-            hyp_share = min(required_pieces, hyp_ceiling * (required_pieces / total_demand))
+        # Hypothetical (zero-rejection) — would we have been able to meet this PO's demand
+        # given only supply-vs-demand math? If not, shortfall is not rejection-driven.
+        # In a zero-rejection world, alive_pool = forge_ok. Committed OK pool = 0 in hypothetical
+        # (since even OK pieces don't lock out other finishes when we're testing "would rejection have helped").
+        # This PO's share of hypothetical supply:
+        total_demand_cid = demand_by_cid.get(cid, 0)
+        if total_demand_cid > 0:
+            hyp_share = min(total_required, hyp_alive_all_finishes * (total_required / total_demand_cid))
         else:
-            hyp_share = required_pieces
-        if hyp_share < required_pieces:
-            continue  # shortfall wouldn't disappear even with zero NG → skip
+            hyp_share = total_required
+        if hyp_share < total_required:
+            continue  # Not-enough-forged case — belongs elsewhere.
 
-        shortfall_pieces = int(required_pieces) - max_achievable_pieces
-
-        # Component life: OK + NG per stage. For finishing we report both the
-        # in-finish numbers (what actually matters for this alert) AND totals
-        # in other finishes as "committed elsewhere" for context.
-        life_stages = [
+        # Component life at hardware stages (before finish is assigned)
+        life_hw = [
             {"stage": "forging_check", "label": STAGE_LABELS.get("forging_check", "Forging"),
-             "ok": int(forge_ok), "ng": int(hw_ng.get((cid, "forging_check"), 0)), "scope": "component"},
+             "ok": int(forge_ok_c), "ng": int(forge_ng)},
             {"stage": "machining_check", "label": STAGE_LABELS.get("machining_check", "Machining"),
-             "ok": int(mach_ok), "ng": int(mach_ng), "scope": "component"},
+             "ok": int(hw_ok.get((cid, "machining_check"), 0)), "ng": int(mach_ng)},
             {"stage": "polishing_check", "label": STAGE_LABELS.get("polishing_check", "Polishing"),
-             "ok": int(pol_ok), "ng": int(pol_ng), "scope": "component"},
-            {"stage": "finishing_check", "label": f"{STAGE_LABELS.get('finishing_check', 'Finishing')} · {finish}",
-             "ok": int(my_fin_ok), "ng": int(my_fin_ng), "scope": "finish"},
+             "ok": int(hw_ok.get((cid, "polishing_check"), 0)), "ng": int(pol_ng)},
         ]
 
         po = po_by_id.get(po_id, {})
@@ -6035,17 +6076,15 @@ async def dashboard_shortfall_alerts(_user=Depends(auth_dependency)):
             "component_id": cid,
             "component_code": comp.get("code", ""),
             "component_name": comp.get("name", ""),
-            "finish": finish,
-            "required_pieces": int(required_pieces),
-            "max_achievable_pieces": max_achievable_pieces,
-            "shortfall_pieces": shortfall_pieces,
-            "total_rejected_pieces": int(total_rejections),
-            "committed_to_other_finishes": int(other_finish_ok + (fin_ng_total_by_cid.get(cid, 0) - my_fin_ng)),
-            "affected_skus": sorted(d["skus"], key=lambda x: -x["pieces_required"]),
-            "life_stages": life_stages,
+            "required_pieces": int(total_required),
+            "max_achievable_pieces": total_max,
+            "shortfall_pieces": total_short,
+            "total_rejected_pieces": total_rejections,
+            "life_hw_stages": life_hw,
+            "finish_breakdown": finish_breakdown,   # per-finish rows (Finishing stage)
+            "affected_skus": all_skus,
         })
 
-    # Worst shortfalls first (biggest absolute piece deficit)
     alerts.sort(key=lambda a: (-a["shortfall_pieces"], a["po_number"], a["component_code"]))
     return {"alerts": alerts}
 

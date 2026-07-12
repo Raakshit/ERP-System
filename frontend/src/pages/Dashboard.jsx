@@ -69,7 +69,7 @@ function LifeStageRow({ stage }) {
 function ShortfallCard({ a }) {
   return (
     <div
-      data-testid={`shortfall-card-${a.po_number}-${a.component_code}-${a.finish}`}
+      data-testid={`shortfall-card-${a.po_number}-${a.component_code}`}
       className="bg-white border-l-4 border-rose-500 border-y border-r border-slate-200 shadow-sm hover:shadow-md transition-shadow"
     >
       <div className="p-5">
@@ -103,24 +103,19 @@ function ShortfallCard({ a }) {
         <div className="mt-3 flex items-baseline gap-3 flex-wrap">
           <div className="mono text-base font-bold text-slate-900">{a.component_code}</div>
           <div className="text-sm text-slate-700">{a.component_name}</div>
-          {a.finish && a.finish !== "—" && (
-            <Badge variant="outline" className="rounded-none border-slate-300 mono text-[10px]">
-              {a.finish}
-            </Badge>
-          )}
         </div>
 
-        {/* Numbers row (component pieces) */}
+        {/* Numbers row (component-level totals) */}
         <div className="mt-4 grid grid-cols-3 gap-4 border-t border-slate-200 pt-4">
           <Stat label="Required (pcs)" value={a.required_pieces.toLocaleString()} />
           <Stat label="Max Achievable (pcs)" value={a.max_achievable_pieces.toLocaleString()} tone="amber" />
           <Stat label="Shortfall (pcs)" value={`-${a.shortfall_pieces.toLocaleString()}`} tone="red" />
         </div>
 
-        {/* Component Life */}
+        {/* Hardware Life */}
         <div className="mt-5">
           <div className="mono text-[10px] uppercase tracking-[0.2em] text-slate-500 mb-2">
-            Component Life · OK ↦ NG at each stage
+            Component Life · Hardware Stages
           </div>
           <div className="border border-slate-200">
             <div className="grid grid-cols-12 gap-2 items-center py-1.5 px-3 bg-slate-100 border-b border-slate-200">
@@ -129,17 +124,52 @@ function ShortfallCard({ a }) {
               <div className="col-span-2 text-right mono text-[10px] uppercase tracking-widest text-rose-700">Rejected</div>
               <div className="col-span-3 text-right mono text-[10px] uppercase tracking-widest text-slate-500">Survived</div>
             </div>
-            {a.life_stages.map((s) => (
+            {a.life_hw_stages.map((s) => (
               <LifeStageRow key={s.stage} stage={s} />
             ))}
           </div>
-          {a.committed_to_other_finishes > 0 && (
-            <div className="mt-2 mono text-[10px] text-slate-500">
-              Note: {a.committed_to_other_finishes.toLocaleString()} pcs of this component are already committed to
-              other finishes (their pool is separate).
-            </div>
-          )}
         </div>
+
+        {/* Per-Finish Breakdown */}
+        {a.finish_breakdown?.length > 0 && (
+          <div className="mt-5">
+            <div className="mono text-[10px] uppercase tracking-[0.2em] text-slate-500 mb-2">
+              Finishing · Per-Finish for this PO
+            </div>
+            <div className="border border-slate-200">
+              <div className="grid grid-cols-12 gap-2 items-center py-1.5 px-3 bg-slate-100 border-b border-slate-200">
+                <div className="col-span-4 mono text-[10px] uppercase tracking-widest text-slate-600">Finish</div>
+                <div className="col-span-2 text-right mono text-[10px] uppercase tracking-widest text-slate-600">Need</div>
+                <div className="col-span-2 text-right mono text-[10px] uppercase tracking-widest text-emerald-700">Fin OK</div>
+                <div className="col-span-2 text-right mono text-[10px] uppercase tracking-widest text-rose-700">Fin NG</div>
+                <div className="col-span-2 text-right mono text-[10px] uppercase tracking-widest text-rose-700">Short</div>
+              </div>
+              {a.finish_breakdown.map((f) => (
+                <div
+                  key={f.finish}
+                  data-testid={`finish-row-${f.finish}`}
+                  className={`grid grid-cols-12 gap-2 items-center py-2 px-3 border-b border-slate-100 last:border-b-0 ${
+                    f.shortfall_pieces > 0 ? "bg-rose-50/60" : "bg-white"
+                  }`}
+                >
+                  <div className="col-span-4 mono text-xs text-slate-800 truncate">{f.finish}</div>
+                  <div className="col-span-2 text-right mono text-sm tabular-nums text-slate-900 font-bold">
+                    {f.required_pieces.toLocaleString()}
+                  </div>
+                  <div className="col-span-2 text-right mono text-sm tabular-nums text-emerald-700 font-bold">
+                    {f.finish_ok.toLocaleString()}
+                  </div>
+                  <div className={`col-span-2 text-right mono text-sm tabular-nums font-bold ${f.finish_ng > 0 ? "text-rose-700" : "text-slate-300"}`}>
+                    {f.finish_ng > 0 ? `-${f.finish_ng.toLocaleString()}` : "0"}
+                  </div>
+                  <div className={`col-span-2 text-right mono text-sm tabular-nums font-bold ${f.shortfall_pieces > 0 ? "text-rose-700" : "text-slate-300"}`}>
+                    {f.shortfall_pieces > 0 ? `-${f.shortfall_pieces.toLocaleString()}` : "0"}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
 
         {/* Affected SKUs */}
         {a.affected_skus?.length > 0 && (
@@ -243,7 +273,7 @@ export default function Dashboard() {
           ) : (
             <div className="grid grid-cols-1 xl:grid-cols-2 gap-4" data-testid="shortfall-alerts-grid">
               {alerts.map((a) => (
-                <ShortfallCard key={`${a.po_id}-${a.component_id}-${a.finish}`} a={a} />
+                <ShortfallCard key={`${a.po_id}-${a.component_id}`} a={a} />
               ))}
             </div>
           )}
