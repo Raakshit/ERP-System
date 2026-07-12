@@ -5085,30 +5085,16 @@ async def inventory_global_components(_user=Depends(auth_dependency)):
     async for d in db.inventory_adjustments.aggregate(adj_pipeline):
         adj_by_cid[d["_id"]] = d.get("qty", 0) or 0
 
-    # Consumption from production entries (assembly + packing stages)
-    sku_pipeline = [
-        {"$match": {"sku_id": {"$ne": None}, "stage": {"$in": ["assembly", "packing"]}, "voided_at": None}},
-        {"$group": {"_id": {"sid": "$sku_id", "stage": "$stage"}, "qty": {"$sum": {"$add": ["$qty_accepted", "$qty_rejected"]}}}},
-    ]
-    sku_totals = [d async for d in db.production_entries.aggregate(sku_pipeline)]
-    sku_ids = list({d["_id"]["sid"] for d in sku_totals})
-    skus_cached = await db.skus.find({"id": {"$in": sku_ids}}, {"_id": 0}).to_list(10000)
-    sku_by_id = {s["id"]: s for s in skus_cached}
+    # Consumption for non-Hardware inventory is DRIVEN EXCLUSIVELY by Stores
+    # Issue events (inventory_adjustments where type='issue', stored with
+    # NEGATIVE qty). WIP production entries at Assembly / Packing DO NOT
+    # decrement this pool — that's tracked separately via the WIP flow.
     consumed_by_cid: dict[str, float] = {}
-    for d in sku_totals:
-        sid = d["_id"]["sid"]
-        stg = d["_id"]["stage"]
-        sd = sku_by_id.get(sid)
-        if not sd:
-            continue
-        q = d.get("qty", 0) or 0
-        if stg == "assembly":
-            for bucket_key in ("assembly_items", "fasteners_items"):
-                for bom in (sd.get(bucket_key) or []):
-                    consumed_by_cid[bom["component_id"]] = consumed_by_cid.get(bom["component_id"], 0) + q * bom["qty_per_sku"]
-        elif stg == "packing":
-            for bom in (sd.get("packaging_items") or []):
-                consumed_by_cid[bom["component_id"]] = consumed_by_cid.get(bom["component_id"], 0) + q * bom["qty_per_sku"]
+    async for d in db.inventory_adjustments.aggregate([
+        {"$match": {"client_code": "GLOBAL", "type": "issue"}},
+        {"$group": {"_id": "$component_id", "qty": {"$sum": "$qty"}}},
+    ]):
+        consumed_by_cid[d["_id"]] = abs(d.get("qty", 0) or 0)
 
     # ---- Reservation: demand across confirmed + in_progress POs ----
     # For each non-HW component, reserved qty = sum across all active PO line items
@@ -5159,9 +5145,9 @@ async def inventory_global_components(_user=Depends(auth_dependency)):
     for c in comps:
         cid = c["id"]
         op = opening_by_cid.get(cid, 0)
-        ad = adj_by_cid.get(cid, 0)
-        co = consumed_by_cid.get(cid, 0)
-        on_hand = max(0.0, op + ad - co)
+        ad = adj_by_cid.get(cid, 0)   # already nets Stores Issue events (negative qty)
+        co = consumed_by_cid.get(cid, 0)  # display-only breakdown of Stores Issue draws
+        on_hand = max(0.0, op + ad)
         reserved = reserved_by_cid.get(cid, 0) or 0
         available = on_hand - reserved  # can be negative — signals overcommit
         rows.append({
