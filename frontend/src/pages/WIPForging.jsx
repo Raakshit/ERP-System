@@ -9,6 +9,7 @@ import { Flame, Loader2, ArrowRight, ChevronDown, ChevronRight, Search } from "l
 import { toast } from "sonner";
 import WIPReportButton from "@/components/WIPReportButton";
 import RecentEntriesDrawer from "@/components/RecentEntriesDrawer";
+import StageDailyRegisterAllPOs from "@/components/StageDailyRegisterAllPOs";
 
 /**
  * Forging / Casting WIP entry — first hardware stage.
@@ -88,7 +89,9 @@ export default function WIPForging() {
         <WIPReportButton stage="forging_check" accentClass="bg-orange-600 hover:bg-orange-700" />
       </div>
 
-      <HandoffRejectedBar stage="forging_check" onChange={() => refresh(poId)} />
+      <HandoffRejectedBar stage="forging_check" onChange={() => loadSummary(poId)} />
+
+      <StageDailyRegisterAllPOs stage="forging_check" accentClass="bg-orange-600 hover:bg-orange-700" />
 
       {/* Pickers */}
       <Card className="rounded-none border-slate-200">

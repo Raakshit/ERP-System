@@ -10,6 +10,7 @@ import { ShieldCheck, Loader2, ArrowRight, Warehouse, Search } from "lucide-reac
 import { toast } from "sonner";
 import WIPReportButton from "@/components/WIPReportButton";
 import RecentEntriesDrawer from "@/components/RecentEntriesDrawer";
+import StageDailyRegisterAllPOs from "@/components/StageDailyRegisterAllPOs";
 
 /**
  * Final Checking WIP entry — sixth stage. SKU-level QA on assembled units.
@@ -87,6 +88,8 @@ export default function WIPFinalChecking() {
 
       <HandoffIncomingBar stage="final_checking" onChange={() => refresh(poId)} />
       <HandoffRejectedBar stage="final_checking" onChange={() => refresh(poId)} />
+
+      <StageDailyRegisterAllPOs stage="final_checking" accentClass="bg-teal-600 hover:bg-teal-700" />
 
       {/* Pickers */}
       <Card className="rounded-none border-slate-200">

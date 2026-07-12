@@ -10,6 +10,7 @@ import { Sparkles, Loader2, ArrowRight, ChevronDown, ChevronRight, Warehouse, Se
 import { toast } from "sonner";
 import WIPReportButton from "@/components/WIPReportButton";
 import RecentEntriesDrawer from "@/components/RecentEntriesDrawer";
+import StageDailyRegisterAllPOs from "@/components/StageDailyRegisterAllPOs";
 
 /**
  * Polishing WIP entry — third hardware stage.
@@ -96,6 +97,8 @@ export default function WIPPolishing() {
 
       <HandoffIncomingBar stage="polishing_check" onChange={() => refresh(poId)} />
       <HandoffRejectedBar stage="polishing_check" onChange={() => refresh(poId)} />
+
+      <StageDailyRegisterAllPOs stage="polishing_check" accentClass="bg-violet-600 hover:bg-violet-700" />
 
       {/* Pickers */}
       <Card className="rounded-none border-slate-200">

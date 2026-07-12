@@ -10,6 +10,7 @@ import { Layers, Loader2, ArrowRight, ChevronDown, ChevronRight, AlertTriangle, 
 import { toast } from "sonner";
 import WIPReportButton from "@/components/WIPReportButton";
 import RecentEntriesDrawer from "@/components/RecentEntriesDrawer";
+import StageDailyRegisterAllPOs from "@/components/StageDailyRegisterAllPOs";
 
 /**
  * Assembly WIP entry — fifth stage. SKU-level (not component-level).
@@ -92,6 +93,8 @@ export default function WIPAssembly() {
 
       <HandoffIncomingBar stage="assembly" onChange={() => refresh(poId)} />
       <HandoffRejectedBar stage="assembly" onChange={() => refresh(poId)} />
+
+      <StageDailyRegisterAllPOs stage="assembly" accentClass="bg-emerald-600 hover:bg-emerald-700" />
 
       {/* Pickers */}
       <Card className="rounded-none border-slate-200">

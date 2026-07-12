@@ -10,6 +10,7 @@ import { Brush, Loader2, ArrowRight, ChevronDown, ChevronRight, Warehouse, Palet
 import { toast } from "sonner";
 import WIPReportButton from "@/components/WIPReportButton";
 import RecentEntriesDrawer from "@/components/RecentEntriesDrawer";
+import StageDailyRegisterAllPOs from "@/components/StageDailyRegisterAllPOs";
 
 /**
  * Finishing WIP entry — fourth hardware stage.
@@ -102,6 +103,8 @@ export default function WIPFinishing() {
 
       <HandoffIncomingBar stage="finishing_check" onChange={() => refresh(poId)} />
       <HandoffRejectedBar stage="finishing_check" onChange={() => refresh(poId)} />
+
+      <StageDailyRegisterAllPOs stage="finishing_check" accentClass="bg-rose-600 hover:bg-rose-700" />
 
       {/* Pickers */}
       <Card className="rounded-none border-slate-200">

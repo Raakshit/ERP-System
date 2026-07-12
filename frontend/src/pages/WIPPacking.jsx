@@ -10,6 +10,7 @@ import { Package, Loader2, Warehouse, CheckCircle2, Search, ChevronDown, Chevron
 import { toast } from "sonner";
 import WIPReportButton from "@/components/WIPReportButton";
 import RecentEntriesDrawer from "@/components/RecentEntriesDrawer";
+import StageDailyRegisterAllPOs from "@/components/StageDailyRegisterAllPOs";
 
 /**
  * Packing WIP entry — seventh / final stage. SKU-level dispatch packing.
@@ -87,6 +88,8 @@ export default function WIPPacking() {
 
       <HandoffIncomingBar stage="packing" onChange={() => refresh(poId)} />
       <HandoffRejectedBar stage="packing" onChange={() => refresh(poId)} />
+
+      <StageDailyRegisterAllPOs stage="packing" accentClass="bg-indigo-600 hover:bg-indigo-700" />
 
       {/* Pickers */}
       <Card className="rounded-none border-slate-200">

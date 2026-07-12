@@ -10,6 +10,7 @@ import { Cog, Loader2, ArrowRight, ChevronDown, ChevronRight, Warehouse, Search 
 import { toast } from "sonner";
 import WIPReportButton from "@/components/WIPReportButton";
 import RecentEntriesDrawer from "@/components/RecentEntriesDrawer";
+import StageDailyRegisterAllPOs from "@/components/StageDailyRegisterAllPOs";
 
 /**
  * Machining WIP entry — second hardware stage.
@@ -105,6 +106,8 @@ export default function WIPMachining() {
 
       <HandoffIncomingBar stage="machining_check" onChange={() => refresh(poId)} />
       <HandoffRejectedBar stage="machining_check" onChange={() => refresh(poId)} />
+
+      <StageDailyRegisterAllPOs stage="machining_check" accentClass="bg-blue-600 hover:bg-blue-700" />
 
       {/* Pickers */}
       <Card className="rounded-none border-slate-200">
