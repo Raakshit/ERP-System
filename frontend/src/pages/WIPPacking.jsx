@@ -6,7 +6,7 @@ import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Package, Loader2, Warehouse, CheckCircle2, Search } from "lucide-react";
+import { Package, Loader2, Warehouse, CheckCircle2, Search, ChevronDown, ChevronRight, Boxes } from "lucide-react";
 import { toast } from "sonner";
 import WIPReportButton from "@/components/WIPReportButton";
 import RecentEntriesDrawer from "@/components/RecentEntriesDrawer";
@@ -158,10 +158,10 @@ export default function WIPPacking() {
               <div className="px-4 py-2.5 border-b border-slate-200 bg-white flex items-center justify-end">
                 <div className="relative w-72">
                   <Search className="h-3.5 w-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400" />
-                  <Input data-testid="packing-sku-search" placeholder="Search SKU, finish, dibbi or carton…" value={query} onChange={(e) => setQuery(e.target.value)} className="rounded-none pl-8 h-8 text-xs" />
+                  <Input data-testid="packing-sku-search" placeholder="Search SKU, finish…" value={query} onChange={(e) => setQuery(e.target.value)} className="rounded-none pl-8 h-8 text-xs" />
                 </div>
               </div>
-              <PackingTable rows={summary.skus.filter((r) => !query.trim() || `${r.sku_code} ${r.sku_name} ${r.finish} ${r.inner_box_code || ""} ${r.carton_code || ""}`.toLowerCase().includes(query.trim().toLowerCase()))} poId={poId} onRecorded={() => refresh(poId)} />
+              <PackingTable rows={summary.skus.filter((r) => !query.trim() || `${r.sku_code} ${r.sku_name} ${r.finish}`.toLowerCase().includes(query.trim().toLowerCase()))} poId={poId} onRecorded={() => refresh(poId)} />
             </>
           )}
         </Card>
@@ -177,13 +177,10 @@ function PackingTable({ rows, poId, onRecorded }) {
       <table className="w-full text-sm">
         <thead className="bg-white border-b border-slate-200">
           <tr className="text-left mono text-[10px] uppercase tracking-widest text-slate-600">
+            <th className="px-2 py-3 w-8"></th>
             <th className="px-3 py-3">SKU</th>
             <th className="px-3 py-3">Finish</th>
             <th className="px-3 py-3 text-right">PO Qty</th>
-            <th className="px-3 py-3">Dibbi No.</th>
-            <th className="px-3 py-3 text-right">Inner Box Qty</th>
-            <th className="px-3 py-3">Carton No.</th>
-            <th className="px-3 py-3 text-right">Carton Box Qty</th>
             <th className="px-3 py-3 text-right">Packing Store</th>
             <th className="px-3 py-3 text-right">Packed OK</th>
             <th className="px-3 py-3 text-right">Cartons Packed</th>
@@ -204,10 +201,58 @@ function PackingTable({ rows, poId, onRecorded }) {
   );
 }
 
+function PackagingBomPanel({ row }) {
+  const bom = row.packaging_bom || [];
+  if (bom.length === 0) {
+    return (
+      <div className="p-4 mono text-[11px] text-slate-500">
+        No Packaging BOM defined for this SKU. Add packaging items from the SKU master to see them here.
+      </div>
+    );
+  }
+  return (
+    <div className="p-4">
+      <div className="flex items-center gap-2 mb-2">
+        <Boxes className="h-3.5 w-3.5 text-slate-500" />
+        <div className="mono text-[10px] uppercase tracking-[0.2em] text-slate-500">
+          Packaging BOM · {row.sku_code}
+        </div>
+      </div>
+      <div className="border border-slate-200 bg-white">
+        <div className="grid grid-cols-12 gap-2 items-center px-3 py-1.5 bg-slate-100 border-b border-slate-200 mono text-[10px] uppercase tracking-widest text-slate-600">
+          <div className="col-span-2">Code</div>
+          <div className="col-span-4">Component</div>
+          <div className="col-span-2">Subtype</div>
+          <div className="col-span-2 text-right">Qty per SKU</div>
+          <div className="col-span-2 text-right">Pieces per Pack</div>
+        </div>
+        {bom.map((b) => (
+          <div
+            key={b.component_id}
+            data-testid={`pkg-bom-row-${row.sku_code}-${b.component_code}`}
+            className="grid grid-cols-12 gap-2 items-center px-3 py-2 border-b border-slate-100 last:border-b-0"
+          >
+            <div className="col-span-2 mono text-xs font-bold text-slate-900 truncate">{b.component_code || "—"}</div>
+            <div className="col-span-4 text-xs text-slate-700 truncate">{b.component_name || "—"}</div>
+            <div className="col-span-2 mono text-[11px] text-slate-600 truncate">{b.subtype || "—"}</div>
+            <div className="col-span-2 text-right mono text-xs tabular-nums text-slate-800">
+              {b.qty_per_sku ? b.qty_per_sku : "—"}
+            </div>
+            <div className="col-span-2 text-right mono text-xs tabular-nums text-slate-800 font-bold">
+              {b.pieces_per_pack ? b.pieces_per_pack.toLocaleString() : "—"}
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 function PackingRow({ row, poId, onRecorded }) {
   const [ok, setOk] = useState("");
   const [ng, setNg] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const [expanded, setExpanded] = useState(false);
 
   const pendingOk = parseFloat(ok) || 0;
   const pendingNg = parseFloat(ng) || 0;
@@ -252,78 +297,94 @@ function PackingRow({ row, poId, onRecorded }) {
   const cartonsFractional = cartonQty > 0 && row.packed_ok % cartonQty !== 0;
 
   return (
-    <tr className="border-b border-slate-100 hover:bg-slate-50" data-testid={`packing-row-${row.sku_code}`}>
-      <td className="px-3 py-3">
-        <div className="mono font-bold text-slate-900">{row.sku_code}</div>
-        <div className="text-[11px] text-slate-600">{row.sku_name}</div>
-      </td>
-      <td className="px-3 py-3 text-slate-700">{row.finish}</td>
-      <td className="px-3 py-3 text-right mono tabular-nums font-bold text-slate-900">{row.po_qty.toLocaleString()}</td>
-      <td className="px-3 py-3 mono text-slate-700">{row.inner_box_code || "—"}</td>
-      <td className="px-3 py-3 text-right mono tabular-nums text-slate-700">{row.inner_box_quantity ? row.inner_box_quantity.toLocaleString() : "—"}</td>
-      <td className="px-3 py-3 mono text-slate-700">{row.carton_code || "—"}</td>
-      <td className="px-3 py-3 text-right mono tabular-nums text-slate-700">{cartonQty ? cartonQty.toLocaleString() : "—"}</td>
-      <td className="px-3 py-3 text-right">
-        <div className={`inline-flex items-center gap-1 mono tabular-nums font-bold ${row.available_from_final_check >= row.po_qty ? "text-emerald-700" : "text-amber-700"}`}>
-          <Warehouse className="h-3 w-3" /> {row.available_from_final_check.toLocaleString()}
-        </div>
-        <div className="mono text-[9px] uppercase tracking-widest text-slate-400">checked − packed</div>
-      </td>
-      <td className="px-3 py-3 text-right mono tabular-nums text-emerald-700 font-bold">{row.packed_ok.toLocaleString()}</td>
-      <td className="px-3 py-3 text-right">
-        {cartonQty > 0 ? (
-          <>
-            <div className="mono tabular-nums font-bold text-indigo-700">{cartonsPacked.toLocaleString()}</div>
-            <div className="mono text-[9px] uppercase tracking-widest text-slate-400">
-              {row.packed_ok ? `${row.packed_ok} ÷ ${cartonQty}` : "—"}
-              {cartonsFractional && <span className="text-amber-700"> · {row.packed_ok % cartonQty} extra</span>}
-            </div>
-          </>
-        ) : <span className="mono text-slate-300">·</span>}
-      </td>
-      <td className="px-3 py-3 text-right mono tabular-nums text-red-700">{row.packed_rejected ? row.packed_rejected.toLocaleString() : "·"}</td>
-      <td className="px-3 py-3 text-right border-l border-slate-200">
-        <div className="mono tabular-nums font-bold text-indigo-700">{row.packed_ok.toLocaleString()}</div>
-        <div className="mono text-[9px] uppercase tracking-widest text-slate-400">
-          {remaining > 0
-            ? `${remaining.toLocaleString()} pending`
-            : row.packed_ok > row.po_qty
-              ? `+${(row.packed_ok - row.po_qty).toLocaleString()} extra`
-              : row.packed_ok > 0 ? "complete" : ""}
-        </div>
-      </td>
-      <td className="px-3 py-3 text-center border-l border-slate-200">
-        <Input
-          data-testid={`packing-ok-${row.sku_code}`}
-          type="number" min="0" step="1"
-          value={ok}
-          onChange={(e) => setOk(e.target.value)}
-          className={`w-24 mx-auto rounded-none text-right ${overdraw ? "border-red-500 ring-1 ring-red-200" : ""}`}
-          placeholder="0"
-        />
-        {overdraw && <div className="mono text-[9px] uppercase tracking-widest text-red-600 mt-1">over store</div>}
-      </td>
-      <td className="px-3 py-3 text-center">
-        <Input
-          data-testid={`packing-ng-${row.sku_code}`}
-          type="number" min="0" step="1"
-          value={ng}
-          onChange={(e) => setNg(e.target.value)}
-          className="w-24 mx-auto rounded-none text-right"
-          placeholder="0"
-        />
-      </td>
-      <td className="px-3 py-3">
-        <Button
-          data-testid={`packing-submit-${row.sku_code}`}
-          onClick={submit}
-          disabled={submitting || totalChecked <= 0 || overdraw}
-          className="rounded-none bg-indigo-600 hover:bg-indigo-700 h-9"
-          size="sm"
-        >
-          {submitting ? <Loader2 className="h-3 w-3 animate-spin" /> : "Submit"}
-        </Button>
-      </td>
-    </tr>
+    <>
+      <tr className="border-b border-slate-100 hover:bg-slate-50" data-testid={`packing-row-${row.sku_code}`}>
+        <td className="px-2 py-3 align-top">
+          <button
+            type="button"
+            data-testid={`packing-expand-${row.sku_code}`}
+            onClick={() => setExpanded((v) => !v)}
+            className="h-6 w-6 flex items-center justify-center border border-slate-300 hover:bg-slate-900 hover:text-white hover:border-slate-900 text-slate-500"
+            aria-label={expanded ? "Collapse" : "Expand packaging BOM"}
+          >
+            {expanded ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
+          </button>
+        </td>
+        <td className="px-3 py-3">
+          <div className="mono font-bold text-slate-900">{row.sku_code}</div>
+          <div className="text-[11px] text-slate-600">{row.sku_name}</div>
+        </td>
+        <td className="px-3 py-3 text-slate-700">{row.finish}</td>
+        <td className="px-3 py-3 text-right mono tabular-nums font-bold text-slate-900">{row.po_qty.toLocaleString()}</td>
+        <td className="px-3 py-3 text-right">
+          <div className={`inline-flex items-center gap-1 mono tabular-nums font-bold ${row.available_from_final_check >= row.po_qty ? "text-emerald-700" : "text-amber-700"}`}>
+            <Warehouse className="h-3 w-3" /> {row.available_from_final_check.toLocaleString()}
+          </div>
+          <div className="mono text-[9px] uppercase tracking-widest text-slate-400">checked − packed</div>
+        </td>
+        <td className="px-3 py-3 text-right mono tabular-nums text-emerald-700 font-bold">{row.packed_ok.toLocaleString()}</td>
+        <td className="px-3 py-3 text-right">
+          {cartonQty > 0 ? (
+            <>
+              <div className="mono tabular-nums font-bold text-indigo-700">{cartonsPacked.toLocaleString()}</div>
+              <div className="mono text-[9px] uppercase tracking-widest text-slate-400">
+                {row.packed_ok ? `${row.packed_ok} ÷ ${cartonQty}` : "—"}
+                {cartonsFractional && <span className="text-amber-700"> · {row.packed_ok % cartonQty} extra</span>}
+              </div>
+            </>
+          ) : <span className="mono text-slate-300">·</span>}
+        </td>
+        <td className="px-3 py-3 text-right mono tabular-nums text-red-700">{row.packed_rejected ? row.packed_rejected.toLocaleString() : "·"}</td>
+        <td className="px-3 py-3 text-right border-l border-slate-200">
+          <div className="mono tabular-nums font-bold text-indigo-700">{row.packed_ok.toLocaleString()}</div>
+          <div className="mono text-[9px] uppercase tracking-widest text-slate-400">
+            {remaining > 0
+              ? `${remaining.toLocaleString()} pending`
+              : row.packed_ok > row.po_qty
+                ? `+${(row.packed_ok - row.po_qty).toLocaleString()} extra`
+                : row.packed_ok > 0 ? "complete" : ""}
+          </div>
+        </td>
+        <td className="px-3 py-3 text-center border-l border-slate-200">
+          <Input
+            data-testid={`packing-ok-${row.sku_code}`}
+            type="number" min="0" step="1"
+            value={ok}
+            onChange={(e) => setOk(e.target.value)}
+            className={`w-24 mx-auto rounded-none text-right ${overdraw ? "border-red-500 ring-1 ring-red-200" : ""}`}
+            placeholder="0"
+          />
+          {overdraw && <div className="mono text-[9px] uppercase tracking-widest text-red-600 mt-1">over store</div>}
+        </td>
+        <td className="px-3 py-3 text-center">
+          <Input
+            data-testid={`packing-ng-${row.sku_code}`}
+            type="number" min="0" step="1"
+            value={ng}
+            onChange={(e) => setNg(e.target.value)}
+            className="w-24 mx-auto rounded-none text-right"
+            placeholder="0"
+          />
+        </td>
+        <td className="px-3 py-3">
+          <Button
+            data-testid={`packing-submit-${row.sku_code}`}
+            onClick={submit}
+            disabled={submitting || totalChecked <= 0 || overdraw}
+            className="rounded-none bg-indigo-600 hover:bg-indigo-700 h-9"
+            size="sm"
+          >
+            {submitting ? <Loader2 className="h-3 w-3 animate-spin" /> : "Submit"}
+          </Button>
+        </td>
+      </tr>
+      {expanded && (
+        <tr data-testid={`packing-bom-panel-${row.sku_code}`} className="bg-slate-50/60 border-b border-slate-200">
+          <td colSpan={12}>
+            <PackagingBomPanel row={row} />
+          </td>
+        </tr>
+      )}
+    </>
   );
 }

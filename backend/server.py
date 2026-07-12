@@ -3947,10 +3947,12 @@ async def wip_packing_summary(po_id: str, _user=Depends(auth_dependency)):
     if not po:
         raise HTTPException(status_code=404, detail="PO not found")
 
-    # Pre-load Packaging components keyed by id → subtype, so we can pick the
-    # Dibbi / Carton out of each SKU's packaging_items BOM.
+    # Pre-load Packaging components keyed by id → subtype/name, so we can pick the
+    # Dibbi / Carton out of each SKU's packaging_items BOM AND surface the full
+    # packaging BOM (with resolved names/subtypes) on the expandable row.
     pkg_comps = await db.components.find({"category": "Packaging"}, {"_id": 0}).to_list(20000)
-    pkg_subtype_by_id = {c["id"]: (c.get("subtype") or "") for c in pkg_comps}
+    pkg_meta_by_id = {c["id"]: c for c in pkg_comps}
+    pkg_subtype_by_id = {cid: (c.get("subtype") or "") for cid, c in pkg_meta_by_id.items()}
 
     def _packaging_box(sku_doc, target_subtype):
         """Return (code, pieces_per_box) for the first Packaging BOM line whose
@@ -3997,6 +3999,23 @@ async def wip_packing_summary(po_id: str, _user=Depends(auth_dependency)):
         mine = my_by_sku.get(sid, {"ok": 0.0, "rejected": 0.0})
         dibbi_code, dibbi_qty   = _packaging_box(sku_doc, "Dibbi")
         carton_code, carton_qty = _packaging_box(sku_doc, "Carton")
+
+        # Resolve the full packaging BOM for the expandable panel
+        packaging_bom = []
+        for p in (sku_doc.get("packaging_items") or []):
+            cid = p.get("component_id")
+            meta = pkg_meta_by_id.get(cid, {})
+            qps = p.get("qty_per_sku") or 0
+            pieces_per_pack = int(round(1 / qps)) if qps > 0 else 0
+            packaging_bom.append({
+                "component_id": cid,
+                "component_code": p.get("component_code") or meta.get("code", ""),
+                "component_name": p.get("component_name") or meta.get("name", ""),
+                "subtype": pkg_subtype_by_id.get(cid, ""),
+                "qty_per_sku": qps,
+                "pieces_per_pack": pieces_per_pack,
+            })
+
         skus_out.append({
             "sku_id": sid,
             "sku_code": sku_doc["code"],
@@ -4014,6 +4033,7 @@ async def wip_packing_summary(po_id: str, _user=Depends(auth_dependency)):
             "inner_box_quantity": dibbi_qty   or (sku_doc.get("inner_box_quantity") or 0),
             "carton_code":        carton_code or (sku_doc.get("carton_code") or ""),
             "units_per_carton":   carton_qty  or (sku_doc.get("units_per_carton") or 0),
+            "packaging_bom":      packaging_bom,
         })
     return {"po": po, "skus": skus_out}
 
